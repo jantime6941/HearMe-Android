@@ -332,21 +332,21 @@ public class MainActivity extends Activity {
     }
 
     private void stopListening() {
+    keepListening = false;
+    sessionActive = false;
+    partialText = "";
 
-        keepListening = false;
-        sessionActive = false;
-        partialText = "";
+    handler.removeCallbacks(restartTask);
 
-        handler.removeCallbacks(restartTask);
-
-        if (recognizer != null) {
-            recognizer.cancel();
-        }
-
-        updateCaptions();
-        status.setText("⏹ หยุดรับเสียงแล้ว");
+    if (recognizer != null) {
+        recognizer.cancel();
     }
 
+    transcript.setLength(0);
+
+    captions.setText("ข้อความจากเสียงพูดจะแสดงที่นี่");
+    status.setText("พร้อมรับเสียง 🎤");
+    }
     @Override
     protected void onDestroy() {
 
