@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
     private TextView status;
 private Spinner languageSpinner;
 private String selectedLanguage = "th-TH";
+    private Spinner translationSpinner;
+private String targetLanguage = "en";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final StringBuilder transcript = new StringBuilder();
 
@@ -104,6 +106,47 @@ languageSpinner.setOnItemSelectedListener(
 );
 
 layout.addView(languageSpinner);
+        translationSpinner = new Spinner(this);
+
+String[] translationLanguages = {
+    "🇬🇧 แปลเป็นภาษาอังกฤษ",
+    "🇹🇭 แปลเป็นภาษาไทย"
+};
+
+ArrayAdapter<String> translationAdapter =
+    new ArrayAdapter<String>(
+        this,
+        android.R.layout.simple_spinner_item,
+        translationLanguages
+    );
+
+translationAdapter.setDropDownViewResource(
+    android.R.layout.simple_spinner_dropdown_item
+);
+
+translationSpinner.setAdapter(translationAdapter);
+
+translationSpinner.setOnItemSelectedListener(
+    new android.widget.AdapterView.OnItemSelectedListener() {
+        @Override
+        public void onItemSelected(
+            android.widget.AdapterView<?> parent,
+            android.view.View view,
+            int position,
+            long id
+        ) {
+            targetLanguage = position == 0 ? "en" : "th";
+        }
+
+        @Override
+        public void onNothingSelected(
+            android.widget.AdapterView<?> parent
+        ) {
+        }
+    }
+);
+
+layout.addView(translationSpinner);
         status = new TextView(this);
         status.setText("พร้อมรับเสียง 🎤");
         status.setTextSize(17);
