@@ -16,7 +16,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import java.util.ArrayList;
 
 public class MainActivity extends Activity {
@@ -26,7 +27,8 @@ public class MainActivity extends Activity {
     private SpeechRecognizer recognizer;
     private TextView captions;
     private TextView status;
-
+private Spinner languageSpinner;
+private String selectedLanguage = "th-TH";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final StringBuilder transcript = new StringBuilder();
 
@@ -58,7 +60,47 @@ public class MainActivity extends Activity {
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
+languageSpinner = new Spinner(this);
 
+String[] languages = {
+    "🇹🇭 ภาษาไทย",
+    "🇬🇧 English"
+};
+
+ArrayAdapter<String> languageAdapter =
+    new ArrayAdapter<String>(
+        this,
+        android.R.layout.simple_spinner_item,
+        languages
+    );
+
+languageAdapter.setDropDownViewResource(
+    android.R.layout.simple_spinner_dropdown_item
+);
+
+languageSpinner.setAdapter(languageAdapter);
+
+languageSpinner.setOnItemSelectedListener(
+    new android.widget.AdapterView.OnItemSelectedListener() {
+        @Override
+        public void onItemSelected(
+            android.widget.AdapterView<?> parent,
+            android.view.View view,
+            int position,
+            long id
+        ) {
+            selectedLanguage = position == 0 ? "th-TH" : "en-US";
+        }
+
+        @Override
+        public void onNothingSelected(
+            android.widget.AdapterView<?> parent
+        ) {
+        }
+    }
+);
+
+layout.addView(languageSpinner);
         status = new TextView(this);
         status.setText("พร้อมรับเสียง 🎤");
         status.setTextSize(17);
@@ -259,7 +301,7 @@ captions.setText("กำลังรอเสียงพูด...");
 
         intent.putExtra(
             RecognizerIntent.EXTRA_LANGUAGE,
-            "th-TH"
+            selectedLanguage
         );
 
         intent.putExtra(
