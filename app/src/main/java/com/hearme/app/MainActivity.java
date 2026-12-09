@@ -34,6 +34,8 @@ private Spinner languageSpinner;
 private String selectedLanguage = "th-TH";
     private Spinner translationSpinner;
 private String targetLanguage = "en";
+    private Translator translator;
+    private boolean translationReady = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final StringBuilder transcript = new StringBuilder();
 
@@ -222,14 +224,42 @@ captions.setText("กำลังรอเสียงพูด...");
         keepListening = true;
         partialText = "";
         handler.removeCallbacks(restartTask);
-
+setupTranslator();
         if (recognizer == null) {
             setupRecognizer();
         }
 
         beginRecognition();
     }
+private void setupTranslator() {
+   translationReady = false;
+    if (translator != null) {
+        translator.close();
+        translator = null;
+    }
 
+    String sourceLanguage = selectedLanguage.equals("th-TH")
+            ? TranslateLanguage.THAI
+            : TranslateLanguage.ENGLISH;
+
+    TranslatorOptions options = new TranslatorOptions.Builder()
+            .setSourceLanguage(sourceLanguage)
+            .setTargetLanguage(targetLanguage)
+            .build();
+
+    translator = Translation.getClient(options);
+
+   status.setText("กำลังเตรียมระบบแปลภาษา...");
+
+translator.downloadModelIfNeeded()
+    .addOnSuccessListener(unused -> {
+        translationReady = true;
+        status.setText("✅ ระบบแปลภาษาพร้อมใช้งาน");
+    })
+    .addOnFailureListener(e -> {
+        status.setText("❌ ดาวน์โหลดภาษาไม่สำเร็จ");
+    });
+    }
     private void setupRecognizer() {
 
         recognizer = SpeechRecognizer.createSpeechRecognizer(this);
@@ -382,6 +412,16 @@ captions.setText("กำลังรอเสียงพูด...");
         }
 
         transcript.append(text.trim());
+   if (translator != null && translationReady) {
+    translator.translate(text.trim())
+        .addOnSuccessListener(translatedText -> {
+            transcript.append("\n🌐 " + translatedText);
+            updateCaptions();
+        })
+        .addOnFailureListener(e -> {
+            status.setText("❌ แปลภาษาไม่สำเร็จ");
+        });
+   }
     }
 
     private void updateCaptions() {
@@ -445,7 +485,10 @@ protected void onDestroy() {
             recognizer.destroy();
             recognizer = null;
         }
-
+if (translator != null) {
+    translator.close();
+    translator = null;
+    }
         super.onDestroy();
     }
 }
