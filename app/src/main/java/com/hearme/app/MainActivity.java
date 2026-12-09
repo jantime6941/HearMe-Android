@@ -1,18 +1,19 @@
 package com.hearme.app;
 
-import android.app.Activity;
-import android.os.Bundle;
 import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.os.Bundle;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
-import android.content.Intent;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
 import java.util.ArrayList;
 
 public class MainActivity extends Activity {
@@ -20,20 +21,21 @@ public class MainActivity extends Activity {
     private SpeechRecognizer recognizer;
     private TextView captions;
     private boolean listening = false;
+    private static final int MIC_REQUEST = 100;
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(40, 70, 40, 40);
         layout.setGravity(Gravity.CENTER);
-        layout.setPadding(30, 30, 30, 30);
-        layout.setBackgroundColor(Color.rgb(15, 23, 42));
+        layout.setBackgroundColor(Color.rgb(12, 20, 40));
 
         TextView title = new TextView(this);
         title.setText("HearMe");
-        title.setTextSize(42);
+        title.setTextSize(36);
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
@@ -46,25 +48,22 @@ public class MainActivity extends Activity {
         layout.addView(subtitle);
 
         captions = new TextView(this);
-        captions.setText("พร้อมเริ่มใช้งาน");
-        captions.setTextSize(25);
+        captions.setText("พร้อมรับเสียง 🎤");
+        captions.setTextSize(24);
         captions.setTextColor(Color.WHITE);
         captions.setGravity(Gravity.CENTER);
-        captions.setPadding(0, 80, 0, 80);
+        captions.setPadding(10, 60, 10, 60);
         layout.addView(captions);
 
         Button start = new Button(this);
-        start.setText("เริ่มรับเสียง");
+        start.setText("🎤 เริ่มรับเสียง");
         layout.addView(start);
 
         Button stop = new Button(this);
         stop.setText("หยุดรับเสียง");
         layout.addView(stop);
 
-        start.setOnClickListener(v -> {
-    captions.setText("กดปุ่มเริ่มรับเสียงแล้ว");
-    startListening();
-});
+        start.setOnClickListener(v -> startListening());
         stop.setOnClickListener(v -> stopListening());
 
         setContentView(layout);
@@ -72,23 +71,26 @@ public class MainActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(
-                new String[]{Manifest.permission.RECORD_AUDIO}, 100
+                new String[]{Manifest.permission.RECORD_AUDIO},
+                MIC_REQUEST
             );
         }
     }
 
     private void startListening() {
+
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{Manifest.permission.RECORD_AUDIO}, 100
-            );
             captions.setText("กรุณาอนุญาตไมโครโฟน");
+            requestPermissions(
+                new String[]{Manifest.permission.RECORD_AUDIO},
+                MIC_REQUEST
+            );
             return;
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            captions.setText("อุปกรณ์ไม่รองรับการรู้จำเสียง");
+            captions.setText("ไม่พบบริการรู้จำเสียงในเครื่อง");
             return;
         }
 
@@ -96,23 +98,35 @@ public class MainActivity extends Activity {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
 
             recognizer.setRecognitionListener(new RecognitionListener() {
+
+                @Override
                 public void onReadyForSpeech(Bundle params) {
-                    captions.setText("กำลังฟังเสียง...");
+                    captions.setText("🎤 กำลังฟังเสียง...");
                 }
 
-                public void onBeginningOfSpeech() {}
+                @Override
+                public void onBeginningOfSpeech() {
+                    captions.setText("กำลังรับเสียงพูด...");
+                }
 
+                @Override
                 public void onRmsChanged(float rmsdB) {}
 
+                @Override
                 public void onBufferReceived(byte[] buffer) {}
 
+                @Override
                 public void onEndOfSpeech() {}
 
+                @Override
                 public void onError(int error) {
                     listening = false;
-                    captions.setText("เกิดข้อผิดพลาด รหัส: " + error);
+                    captions.setText(
+                        "ระบบรับเสียงผิดพลาด รหัส: " + error
+                    );
                 }
 
+                @Override
                 public void onResults(Bundle results) {
                     ArrayList<String> texts =
                         results.getStringArrayList(
@@ -121,11 +135,14 @@ public class MainActivity extends Activity {
 
                     if (texts != null && !texts.isEmpty()) {
                         captions.setText(texts.get(0));
+                    } else {
+                        captions.setText("ไม่พบข้อความจากเสียงพูด");
                     }
 
                     listening = false;
                 }
 
+                @Override
                 public void onPartialResults(Bundle partialResults) {
                     ArrayList<String> texts =
                         partialResults.getStringArrayList(
@@ -137,6 +154,7 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                @Override
                 public void onEvent(int eventType, Bundle params) {}
             });
         }
@@ -151,15 +169,26 @@ public class MainActivity extends Activity {
         );
 
         intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE, "th-TH"
+            RecognizerIntent.EXTRA_LANGUAGE,
+            "th-TH"
         );
 
         intent.putExtra(
-            RecognizerIntent.EXTRA_PARTIAL_RESULTS, true
+            RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+            true
         );
 
         listening = true;
-        recognizer.startListening(intent);
+        captions.setText("กำลังเปิดไมโครโฟน...");
+
+        try {
+            recognizer.startListening(intent);
+        } catch (Exception e) {
+            listening = false;
+            captions.setText(
+                "เปิดไมโครโฟนไม่สำเร็จ: " + e.getMessage()
+            );
+        }
     }
 
     private void stopListening() {
@@ -177,7 +206,6 @@ public class MainActivity extends Activity {
         if (recognizer != null) {
             recognizer.destroy();
         }
-
         super.onDestroy();
     }
 }
