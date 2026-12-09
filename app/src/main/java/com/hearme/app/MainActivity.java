@@ -129,7 +129,8 @@ public class MainActivity extends Activity {
             status.setText("ไม่พบบริการรู้จำเสียง");
             return;
         }
-
+transcript.setLength(0);
+captions.setText("กำลังรอเสียงพูด...");
         keepListening = true;
         partialText = "";
         handler.removeCallbacks(restartTask);
@@ -342,13 +343,12 @@ public class MainActivity extends Activity {
         recognizer.cancel();
     }
 
-    transcript.setLength(0);
+updateCaptions();
+status.setText("⏹ หยุดรับเสียงแล้ว");
+}
 
-    captions.setText("ข้อความจากเสียงพูดจะแสดงที่นี่");
-    status.setText("พร้อมรับเสียง 🎤");
-    }
-    @Override
-    protected void onDestroy() {
+@Override
+protected void onDestroy() {
 
         keepListening = false;
         handler.removeCallbacks(restartTask);
