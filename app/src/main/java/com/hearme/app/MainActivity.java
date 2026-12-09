@@ -61,7 +61,10 @@ public class MainActivity extends Activity {
         stop.setText("หยุดรับเสียง");
         layout.addView(stop);
 
-        start.setOnClickListener(v -> startListening());
+        start.setOnClickListener(v -> {
+    captions.setText("กดปุ่มเริ่มรับเสียงแล้ว");
+    startListening();
+});
         stop.setOnClickListener(v -> stopListening());
 
         setContentView(layout);
