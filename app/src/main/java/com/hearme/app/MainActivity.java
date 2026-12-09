@@ -19,7 +19,10 @@ import android.widget.TextView;
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
 import java.util.ArrayList;
-
+import com.google.mlkit.nl.translate.Translator;
+import com.google.mlkit.nl.translate.Translation;
+import com.google.mlkit.nl.translate.TranslatorOptions;
+import com.google.mlkit.nl.translate.TranslateLanguage;
 public class MainActivity extends Activity {
 
     private static final int MIC_REQUEST = 100;
