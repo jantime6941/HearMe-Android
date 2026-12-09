@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
 
                 public void onError(int error) {
                     listening = false;
-                    captions.setText("การรับเสียงหยุดลง กรุณาลองอีกครั้ง");
+                    captions.setText("เกิดข้อผิดพลาด รหัส: " + error);
                 }
 
                 public void onResults(Bundle results) {
