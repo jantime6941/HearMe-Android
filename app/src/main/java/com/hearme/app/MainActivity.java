@@ -43,6 +43,9 @@ private String targetLanguage = "en";
     private boolean sessionActive = false;
     private String partialText = "";
 
+    private String partialTranslation = "";
+private int translationRequestId = 0;
+
     private final Runnable restartTask = new Runnable() {
         @Override
         public void run() {
@@ -223,6 +226,8 @@ transcript.setLength(0);
 captions.setText("กำลังรอเสียงพูด...");
         keepListening = true;
         partialText = "";
+        partialTranslation = "";
+translationRequestId++;
         handler.removeCallbacks(restartTask);
 setupTranslator();
         if (recognizer == null) {
@@ -329,6 +334,8 @@ translator.downloadModelIfNeeded()
                 }
 
                 partialText = "";
+                partialTranslation = "";
+translationRequestId++;
                 updateCaptions();
 
                 if (keepListening) {
@@ -347,6 +354,18 @@ translator.downloadModelIfNeeded()
 
                 if (texts != null && !texts.isEmpty()) {
                     partialText = texts.get(0);
+
+                    if (translator != null && translationReady) {
+    final int requestId = ++translationRequestId;
+
+    translator.translate(partialText)
+        .addOnSuccessListener(result -> {
+            if (requestId == translationRequestId) {
+                partialTranslation = result;
+                updateCaptions();
+            }
+        });
+                    }
                     updateCaptions();
                 }
             }
@@ -433,6 +452,9 @@ translator.downloadModelIfNeeded()
                 savedText += "\n\n";
             }
             savedText += partialText;
+            if (!partialTranslation.isEmpty()) {
+    savedText += "\n🌐 " + partialTranslation;
+            }
         }
 
         if (savedText.isEmpty()) {
@@ -464,7 +486,8 @@ translator.downloadModelIfNeeded()
     keepListening = false;
     sessionActive = false;
     partialText = "";
-
+partialTranslation = "";
+translationRequestId++;
     handler.removeCallbacks(restartTask);
 
     if (recognizer != null) {
