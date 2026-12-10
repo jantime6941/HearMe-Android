@@ -295,7 +295,7 @@ translator.downloadModelIfNeeded()
             @Override
             public void onError(int error) {
                 sessionActive = false;
-                partialText = "";
+                // partialText = "";
                 updateCaptions();
 
                 if (!keepListening) {
