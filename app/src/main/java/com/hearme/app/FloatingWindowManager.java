@@ -179,6 +179,50 @@ for (int i = 0; i < 2; i++) {
         savePosition();
     });
     }
+    
+            TextView opacityLabel = new TextView(context);
+opacityLabel.setText("ความทึบพื้นหลัง: 100%");
+opacityLabel.setTextColor(Color.WHITE);
+opacityLabel.setTextSize(14);
+box.addView(opacityLabel);
+
+android.widget.SeekBar opacity =
+    new android.widget.SeekBar(context);
+
+opacity.setMax(70);
+opacity.setProgress(70);
+box.addView(opacity);
+
+opacity.setOnSeekBarChangeListener(
+    new android.widget.SeekBar.OnSeekBarChangeListener() {
+
+        @Override
+        public void onProgressChanged(
+            android.widget.SeekBar seekBar,
+            int progress,
+            boolean fromUser) {
+
+            int percent = progress + 30;
+            int alpha = percent * 255 / 100;
+
+            box.setBackgroundColor(
+                Color.argb(alpha, 20, 30, 50));
+
+            opacityLabel.setText(
+                "ความทึบพื้นหลัง: " + percent + "%");
+        }
+
+        @Override
+        public void onStartTrackingTouch(
+            android.widget.SeekBar seekBar) {
+        }
+
+        @Override
+        public void onStopTrackingTouch(
+            android.widget.SeekBar seekBar) {
+        }
+    }
+);
         try {
             wm.addView(box, params);
             return true;
@@ -217,7 +261,7 @@ for (int i = 0; i < 2; i++) {
 
                         params.y = initialY + (int)
                             (event.getRawY() - touchY);
-
+            
                         wm.updateViewLayout(box, params);
                         return true;
 
