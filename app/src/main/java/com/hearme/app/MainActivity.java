@@ -62,6 +62,8 @@ if (savedInstanceState != null) {
     transcript.append(
         savedInstanceState.getString("saved_transcript", "")
     );
+    selectedLanguage = savedInstanceState.getString("saved_language", "th-TH");
+targetLanguage = savedInstanceState.getString("saved_target_language", "en");
 }
         boolean resumeListening = savedInstanceState != null
         && savedInstanceState.getBoolean("was_listening", false);
@@ -95,7 +97,7 @@ languageAdapter.setDropDownViewResource(
 );
 
 languageSpinner.setAdapter(languageAdapter);
-
+languageSpinner.setSelection(selectedLanguage.equals("th-TH") ? 0 : 1);
 languageSpinner.setOnItemSelectedListener(
     new android.widget.AdapterView.OnItemSelectedListener() {
         @Override
@@ -136,7 +138,7 @@ translationAdapter.setDropDownViewResource(
 );
 
 translationSpinner.setAdapter(translationAdapter);
-
+translationSpinner.setSelection(targetLanguage.equals("en") ? 0 : 1);
 translationSpinner.setOnItemSelectedListener(
     new android.widget.AdapterView.OnItemSelectedListener() {
         @Override
@@ -520,6 +522,8 @@ status.setText("⏹ หยุดรับเสียงแล้ว");
 @Override
 protected void onSaveInstanceState(Bundle outState) {
     outState.putString("saved_transcript", transcript.toString());
+    outState.putString("saved_language", selectedLanguage);
+    outState.putString("saved_target_language", targetLanguage);
     outState.putBoolean("was_listening", keepListening);
     super.onSaveInstanceState(outState);
 }
