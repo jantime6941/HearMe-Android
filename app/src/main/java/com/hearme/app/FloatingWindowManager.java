@@ -60,8 +60,13 @@ public class FloatingWindowManager {
         );
 
         params.gravity = Gravity.TOP | Gravity.LEFT;
-        params.x = 20;
-        params.y = 100;
+        params.x = context.getSharedPreferences(
+    "floating_settings", Context.MODE_PRIVATE
+).getInt("position_x", 20);
+
+params.y = context.getSharedPreferences(
+    "floating_settings", Context.MODE_PRIVATE
+).getInt("position_y", 100);
 
         enableDragging();
 LinearLayout arrows = new LinearLayout(context);
@@ -100,6 +105,7 @@ for (int i = 0; i < 4; i++) {
             params.y + moveY[index] * step));
 
         wm.updateViewLayout(box, params);
+savePosition();
     });
 }
 
@@ -168,8 +174,9 @@ lock.setOnClickListener(v -> {
                         return true;
 
                     case MotionEvent.ACTION_UP:
-                        v.performClick();
-                        return true;
+    savePosition();
+    v.performClick();
+    return true;
                 }
 
                 return false;
@@ -182,7 +189,18 @@ lock.setOnClickListener(v -> {
             caption.setText(text);
         }
     }
+private void savePosition() {
+    if (params == null) {
+        return;
+    }
 
+    context.getSharedPreferences(
+        "floating_settings", Context.MODE_PRIVATE
+    ).edit()
+        .putInt("position_x", params.x)
+        .putInt("position_y", params.y)
+        .apply();
+}
     public void hide() {
         if (box != null) {
             try {
