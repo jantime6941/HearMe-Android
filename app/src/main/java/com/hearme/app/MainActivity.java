@@ -63,6 +63,8 @@ if (savedInstanceState != null) {
         savedInstanceState.getString("saved_transcript", "")
     );
 }
+        boolean resumeListening = savedInstanceState != null
+        && savedInstanceState.getBoolean("was_listening", false);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(30, 50, 30, 30);
@@ -198,6 +200,15 @@ layout.addView(translationSpinner);
         stop.setOnClickListener(v -> stopListening());
 
         setContentView(layout);
+        if (resumeListening) {
+    handler.postDelayed(() -> {
+        keepListening = true;
+        if (recognizer == null) {
+            setupRecognizer();
+        }
+        beginRecognition();
+    }, 500);
+        }
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -508,6 +519,7 @@ status.setText("⏹ หยุดรับเสียงแล้ว");
 @Override
 protected void onSaveInstanceState(Bundle outState) {
     outState.putString("saved_transcript", transcript.toString());
+    outState.putBoolean("was_listening", keepListening);
     super.onSaveInstanceState(outState);
 }
 @Override
