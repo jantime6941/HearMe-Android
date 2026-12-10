@@ -131,6 +131,54 @@ lock.setOnClickListener(v -> {
         arrows.getChildAt(i).setEnabled(!locked);
     }
 });
+        LinearLayout resize = new LinearLayout(context);
+resize.setOrientation(LinearLayout.HORIZONTAL);
+
+Button smaller = new Button(context);
+smaller.setText("➖ ลดขนาด");
+
+Button larger = new Button(context);
+larger.setText("➕ เพิ่มขนาด");
+
+resize.addView(smaller,
+    new LinearLayout.LayoutParams(0, -2, 1f));
+
+resize.addView(larger,
+    new LinearLayout.LayoutParams(0, -2, 1f));
+
+box.addView(resize);
+
+Button[] sizeButtons = {smaller, larger};
+
+for (int i = 0; i < 2; i++) {
+    final int direction = i == 0 ? -1 : 1;
+
+    sizeButtons[i].setOnClickListener(v -> {
+        float density = context.getResources()
+            .getDisplayMetrics().density;
+
+        android.graphics.Point screen =
+            new android.graphics.Point();
+
+        wm.getDefaultDisplay().getSize(screen);
+
+        int maxWidth = Math.min(
+            screen.x, (int) (480 * density));
+
+        int minWidth = Math.min(
+            maxWidth, (int) (200 * density));
+
+        params.width = Math.max(minWidth,
+            Math.min(maxWidth, params.width
+                + direction * (int) (40 * density)));
+
+        params.x = Math.max(0, Math.min(
+            params.x, screen.x - params.width));
+
+        wm.updateViewLayout(box, params);
+        savePosition();
+    });
+    }
         try {
             wm.addView(box, params);
             return true;
