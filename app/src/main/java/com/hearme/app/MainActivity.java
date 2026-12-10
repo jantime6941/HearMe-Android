@@ -200,7 +200,16 @@ layout.addView(translationSpinner);
 
         start.setOnClickListener(v -> startListening());
         stop.setOnClickListener(v -> stopListening());
-
+Button floatingButton = new Button(this);
+floatingButton.setText("💬 เปิดซับหน้าจอลอย");
+layout.addView(floatingButton);
+        floatingButton.setOnClickListener(v -> {
+    android.widget.Toast.makeText(
+        this,
+        "กำลังเตรียมระบบซับหน้าจอลอย",
+        android.widget.Toast.LENGTH_SHORT
+    ).show();
+});
         setContentView(layout);
         if (resumeListening) {
     handler.postDelayed(() -> {
