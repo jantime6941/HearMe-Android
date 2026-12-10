@@ -64,7 +64,46 @@ public class FloatingWindowManager {
         params.y = 100;
 
         enableDragging();
+LinearLayout arrows = new LinearLayout(context);
+arrows.setOrientation(LinearLayout.HORIZONTAL);
 
+String[] directions = {"↑", "↓", "←", "→"};
+int[] moveX = {0, 0, -1, 1};
+int[] moveY = {-1, 1, 0, 0};
+
+int step = (int) (30 * context.getResources()
+    .getDisplayMetrics().density);
+
+for (int i = 0; i < 4; i++) {
+    final int index = i;
+
+    Button arrow = new Button(context);
+    arrow.setText(directions[i]);
+    arrow.setTextSize(20);
+    arrow.setPadding(0, 0, 0, 0);
+
+    arrows.addView(arrow,
+        new LinearLayout.LayoutParams(0, -2, 1f));
+
+    arrow.setOnClickListener(v -> {
+        android.graphics.Point screen =
+            new android.graphics.Point();
+
+        wm.getDefaultDisplay().getSize(screen);
+
+        params.x = Math.max(0, Math.min(
+            screen.x - box.getWidth(),
+            params.x + moveX[index] * step));
+
+        params.y = Math.max(0, Math.min(
+            screen.y - box.getHeight(),
+            params.y + moveY[index] * step));
+
+        wm.updateViewLayout(box, params);
+    });
+}
+
+box.addView(arrows);
         try {
             wm.addView(box, params);
             return true;
