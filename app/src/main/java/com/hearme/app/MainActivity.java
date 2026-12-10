@@ -204,11 +204,15 @@ Button floatingButton = new Button(this);
 floatingButton.setText("💬 เปิดซับหน้าจอลอย");
 layout.addView(floatingButton);
         floatingButton.setOnClickListener(v -> {
-    android.widget.Toast.makeText(
-        this,
-        "กำลังเตรียมระบบซับหน้าจอลอย",
-        android.widget.Toast.LENGTH_SHORT
-    ).show();
+    if (!android.provider.Settings.canDrawOverlays(this)) {
+        Intent intent = new Intent(
+            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            android.net.Uri.parse("package:" + getPackageName())
+        );
+        startActivity(intent);
+    } else {
+        showFloatingWindow();
+    }
 });
         setContentView(layout);
         if (resumeListening) {
@@ -230,7 +234,69 @@ layout.addView(floatingButton);
             );
         }
     }
+    private LinearLayout floatingWindow;
+private TextView floatingCaption;
 
+private void showFloatingWindow() {
+    if (floatingWindow != null) {
+        return;
+    }
+
+    android.view.WindowManager wm =
+        getSystemService(android.view.WindowManager.class);
+
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setBackgroundColor(Color.rgb(20, 30, 50));
+    box.setPadding(20, 15, 20, 15);
+
+    TextView text = new TextView(this);
+    text.setText("HearMe - ซับหน้าจอลอย");
+    text.setTextColor(Color.WHITE);
+    text.setTextSize(20);
+    box.addView(text);
+
+    Button close = new Button(this);
+    close.setText("ปิดหน้าต่าง");
+    box.addView(close);
+    close.setOnClickListener(v -> hideFloatingWindow());
+
+    android.view.WindowManager.LayoutParams params =
+        new android.view.WindowManager.LayoutParams(
+            (int) (280 * getResources().getDisplayMetrics().density),
+            android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        );
+
+    params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+    params.y = 100;
+
+    try {
+        wm.addView(box, params);
+        floatingWindow = box;
+        floatingCaption = text;
+    } catch (SecurityException |
+             android.view.WindowManager.BadTokenException e) {
+        status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
+    }
+}
+
+private void hideFloatingWindow() {
+    if (floatingWindow != null) {
+        android.view.WindowManager wm =
+            getSystemService(android.view.WindowManager.class);
+
+        try {
+            wm.removeViewImmediate(floatingWindow);
+        } catch (IllegalArgumentException ignored) {
+        }
+
+        floatingWindow = null;
+        floatingCaption = null;
+    }
+}
     private void startListening() {
 
         if (keepListening) {
@@ -547,7 +613,7 @@ protected void onSaveInstanceState(Bundle outState) {
 }
 @Override
 protected void onDestroy() {
-
+hideFloatingWindow();
         keepListening = false;
         handler.removeCallbacks(restartTask);
 
