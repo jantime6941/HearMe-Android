@@ -234,108 +234,24 @@ layout.addView(floatingButton);
             );
         }
     }
-    private LinearLayout floatingWindow;
-private TextView floatingCaption;
+    private FloatingWindowManager floatingManager;
 
 private void showFloatingWindow() {
-    if (floatingWindow != null) {
-        return;
+    if (floatingManager == null) {
+        floatingManager = new FloatingWindowManager(this);
     }
 
-    android.view.WindowManager wm =
-        getSystemService(android.view.WindowManager.class);
-
-    LinearLayout box = new LinearLayout(this);
-    box.setOrientation(LinearLayout.VERTICAL);
-    box.setBackgroundColor(Color.rgb(20, 30, 50));
-    box.setPadding(20, 15, 20, 15);
-
-    TextView text = new TextView(this);
-    text.setText("HearMe - ซับหน้าจอลอย");
-    text.setTextColor(Color.WHITE);
-    text.setTextSize(20);
-    box.addView(text);
-
-    Button close = new Button(this);
-    close.setText("ปิดหน้าต่าง");
-    box.addView(close);
-    close.setOnClickListener(v -> hideFloatingWindow());
-
-    android.view.WindowManager.LayoutParams params =
-        new android.view.WindowManager.LayoutParams(
-            (int) (280 * getResources().getDisplayMetrics().density),
-            android.view.WindowManager.LayoutParams.WRAP_CONTENT,
-            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            android.graphics.PixelFormat.TRANSLUCENT
-        );
-
-    params.gravity = Gravity.TOP | Gravity.LEFT;
-params.x = 20;
-params.y = 100;
-
-text.setOnTouchListener(new android.view.View.OnTouchListener() {
-
-    private int initialX;
-    private int initialY;
-    private float touchX;
-    private float touchY;
-
-    @Override
-    public boolean onTouch(android.view.View v,
-                           android.view.MotionEvent event) {
-
-        switch (event.getAction()) {
-
-            case android.view.MotionEvent.ACTION_DOWN:
-                initialX = params.x;
-                initialY = params.y;
-                touchX = event.getRawX();
-                touchY = event.getRawY();
-                return true;
-
-            case android.view.MotionEvent.ACTION_MOVE:
-                params.x = initialX + (int)
-                    (event.getRawX() - touchX);
-
-                params.y = initialY + (int)
-                    (event.getRawY() - touchY);
-
-                wm.updateViewLayout(box, params);
-                return true;
-
-            case android.view.MotionEvent.ACTION_UP:
-                v.performClick();
-                return true;
-        }
-
-        return false;
-    }
-});
-    try {
-        wm.addView(box, params);
-        floatingWindow = box;
-        floatingCaption = text;
-    } catch (SecurityException |
-             android.view.WindowManager.BadTokenException e) {
+    if (!floatingManager.show()) {
         status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
     }
 }
 
 private void hideFloatingWindow() {
-    if (floatingWindow != null) {
-        android.view.WindowManager wm =
-            getSystemService(android.view.WindowManager.class);
-
-        try {
-            wm.removeViewImmediate(floatingWindow);
-        } catch (IllegalArgumentException ignored) {
-        }
-
-        floatingWindow = null;
-        floatingCaption = null;
+    if (floatingManager != null) {
+        floatingManager.hide();
     }
 }
+
     private void startListening() {
 
         if (keepListening) {
