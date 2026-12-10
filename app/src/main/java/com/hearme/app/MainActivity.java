@@ -469,7 +469,7 @@ translationRequestId++;
         handler.removeCallbacks(restartTask);
 
         if (keepListening) {
-            handler.postDelayed(restartTask, 600);
+            handler.postDelayed(restartTask, 300);
         }
     }
 
