@@ -104,6 +104,27 @@ for (int i = 0; i < 4; i++) {
 }
 
 box.addView(arrows);
+        
+            Button lock = new Button(context);
+lock.setText("🔓 ล็อกตำแหน่ง");
+box.addView(lock);
+
+lock.setOnClickListener(v -> {
+    boolean locked = !lock.isSelected();
+    lock.setSelected(locked);
+
+    if (locked) {
+        lock.setText("🔒 ปลดล็อกตำแหน่ง");
+        caption.setOnTouchListener(null);
+    } else {
+        lock.setText("🔓 ล็อกตำแหน่ง");
+        enableDragging();
+    }
+
+    for (int i = 0; i < arrows.getChildCount(); i++) {
+        arrows.getChildAt(i).setEnabled(!locked);
+    }
+});
         try {
             wm.addView(box, params);
             return true;
