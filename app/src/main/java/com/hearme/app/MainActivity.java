@@ -354,6 +354,7 @@ translationRequestId++;
 
                 if (texts != null && !texts.isEmpty()) {
                     partialText = texts.get(0);
+                    updateCaptions();
 
                     if (translator != null && translationReady) {
     final int requestId = ++translationRequestId;
@@ -366,7 +367,7 @@ translationRequestId++;
             }
         });
                     }
-                    updateCaptions();
+                    
                 }
             }
 
