@@ -425,7 +425,15 @@ translationRequestId++;
             RecognizerIntent.EXTRA_PARTIAL_RESULTS,
             true
         );
+intent.putExtra(
+    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+    500L
+);
 
+intent.putExtra(
+    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+    300L
+);
         try {
             sessionActive = true;
             status.setText("กำลังเปิดไมโครโฟน...");
