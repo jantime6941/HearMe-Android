@@ -203,6 +203,7 @@ layout.addView(translationSpinner);
         if (resumeListening) {
     handler.postDelayed(() -> {
         keepListening = true;
+        setupTranslator();
         if (recognizer == null) {
             setupRecognizer();
         }
