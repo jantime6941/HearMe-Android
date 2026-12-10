@@ -356,7 +356,7 @@ translator.downloadModelIfNeeded()
 
                 partialText = "";
                 partialTranslation = "";
-translationRequestId++;
+                translationRequestId++;
                 updateCaptions();
 
                 if (keepListening) {
