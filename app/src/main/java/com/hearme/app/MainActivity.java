@@ -58,7 +58,11 @@ private int translationRequestId = 0;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
+if (savedInstanceState != null) {
+    transcript.append(
+        savedInstanceState.getString("saved_transcript", "")
+    );
+}
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(30, 50, 30, 30);
@@ -164,6 +168,9 @@ layout.addView(translationSpinner);
 
         captions = new TextView(this);
         captions.setText("ข้อความจากเสียงพูดจะแสดงที่นี่");
+        if (transcript.length() > 0) {
+    captions.setText(transcript.toString());
+        }
         captions.setTextSize(22);
         captions.setTextColor(Color.WHITE);
         captions.setPadding(15, 20, 15, 20);
@@ -498,7 +505,11 @@ translationRequestId++;
 updateCaptions();
 status.setText("⏹ หยุดรับเสียงแล้ว");
 }
-
+@Override
+protected void onSaveInstanceState(Bundle outState) {
+    outState.putString("saved_transcript", transcript.toString());
+    super.onSaveInstanceState(outState);
+}
 @Override
 protected void onDestroy() {
 
