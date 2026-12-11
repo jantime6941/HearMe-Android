@@ -243,9 +243,10 @@ private void showFloatingWindow() {
 
     if (!floatingManager.show()) {
         status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
+    } else {
+        updateCaptions();
     }
 }
-
 private void hideFloatingWindow() {
     if (floatingManager != null) {
         floatingManager.hide();
@@ -523,9 +524,20 @@ intent.putExtra(
         }
 
         captions.setText(savedText);
+    
+if (floatingManager != null) {
+    String floatingText = savedText;
+
+    int lastBlock = floatingText.lastIndexOf("\n\n");
+
+    if (lastBlock >= 0) {
+        floatingText = floatingText.substring(lastBlock + 2);
     }
 
-    private void scheduleRestart() {
+    floatingManager.updateCaption(floatingText);
+}
+}    
+        private void scheduleRestart() {
         handler.removeCallbacks(restartTask);
 
         if (keepListening) {
