@@ -179,7 +179,7 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
 
-        audioSourceSpinner = makeSpinner(new String[]{"แหล่งเสียง: ไมโครโฟน", "แหล่งเสียง: ภายในเครื่อง (ทดสอบ)"});
+        audioSourceSpinner = makeSpinner(new String[]{"แหล่งเสียง: ไมโครโฟน", "แหล่งเสียง: ภายในเครื่อง (AI ทดลอง)"});
         layout.addView(audioSourceSpinner);
         languageSpinner = makeSpinner(languageLabels("ภาษาเสียง: "));
         translationSpinner = makeSpinner(languageLabels("ภาษาซับ: "));
@@ -237,15 +237,16 @@ public class MainActivity extends Activity {
             if (internalMode()) {
                 internalStartDeadline = 0;
                 stopService(new Intent(this, InternalAudioService.class));
-                status.setText("หยุดทดสอบเสียงภายในเครื่องแล้ว");
+                status.setText("หยุดรับเสียงภายในเครื่องแล้ว");
                 refreshButtons();
             } else if (service != null) service.stopListening();
         });
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
                 if (internalMode()) {
-                    status.setText("ทดสอบเสียงภายในเครื่องเท่านั้น");
-                    captions.setText("ยังไม่รองรับการถอดเสียงภายในเป็นซับ");
+                    status.setText("พร้อมรับเสียงภายในเครื่อง");
+                    String text = InternalAudioService.getCaptionText();
+                    captions.setText(text.isEmpty() ? "กดเริ่มเพื่อถอดเสียงภายในเครื่อง" : text);
                     if (service != null && !service.isListening()) service.hideFloatingWindow();
                 } else if (service != null) {
                     service.setListener(listener);
@@ -290,21 +291,31 @@ public class MainActivity extends Activity {
             internalStartDeadline = 0;
             internalWasActive = true;
             status.setText(InternalAudioService.getCaptureStatus());
-            captions.setText("ทดสอบจับเสียงภายในเท่านั้น — ยังไม่รองรับการถอดเสียงเป็นซับ");
+            String text = InternalAudioService.getCaptionText();
+            String visible = text.isEmpty() ? "กำลังรอซับจากเสียงภายในเครื่อง..." : text;
+            if (!visible.contentEquals(captions.getText())) {
+                captions.setText(visible);
+                if (captions.getParent() instanceof ScrollView) {
+                    ScrollView scroll = (ScrollView) captions.getParent();
+                    scroll.post(() -> scroll.fullScroll(android.view.View.FOCUS_DOWN));
+                }
+            }
         } else if (internal && (internalWasActive || (internalStartDeadline != 0 && now >= internalStartDeadline))) {
             internalWasActive = false;
             internalStartDeadline = 0;
             status.setText(InternalAudioService.getCaptureStatus());
+            String text = InternalAudioService.getCaptionText();
+            if (!text.isEmpty()) captions.setText(text);
         }
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         start.setEnabled(idle);
         stop.setEnabled(connected && (listening || internalActive || internalStartDeadline > now));
         audioSourceSpinner.setEnabled(idle);
-        floatingButton.setEnabled(connected && !internal && !internalBusy);
-        languageSpinner.setEnabled(idle && !internal);
-        translationSpinner.setEnabled(idle && !internal);
-        displaySpinner.setEnabled(idle && !internal);
+        floatingButton.setEnabled(internal ? internalActive : connected && !internalBusy);
+        languageSpinner.setEnabled(idle);
+        translationSpinner.setEnabled(idle);
+        displaySpinner.setEnabled(idle);
     }
 
     @Override protected void onStart() {
@@ -385,6 +396,12 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, INTERNAL_NOTIFICATION_REQUEST);
             return;
         }
+        int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
+        String sourceCode = LANGUAGES[sourceIndex][0];
+        if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
+            status.setText("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น");
+            return;
+        }
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         internalRequestPending = true;
         refreshButtons();
@@ -413,13 +430,22 @@ public class MainActivity extends Activity {
         }
         if (service.isListening()) service.stopListening();
         service.hideFloatingWindow();
+        int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
+        int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
+        boolean both = displaySpinner.getSelectedItemPosition() == 1;
+        getSharedPreferences("world_languages", MODE_PRIVATE).edit()
+                .putInt("source", sourceIndex).putInt("target", targetIndex)
+                .putBoolean("both", both).apply();
         Intent intent = new Intent(this, InternalAudioService.class)
                 .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
-                .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data);
+                .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data)
+                .putExtra(InternalAudioService.EXTRA_SOURCE, LANGUAGES[sourceIndex][0])
+                .putExtra(InternalAudioService.EXTRA_TARGET, LANGUAGES[targetIndex][0])
+                .putExtra(InternalAudioService.EXTRA_BOTH, both);
         try {
             internalStartDeadline = android.os.SystemClock.elapsedRealtime() + 5000;
             status.setText("กำลังเตรียมจับเสียงภายในเครื่อง...");
-            captions.setText("ยังไม่รองรับการถอดเสียงภายในเป็นซับ");
+            captions.setText("กำลังเตรียม AI ถอดเสียงภายในเครื่อง...");
             startForegroundService(intent);
         } catch (RuntimeException e) {
             internalStartDeadline = 0;
@@ -434,13 +460,17 @@ public class MainActivity extends Activity {
                 Uri.parse("package:" + getPackageName())));
             return;
         }
+        if (internalMode()) {
+            if (!InternalAudioService.showFloatingCaption()) status.setText("เปิดซับลอยไม่ได้ กรุณาเริ่มรับเสียงก่อน");
+            return;
+        }
         if (service == null || !service.showFloatingWindow()) {
             status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
         }
     }
 
     @Override protected void onSaveInstanceState(Bundle outState) {
-        String text = service == null ? savedText : service.getText();
+        String text = internalMode() ? InternalAudioService.getCaptionText() : (service == null ? savedText : service.getText());
         // Limit the saved UI snapshot to avoid oversized Android state transactions.
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
