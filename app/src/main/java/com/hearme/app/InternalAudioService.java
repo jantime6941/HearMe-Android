@@ -124,7 +124,7 @@ public class InternalAudioService extends Service {
         Task<Void> modelDownload = null;
         try {
             // Catch missing assets before passing paths to the native library.
-            for (String asset : new String[]{"tiny-encoder.int8.onnx", "tiny-decoder.int8.onnx", "tiny-tokens.txt"}) {
+            for (String asset : new String[]{"base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt"}) {
                 try (java.io.InputStream ignored = getAssets().open("whisper/" + asset)) {}
             }
             if (!running) return;
