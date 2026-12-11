@@ -38,7 +38,7 @@ jobs:
           cp /tmp/sherpa-onnx-whisper-base/base-decoder.int8.onnx app/src/main/assets/whisper/
           cp /tmp/sherpa-onnx-whisper-base/base-tokens.txt app/src/main/assets/whisper/
       - name: Build APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
