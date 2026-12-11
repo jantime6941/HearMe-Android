@@ -255,6 +255,80 @@ public class InternalAudioService extends Service {
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
+    // Energy-based endpointing, not a trained speech activity detector.
+    // All processing stays local. Frames are 20 ms at ASR_RATE.
+    private static final class SpeechSegmenter {
+        private static final int FRAME = ASR_RATE / 50;
+        private static final int PRE_ROLL = 15; // 300 ms
+        private static final int START_FRAMES = 3; // 60 ms
+        private static final int END_FRAMES = 30; // 600 ms
+        private static final int MIN_ACTIVE = 12; // 240 ms total activity
+        private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
+        private final java.util.function.Consumer<float[]> output;
+        private final ArrayDeque<float[]> pre = new ArrayDeque<>();
+        private final float[] segment = new float[CHUNK_SIZE];
+        private float[] frame = new float[FRAME];
+        private int frameAt, segmentAt, consecutive, activeFrames, silentFrames;
+        private double energy;
+        private boolean started;
+
+        SpeechSegmenter(java.util.function.Consumer<float[]> output) {
+            this.output = output;
+        }
+
+        void accept(float sample) {
+            frame[frameAt++] = sample;
+            energy += (double) sample * sample;
+            if (frameAt != FRAME) return;
+            boolean active = Math.sqrt(energy / FRAME) >= ACTIVE_RMS;
+            float[] complete = frame;
+            frame = new float[FRAME];
+            frameAt = 0;
+            energy = 0;
+            if (!started) {
+                pre.addLast(complete);
+                while (pre.size() > PRE_ROLL) pre.removeFirst();
+                consecutive = active ? consecutive + 1 : 0;
+                if (consecutive < START_FRAMES) return;
+                started = true;
+                activeFrames = 0;
+                for (float[] previous : pre) {
+                    append(previous);
+                    double e = 0;
+                    for (float v : previous) e += (double) v * v;
+                    if (Math.sqrt(e / FRAME) >= ACTIVE_RMS) activeFrames++;
+                }
+                pre.clear();
+                silentFrames = 0;
+                return;
+            }
+            append(complete);
+            if (active) {
+                activeFrames++;
+                silentFrames = 0;
+            } else {
+                silentFrames++;
+            }
+            if (silentFrames >= END_FRAMES || segmentAt == segment.length) {
+                // Keep a short tail so the last syllable is not clipped.
+                int end = segmentAt - Math.max(0, silentFrames - 10) * FRAME;
+                if (activeFrames >= MIN_ACTIVE && end > 0) {
+                    output.accept(java.util.Arrays.copyOf(segment, end));
+                }
+                segmentAt = 0;
+                consecutive = 0;
+                activeFrames = 0;
+                silentFrames = 0;
+                started = false;
+            }
+        }
+
+        private void append(float[] data) {
+            System.arraycopy(data, 0, segment, segmentAt, data.length);
+            segmentAt += data.length;
+        }
+    }
+
     private void measure(AudioPlaybackCaptureConfiguration config) {
         AudioRecord record = null;
         try {
@@ -276,9 +350,14 @@ public class InternalAudioService extends Service {
                 throw new IllegalStateException("Recording did not start");
             short[] buffer = new short[4096];
             // Convert 48 kHz stereo PCM to 16 kHz mono, keeping partial groups across reads.
-            float[] chunk = new float[CHUNK_SIZE];
-            int chunkAt = 0, groupAt = 0;
-            double groupSum = 0, chunkEnergy = 0;
+            // Validate the configured format before interpreting PCM samples.
+            if (record.getSampleRate() != SAMPLE_RATE || record.getChannelCount() != 2) {
+                throw new IllegalStateException("Unexpected audio format: "
+                        + record.getSampleRate() + " Hz, " + record.getChannelCount() + " channels");
+            }
+            SpeechSegmenter segmenter = new SpeechSegmenter(this::enqueue);
+            int groupAt = 0;
+            double groupSum = 0;
             double sum = 0;
             long samples = 0;
             long windowStart = SystemClock.elapsedRealtime();
@@ -293,15 +372,7 @@ public class InternalAudioService extends Service {
                         float mono = (float) (groupSum / 6.0);
                         groupAt = 0;
                         groupSum = 0;
-                        chunk[chunkAt++] = mono;
-                        chunkEnergy += mono * mono;
-                        if (chunkAt == CHUNK_SIZE) {
-                            // Skip near-silence; this is not a full voice activity detector.
-                            if (Math.sqrt(chunkEnergy / CHUNK_SIZE) > 0.0005) enqueue(chunk);
-                            chunk = new float[CHUNK_SIZE];
-                            chunkAt = 0;
-                            chunkEnergy = 0;
-                        }
+                        segmenter.accept(mono);
                     }
                 }
                 samples += count;
