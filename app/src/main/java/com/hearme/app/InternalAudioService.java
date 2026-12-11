@@ -1,6 +1,22 @@
 package com.hearme.app;
 
 import android.app.Activity;
+import android.content.Context;
+import android.os.Build;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+import android.view.WindowManager;
+import android.provider.Settings;
+import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.nl.translate.Translation;
+import com.google.mlkit.nl.translate.TranslateLanguage;
+import com.google.mlkit.nl.translate.Translator;
+import com.google.mlkit.nl.translate.TranslatorOptions;
+import java.util.ArrayDeque;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.Locale;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -21,7 +37,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.Toast;
 
-/** Temporary audio-only diagnostic. PCM is measured in memory and discarded. */
+/** Internal playback capture with local, chunk-based Whisper transcription. */
 public class InternalAudioService extends Service {
     public static final String EXTRA_RESULT_CODE = "capture_result_code";
     public static final String EXTRA_RESULT_DATA = "capture_result_data";
@@ -34,11 +50,128 @@ public class InternalAudioService extends Service {
     private volatile boolean running;
     private boolean started;
     private static volatile boolean captureActive;
-    private static volatile String captureStatus = "ยังไม่ได้เริ่มทดสอบเสียงภายในเครื่อง";
-    private String endMessage = "หยุดทดสอบเสียงภายในเครื่องแล้ว";
+    private static volatile String captureStatus = "ยังไม่ได้เริ่มรับเสียงภายในเครื่อง";
+    private String endMessage = "หยุดรับเสียงภายในเครื่องแล้ว";
     public static boolean isCaptureActive() { return captureActive; }
     public static String getCaptureStatus() { return captureStatus; }
     private long lastUpdate;
+    public static final String EXTRA_SOURCE = "internal_source";
+    public static final String EXTRA_TARGET = "internal_target";
+    public static final String EXTRA_BOTH = "internal_both";
+    private static final int ASR_RATE = 16000;
+    private static final int CHUNK_SIZE = ASR_RATE * 6;
+    private final ArrayBlockingQueue<float[]> chunks = new ArrayBlockingQueue<>(2);
+    private final ArrayDeque<String> history = new ArrayDeque<>();
+    private static volatile String captionText = "";
+    private static InternalAudioService activeInstance; // main-thread only
+    private FloatingWindowManager floatingManager;
+    private Thread decodeThread;
+    private volatile String aiStatus = "กำลังโหลด Whisper AI...";
+    private volatile int droppedChunks;
+    private String source = "th", target = "th";
+    private boolean both;
+
+    public static String getCaptionText() { return captionText; }
+    public static boolean showFloatingCaption() {
+        InternalAudioService instance = activeInstance;
+        return instance != null && instance.running && instance.showOverlay();
+    }
+    private boolean showOverlay() {
+        if (!Settings.canDrawOverlays(this)) return false;
+        try {
+            if (floatingManager == null) {
+                Context context = this;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Display display = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+                    if (display != null) context = createDisplayContext(display)
+                            .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+                }
+                floatingManager = new FloatingWindowManager(context);
+            }
+            if (!floatingManager.show()) return false;
+            floatingManager.updateCaption(history.isEmpty() ? "กำลังรอซับจากเสียงภายใน..." : history.peekLast());
+            return true;
+        } catch (RuntimeException e) { return false; }
+    }
+    private void publishCaption(String text) {
+        main.post(() -> {
+            if (!running || activeInstance != this) return;
+            history.addLast(text);
+            while (history.size() > 100) history.removeFirst();
+            captionText = android.text.TextUtils.join("\n\n", history);
+            if (floatingManager != null) {
+                try { floatingManager.updateCaption(text); }
+                catch (RuntimeException e) { hideOverlay(); }
+            }
+        });
+    }
+    private void hideOverlay() {
+        if (floatingManager != null) {
+            try { floatingManager.hide(); } catch (RuntimeException ignored) {}
+            floatingManager = null;
+        }
+    }
+    private void enqueue(float[] audio) {
+        if (!chunks.offer(audio)) {
+            chunks.poll();
+            droppedChunks++;
+            chunks.offer(audio);
+        }
+    }
+    private void decodeAudio() {
+        WhisperEngine engine = null;
+        Translator translator = null;
+        Task<Void> modelDownload = null;
+        try {
+            // Catch missing assets before passing paths to the native library.
+            for (String asset : new String[]{"tiny-encoder.int8.onnx", "tiny-decoder.int8.onnx", "tiny-tokens.txt"}) {
+                try (java.io.InputStream ignored = getAssets().open("whisper/" + asset)) {}
+            }
+            if (!running) return;
+            engine = new WhisperEngine(this, source);
+            if (!running) return;
+            if (!source.equals(target)) {
+                translator = Translation.getClient(new TranslatorOptions.Builder()
+                        .setSourceLanguage(source).setTargetLanguage(target).build());
+                modelDownload = translator.downloadModelIfNeeded();
+            }
+            aiStatus = "Whisper พร้อม — กำลังรอเสียงพูด";
+            while (running) {
+                float[] audio = chunks.poll(250, TimeUnit.MILLISECONDS);
+                if (audio == null || !running) continue;
+                aiStatus = "AI กำลังถอดเสียง...";
+                String text = engine.transcribe(audio, ASR_RATE);
+                if (!running) break;
+                if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                if (translator == null) {
+                    publishCaption(text);
+                    aiStatus = "ถอดเสียงแล้ว";
+                } else {
+                    try {
+                        aiStatus = "กำลังเตรียมภาษาและแปลข้อความ...";
+                        Tasks.await(modelDownload, 60, TimeUnit.SECONDS);
+                        if (!running) break;
+                        String translated = Tasks.await(translator.translate(text), 15, TimeUnit.SECONDS);
+                        if (!running) break;
+                        publishCaption(both ? text + "\n🌐 " + translated : translated);
+                        aiStatus = "ถอดเสียงและแปลแล้ว";
+                    } catch (InterruptedException e) { throw e; }
+                    catch (Exception e) {
+                        aiStatus = "แปลไม่ได้ — ตรวจสอบอินเทอร์เน็ต/โมเดลภาษา";
+                        if (both && running) publishCaption(text + "\n[ยังแปลไม่ได้]");
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception | LinkageError e) {
+            android.util.Log.e("HearMeWhisper", "Whisper failed", e);
+            main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName() + ": " + e.getMessage()); });
+        } finally {
+            if (translator != null) translator.close();
+            if (engine != null) engine.close();
+        }
+    }
 
     private final MediaProjection.Callback projectionCallback = new MediaProjection.Callback() {
         @Override public void onStop() { endMessage = "การอนุญาตจับเสียงสิ้นสุดแล้ว"; running = false; stopSelf(); }
@@ -47,7 +180,7 @@ public class InternalAudioService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, "HearMe - ทดสอบเสียงภายในเครื่อง",
+                new NotificationChannel(CHANNEL, "HearMe - เสียงภายในเครื่อง",
                         NotificationManager.IMPORTANCE_LOW));
     }
 
@@ -60,6 +193,19 @@ public class InternalAudioService extends Service {
         if (started) return START_NOT_STICKY;
         started = true;
         captureActive = true;
+        activeInstance = this;
+        captionText = "";
+        source = intent.getStringExtra(EXTRA_SOURCE);
+        target = intent.getStringExtra(EXTRA_TARGET);
+        both = intent.getBooleanExtra(EXTRA_BOTH, false);
+        if (source == null) source = "th";
+        if (target == null) target = source;
+        if ("eo".equals(source) || "ga".equals(source)
+                || !TranslateLanguage.getAllLanguages().contains(source)
+                || !TranslateLanguage.getAllLanguages().contains(target)) {
+            fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");
+            return START_NOT_STICKY;
+        }
         captureStatus = "กำลังเตรียมจับเสียงภายในเครื่อง...";
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
         Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
@@ -81,6 +227,8 @@ public class InternalAudioService extends Service {
                             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                             .build();
             running = true;
+            decodeThread = new Thread(this::decodeAudio, "HearMe-Whisper");
+            decodeThread.start();
             new Thread(() -> measure(config), "HearMe-PlaybackAudio").start();
         } catch (RuntimeException e) {
             fail("เปิดระบบเสียงภายในเครื่องไม่ได้: " + e.getClass().getSimpleName());
@@ -96,14 +244,14 @@ public class InternalAudioService extends Service {
                 new Intent(this, InternalAudioService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setContentTitle("HearMe - ทดสอบเสียงภายในเครื่อง")
+                .setContentTitle("HearMe - เสียงภายในเครื่อง")
                 .setContentText(message)
                 .setStyle(new Notification.BigTextStyle().bigText(message))
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentIntent(open)
                 .setProgress(100, level, false)
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this,
-                        android.R.drawable.ic_media_pause), "หยุดทดสอบ", stop).build())
+                        android.R.drawable.ic_media_pause), "หยุด", stop).build())
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
@@ -127,6 +275,10 @@ public class InternalAudioService extends Service {
             if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IllegalStateException("Recording did not start");
             short[] buffer = new short[4096];
+            // Convert 48 kHz stereo PCM to 16 kHz mono, keeping partial groups across reads.
+            float[] chunk = new float[CHUNK_SIZE];
+            int chunkAt = 0, groupAt = 0;
+            double groupSum = 0, chunkEnergy = 0;
             double sum = 0;
             long samples = 0;
             long windowStart = SystemClock.elapsedRealtime();
@@ -136,6 +288,21 @@ public class InternalAudioService extends Service {
                 for (int i = 0; i < count; i++) {
                     double value = buffer[i] / 32768.0;
                     sum += value * value;
+                    groupSum += value;
+                    if (++groupAt == 6) {
+                        float mono = (float) (groupSum / 6.0);
+                        groupAt = 0;
+                        groupSum = 0;
+                        chunk[chunkAt++] = mono;
+                        chunkEnergy += mono * mono;
+                        if (chunkAt == CHUNK_SIZE) {
+                            // Skip near-silence; this is not a full voice activity detector.
+                            if (Math.sqrt(chunkEnergy / CHUNK_SIZE) > 0.0005) enqueue(chunk);
+                            chunk = new float[CHUNK_SIZE];
+                            chunkAt = 0;
+                            chunkEnergy = 0;
+                        }
+                    }
                 }
                 samples += count;
                 long now = SystemClock.elapsedRealtime();
@@ -149,8 +316,9 @@ public class InternalAudioService extends Service {
                     main.post(() -> {
                         if (running && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
                             lastUpdate = SystemClock.elapsedRealtime();
-                            captureStatus = message;
-                            getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(message, level));
+                            captureStatus = aiStatus + "\n" + message +
+                                    (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง");
+                            getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
                         }
                     });
                     sum = 0; samples = 0; windowStart = now;
@@ -179,8 +347,14 @@ public class InternalAudioService extends Service {
     @Override public void onTaskRemoved(Intent rootIntent) { running = false; stopSelf(); }
     @Override public void onDestroy() {
         running = false;
-        captureStatus = endMessage;
-        captureActive = false;
+        if (decodeThread != null) decodeThread.interrupt();
+        chunks.clear();
+        hideOverlay();
+        if (activeInstance == this) {
+            activeInstance = null;
+            captureStatus = endMessage;
+            captureActive = false;
+        }
         if (projection != null) {
             projection.unregisterCallback(projectionCallback);
             projection.stop();
