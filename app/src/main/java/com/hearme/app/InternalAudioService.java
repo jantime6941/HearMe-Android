@@ -33,10 +33,15 @@ public class InternalAudioService extends Service {
     private MediaProjection projection;
     private volatile boolean running;
     private boolean started;
+    private static volatile boolean captureActive;
+    private static volatile String captureStatus = "ยังไม่ได้เริ่มทดสอบเสียงภายในเครื่อง";
+    private String endMessage = "หยุดทดสอบเสียงภายในเครื่องแล้ว";
+    public static boolean isCaptureActive() { return captureActive; }
+    public static String getCaptureStatus() { return captureStatus; }
     private long lastUpdate;
 
     private final MediaProjection.Callback projectionCallback = new MediaProjection.Callback() {
-        @Override public void onStop() { running = false; stopSelf(); }
+        @Override public void onStop() { endMessage = "การอนุญาตจับเสียงสิ้นสุดแล้ว"; running = false; stopSelf(); }
     };
 
     @Override public void onCreate() {
@@ -54,6 +59,8 @@ public class InternalAudioService extends Service {
         }
         if (started) return START_NOT_STICKY;
         started = true;
+        captureActive = true;
+        captureStatus = "กำลังเตรียมจับเสียงภายในเครื่อง...";
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
         Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
         if (resultCode != Activity.RESULT_OK || resultData == null) {
@@ -142,6 +149,7 @@ public class InternalAudioService extends Service {
                     main.post(() -> {
                         if (running && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
                             lastUpdate = SystemClock.elapsedRealtime();
+                            captureStatus = message;
                             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(message, level));
                         }
                     });
@@ -160,6 +168,8 @@ public class InternalAudioService extends Service {
     }
 
     private void fail(String message) {
+        endMessage = message;
+        captureStatus = message;
         running = false;
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
         stopSelf();
@@ -169,6 +179,8 @@ public class InternalAudioService extends Service {
     @Override public void onTaskRemoved(Intent rootIntent) { running = false; stopSelf(); }
     @Override public void onDestroy() {
         running = false;
+        captureStatus = endMessage;
+        captureActive = false;
         if (projection != null) {
             projection.unregisterCallback(projectionCallback);
             projection.stop();
