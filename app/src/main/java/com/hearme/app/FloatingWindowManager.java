@@ -195,7 +195,7 @@ public class FloatingWindowManager {
             });
         }
 
-        controls.addView(arrows);
+        // controls.addView(arrows);
 
         // ล็อกตำแหน่ง
 
