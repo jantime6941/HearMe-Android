@@ -462,7 +462,7 @@ public class FloatingService extends Service {
         } catch (RuntimeException e) { return false; }
     }
 
-    private void hideFloatingWindow() {
+    public void hideFloatingWindow() {
         if (floatingManager != null) {
             try { floatingManager.hide(); } catch (RuntimeException ignored) {}
         }
