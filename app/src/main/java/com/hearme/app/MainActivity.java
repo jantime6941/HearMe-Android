@@ -9,6 +9,7 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -24,10 +25,94 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
+    private static final int INTERNAL_AUDIO_REQUEST = 102;
+    private static final int INTERNAL_MIC_REQUEST = 103;
+    private static final int INTERNAL_NOTIFICATION_REQUEST = 104;
     private FloatingService service;
     private boolean bound, starting;
     private TextView captions, status;
-    private Spinner languageSpinner, translationSpinner;
+    private Spinner languageSpinner, translationSpinner, displaySpinner;
+    // Code for ML Kit, requested speech locale, Thai display name.
+    private static final String[][] LANGUAGES = {
+        {"th", "th-TH", "ไทย"},
+        {"en", "en-US", "อังกฤษ"},
+        {"zh", "zh-CN", "จีน (กลาง)"},
+        {"ja", "ja-JP", "ญี่ปุ่น"},
+        {"ko", "ko-KR", "เกาหลี"},
+        {"vi", "vi-VN", "เวียดนาม"},
+        {"id", "id-ID", "อินโดนีเซีย"},
+        {"ms", "ms-MY", "มลายู"},
+        {"tl", "fil-PH", "ฟิลิปปินส์ (ตากาล็อก)"},
+        {"hi", "hi-IN", "ฮินดี"},
+        {"ar", "ar-SA", "อาหรับ"},
+        {"es", "es-ES", "สเปน"},
+        {"fr", "fr-FR", "ฝรั่งเศส"},
+        {"de", "de-DE", "เยอรมัน"},
+        {"ru", "ru-RU", "รัสเซีย"},
+        {"pt", "pt-BR", "โปรตุเกส"},
+        {"it", "it-IT", "อิตาลี"},
+        {"tr", "tr-TR", "ตุรกี"},
+        {"af", "af-ZA", "แอฟริคานส์"},
+        {"be", "be-BY", "เบลารุส"},
+        {"bg", "bg-BG", "บัลแกเรีย"},
+        {"bn", "bn-BD", "เบงกาลี"},
+        {"ca", "ca-ES", "คาตาลัน"},
+        {"cs", "cs-CZ", "เช็ก"},
+        {"cy", "cy-GB", "เวลส์"},
+        {"da", "da-DK", "เดนมาร์ก"},
+        {"el", "el-GR", "กรีก"},
+        {"eo", "eo", "เอสเปรันโต"},
+        {"et", "et-EE", "เอสโตเนีย"},
+        {"fa", "fa-IR", "เปอร์เซีย"},
+        {"fi", "fi-FI", "ฟินแลนด์"},
+        {"ga", "ga-IE", "ไอริช"},
+        {"gl", "gl-ES", "กาลิเซีย"},
+        {"gu", "gu-IN", "คุชราต"},
+        {"he", "he-IL", "ฮีบรู"},
+        {"hr", "hr-HR", "โครเอเชีย"},
+        {"ht", "ht-HT", "เฮติครีโอล"},
+        {"hu", "hu-HU", "ฮังการี"},
+        {"is", "is-IS", "ไอซ์แลนด์"},
+        {"ka", "ka-GE", "จอร์เจีย"},
+        {"kn", "kn-IN", "กันนาดา"},
+        {"lt", "lt-LT", "ลิทัวเนีย"},
+        {"lv", "lv-LV", "ลัตเวีย"},
+        {"mk", "mk-MK", "มาซิโดเนีย"},
+        {"mr", "mr-IN", "มราฐี"},
+        {"mt", "mt-MT", "มอลตา"},
+        {"nl", "nl-NL", "ดัตช์"},
+        {"no", "nb-NO", "นอร์เวย์"},
+        {"pl", "pl-PL", "โปแลนด์"},
+        {"ro", "ro-RO", "โรมาเนีย"},
+        {"sk", "sk-SK", "สโลวัก"},
+        {"sl", "sl-SI", "สโลวีเนีย"},
+        {"sq", "sq-AL", "แอลเบเนีย"},
+        {"sv", "sv-SE", "สวีเดน"},
+        {"sw", "sw-KE", "สวาฮีลี"},
+        {"ta", "ta-IN", "ทมิฬ"},
+        {"te", "te-IN", "เตลูกู"},
+        {"uk", "uk-UA", "ยูเครน"},
+        {"ur", "ur-PK", "อูรดู"}
+    };
+
+    private String[] languageLabels(String prefix) {
+        String[] labels = new String[LANGUAGES.length];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = prefix + LANGUAGES[i][2];
+        }
+        return labels;
+    }
+
+    private int languageIndex(String code, int column) {
+        for (int i = 0; i < LANGUAGES.length; i++) {
+            if (LANGUAGES[i][column].equals(code)) return i;
+        }
+        return 0;
+    }
+
+    private int safeIndex(int index) {
+        return index >= 0 && index < LANGUAGES.length ? index : 0;
+    }
     private Button start, stop, floatingButton;
     private String savedText = "";
 
@@ -39,8 +124,10 @@ public class MainActivity extends Activity {
         if (!visible.contentEquals(captions.getText())) captions.setText(visible);
         status.setText(message);
         if (listening && service != null) {
-            int sourceIndex = "th-TH".equals(service.getSource()) ? 0 : 1;
-            int targetIndex = "en".equals(service.getTarget()) ? 0 : 1;
+            int sourceIndex = languageIndex(service.getSource(), 1);
+            int targetIndex = languageIndex(service.getTarget(), 0);
+            int displayIndex = service.showsBothLanguages() ? 1 : 0;
+            if (displaySpinner.getSelectedItemPosition() != displayIndex) displaySpinner.setSelection(displayIndex);
             if (languageSpinner.getSelectedItemPosition() != sourceIndex) languageSpinner.setSelection(sourceIndex);
             if (translationSpinner.getSelectedItemPosition() != targetIndex) translationSpinner.setSelection(targetIndex);
         }
@@ -76,13 +163,20 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
 
-        languageSpinner = makeSpinner(new String[]{"🇹🇭 ภาษาไทย", "🇬🇧 English"});
-        translationSpinner = makeSpinner(new String[]{"🇬🇧 แปลเป็นภาษาอังกฤษ", "🇹🇭 แปลเป็นภาษาไทย"});
+        languageSpinner = makeSpinner(languageLabels("ภาษาเสียง: "));
+        translationSpinner = makeSpinner(languageLabels("ภาษาซับ: "));
+        displaySpinner = makeSpinner(new String[]{"แสดงเฉพาะภาษาซับ", "แสดงต้นฉบับ + คำแปล"});
         layout.addView(languageSpinner);
         layout.addView(translationSpinner);
+        layout.addView(displaySpinner);
+        android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
+        languageSpinner.setSelection(safeIndex(choices.getInt("source", 0)));
+        translationSpinner.setSelection(safeIndex(choices.getInt("target", 0)));
+        displaySpinner.setSelection(choices.getBoolean("both", false) ? 1 : 0);
         if (state != null) {
-            languageSpinner.setSelection(state.getInt("source_index", 0));
-            translationSpinner.setSelection(state.getInt("target_index", 0));
+            languageSpinner.setSelection(safeIndex(state.getInt("world_source_index", languageSpinner.getSelectedItemPosition())));
+            translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
+            displaySpinner.setSelection(state.getBoolean("world_both", displaySpinner.getSelectedItemPosition() == 1) ? 1 : 0);
             savedText = state.getString("saved_transcript", "");
         }
 
@@ -113,6 +207,17 @@ public class MainActivity extends Activity {
         floatingButton = new Button(this);
         floatingButton.setText("💬 เปิดซับหน้าจอลอย");
         layout.addView(floatingButton);
+        Button testAudio = new Button(this);
+        testAudio.setText("ทดสอบรับเสียงภายในเครื่อง");
+        layout.addView(testAudio);
+        Button stopTest = new Button(this);
+        stopTest.setText("หยุดทดสอบเสียงภายในเครื่อง");
+        layout.addView(stopTest);
+        testAudio.setOnClickListener(v -> requestInternalAudio());
+        stopTest.setOnClickListener(v -> {
+            stopService(new Intent(this, InternalAudioService.class));
+            status.setText("หยุดทดสอบเสียงภายในเครื่องแล้ว");
+        });
         start.setOnClickListener(v -> startListening());
         stop.setOnClickListener(v -> { if (service != null) service.stopListening(); });
         floatingButton.setOnClickListener(v -> showFloatingWindow());
@@ -125,7 +230,13 @@ public class MainActivity extends Activity {
 
     private Spinner makeSpinner(String[] items) {
         Spinner spinner = new Spinner(this);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            @Override public android.view.View getView(int position, android.view.View convertView, android.view.ViewGroup parent) {
+                android.view.View view = super.getView(position, convertView, parent);
+                if (view instanceof TextView) ((TextView) view).setTextColor(Color.WHITE);
+                return view;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         return spinner;
@@ -139,6 +250,7 @@ public class MainActivity extends Activity {
         floatingButton.setEnabled(connected);
         languageSpinner.setEnabled(connected && !listening && !starting);
         translationSpinner.setEnabled(connected && !listening && !starting);
+        displaySpinner.setEnabled(connected && !listening && !starting);
     }
 
     private void startListening() {
@@ -154,12 +266,20 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
             return;
         }
-        String source = languageSpinner.getSelectedItemPosition() == 0 ? "th-TH" : "en-US";
-        String target = translationSpinner.getSelectedItemPosition() == 0 ? "en" : "th";
+        stopService(new Intent(this, InternalAudioService.class));
+        int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
+        int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
+        String source = LANGUAGES[sourceIndex][1];
+        String target = LANGUAGES[targetIndex][0];
+        boolean both = displaySpinner.getSelectedItemPosition() == 1;
+        getSharedPreferences("world_languages", MODE_PRIVATE).edit()
+            .putInt("source", sourceIndex).putInt("target", targetIndex)
+            .putBoolean("both", both).apply();
         Intent intent = new Intent(this, FloatingService.class)
             .setAction(FloatingService.ACTION_START)
             .putExtra(FloatingService.EXTRA_SOURCE, source)
-            .putExtra(FloatingService.EXTRA_TARGET, target);
+            .putExtra(FloatingService.EXTRA_TARGET, target)
+            .putExtra(FloatingService.EXTRA_SHOW_BOTH, both);
         starting = true;
         refreshButtons();
         status.setText("กำลังเริ่มรับเสียง...");
@@ -177,8 +297,48 @@ public class MainActivity extends Activity {
         if (requestCode == MIC_REQUEST) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             status.setText(granted ? "อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง" : "กรุณาอนุญาตไมโครโฟนก่อนรับเสียง");
+        } else if (requestCode == INTERNAL_MIC_REQUEST || requestCode == INTERNAL_NOTIFICATION_REQUEST) {
+            status.setText("กรุณากดทดสอบเสียงภายในเครื่องอีกครั้ง");
         } else if (requestCode == NOTIFICATION_REQUEST) {
             status.setText("กรุณากดเริ่มรับเสียงอีกครั้ง");
+        }
+    }
+
+    private void requestInternalAudio() {
+        if (service == null || starting) {
+            status.setText("กรุณารอให้ระบบพร้อมก่อน");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, INTERNAL_MIC_REQUEST);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, INTERNAL_NOTIFICATION_REQUEST);
+            return;
+        }
+        stopService(new Intent(this, InternalAudioService.class));
+        MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
+        startActivityForResult(manager.createScreenCaptureIntent(), INTERNAL_AUDIO_REQUEST);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != INTERNAL_AUDIO_REQUEST) return;
+        if (resultCode != RESULT_OK || data == null) {
+            status.setText("ยกเลิกการทดสอบเสียงภายในเครื่อง");
+            return;
+        }
+        if (service != null && service.isListening()) service.stopListening();
+        Intent intent = new Intent(this, InternalAudioService.class)
+                .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
+                .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data);
+        try {
+            startForegroundService(intent);
+            status.setText("เปิดวิดีโอ แล้วดูระดับเสียงในแถบแจ้งเตือน HearMe");
+        } catch (RuntimeException e) {
+            status.setText("เริ่มทดสอบไม่ได้: " + e.getClass().getSimpleName());
         }
     }
 
@@ -198,8 +358,9 @@ public class MainActivity extends Activity {
         // Limit the saved UI snapshot to avoid oversized Android state transactions.
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
-        outState.putInt("source_index", languageSpinner.getSelectedItemPosition());
-        outState.putInt("target_index", translationSpinner.getSelectedItemPosition());
+        outState.putInt("world_source_index", languageSpinner.getSelectedItemPosition());
+        outState.putInt("world_target_index", translationSpinner.getSelectedItemPosition());
+        outState.putBoolean("world_both", displaySpinner.getSelectedItemPosition() == 1);
         super.onSaveInstanceState(outState);
     }
 
