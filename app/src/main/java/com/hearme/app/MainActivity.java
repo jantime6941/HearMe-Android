@@ -199,10 +199,10 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
         start = new Button(this);
-        start.setText("🎤 เริ่มรับเสียง");
+        start.setText("🎤 เริ่ม");
         layout.addView(start);
         stop = new Button(this);
-        stop.setText("หยุดรับเสียง");
+        stop.setText("หยุด");
         layout.addView(stop);
         floatingButton = new Button(this);
         floatingButton.setText("💬 เปิดซับหน้าจอลอย");
