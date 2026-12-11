@@ -23,6 +23,7 @@ import android.speech.SpeechRecognizer;
 import android.view.Display;
 import android.view.WindowManager;
 import com.google.mlkit.nl.translate.Translation;
+import com.google.mlkit.nl.translate.TranslateLanguage;
 import com.google.mlkit.nl.translate.Translator;
 import com.google.mlkit.nl.translate.TranslatorOptions;
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ public class FloatingService extends Service {
     public static final String ACTION_STOP = "com.hearme.app.STOP_LISTENING";
     public static final String EXTRA_SOURCE = "source_language";
     public static final String EXTRA_TARGET = "target_language";
+    public static final String EXTRA_SHOW_BOTH = "show_both_languages";
     private static final String CHANNEL = "hearme_microphone";
     private static final int NOTIFICATION_ID = 1001;
     private static final int MAX_ENTRIES = 200;
@@ -50,9 +52,6 @@ public class FloatingService extends Service {
         boolean requested;
         boolean provisional;
         Entry(String text) { this.text = text; }
-        String display() {
-            return text + (provisional ? " (ยังไม่ยืนยัน)" : "") + (translation.isEmpty() ? "" : "\n🌐 " + translation);
-        }
     }
 
     private final LocalBinder binder = new LocalBinder();
@@ -64,6 +63,7 @@ public class FloatingService extends Service {
     private FloatingWindowManager floatingManager;
     private Listener listener;
     private boolean listening, sessionActive, translationReady, sameLanguage, hasState;
+    private boolean showBothLanguages = true;
     private int generation, partialId, consecutiveErrors;
     private String source = "th-TH", target = "en";
     private String partial = "", partialTranslation = "", restoredText = "";
@@ -83,6 +83,7 @@ public class FloatingService extends Service {
     public boolean isListening() { return listening; }
     public String getSource() { return source; }
     public String getTarget() { return target; }
+    public boolean showsBothLanguages() { return showBothLanguages; }
     public void setListener(Listener value) { listener = value; publish(); }
     public void clearListener(Listener value) {
         if (listener == value) listener = null;
@@ -130,8 +131,15 @@ public class FloatingService extends Service {
             endCapture("ไม่พบบริการรู้จำเสียง");
             return START_NOT_STICKY;
         }
-        source = "en-US".equals(intent.getStringExtra(EXTRA_SOURCE)) ? "en-US" : "th-TH";
-        target = "th".equals(intent.getStringExtra(EXTRA_TARGET)) ? "th" : "en";
+        String requestedSource = intent.getStringExtra(EXTRA_SOURCE);
+        String requestedTarget = intent.getStringExtra(EXTRA_TARGET);
+        source = requestedSource == null ? "th-TH" : requestedSource;
+        target = requestedTarget == null ? "th" : requestedTarget;
+        if (translationCode(source) == null || !TranslateLanguage.getAllLanguages().contains(target)) {
+            endCapture("ภาษาที่เลือกไม่รองรับ");
+            return START_NOT_STICKY;
+        }
+        showBothLanguages = intent.getBooleanExtra(EXTRA_SHOW_BOTH, false);
         startCapture();
         return START_NOT_STICKY;
     }
@@ -170,9 +178,16 @@ public class FloatingService extends Service {
         beginRecognition();
     }
 
+    private String translationCode(String speechLocale) {
+        String code = speechLocale.split("-")[0];
+        if ("fil".equals(code)) code = "tl";
+        if ("nb".equals(code)) code = "no";
+        return TranslateLanguage.getAllLanguages().contains(code) ? code : null;
+    }
+
     private void setupTranslator() {
         translationReady = false;
-        String from = source.equals("th-TH") ? "th" : "en";
+        String from = translationCode(source);
         sameLanguage = from.equals(target);
         if (sameLanguage) {
             translationReady = true;
@@ -279,6 +294,11 @@ public class FloatingService extends Service {
                     endCapture("ไม่มีสิทธิ์ใช้ไมโครโฟน");
                     return;
                 }
+                if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+                        || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                    endCapture("เครื่องนี้ยังไม่รองรับภาษาพูดที่เลือก หรือยังไม่มีโมเดลเสียง (รหัส " + error + ")");
+                    return;
+                }
                 // Keep the last provisional text rather than silently dropping it.
                 addEntry(partial, partialTranslation, true);
                 clearPartial();
@@ -365,23 +385,39 @@ public class FloatingService extends Service {
         }
     }
 
+    // The output language is independent of the recognition language.
+    private String displayCaption(String original, String translated, boolean provisional) {
+        String suffix = provisional ? ("en".equals(target) && !showBothLanguages
+                ? " (unconfirmed)" : " (ยังไม่ยืนยัน)") : "";
+        if (showBothLanguages) {
+            return original + suffix + (translated.isEmpty() || sameLanguage
+                    ? "" : "\n🌐 " + translated);
+        }
+        if (sameLanguage) return original + suffix;
+        if (!translated.isEmpty()) return translated + suffix;
+        if ("en".equals(target)) return listening ? "Translating…" : "Translation unavailable";
+        return listening ? "กำลังแปล…" : "ยังไม่มีคำแปล";
+    }
+
     public String getText() {
         StringBuilder text = new StringBuilder(restoredText);
         for (Entry entry : entries) {
             if (text.length() > 0) text.append("\n\n");
-            text.append(entry.display());
+            text.append(displayCaption(entry.text, entry.translation, entry.provisional));
         }
         if (!partial.isEmpty()) {
             if (text.length() > 0) text.append("\n\n");
-            text.append(partial);
-            if (!partialTranslation.isEmpty()) text.append("\n🌐 ").append(partialTranslation);
+            text.append(displayCaption(partial, partialTranslation, false));
         }
         return text.toString();
     }
 
     private String overlayText() {
-        if (!partial.isEmpty()) return partial + (partialTranslation.isEmpty() ? "" : "\n🌐 " + partialTranslation);
-        if (!entries.isEmpty()) return entries.get(entries.size() - 1).display();
+        if (!partial.isEmpty()) return displayCaption(partial, partialTranslation, false);
+        if (!entries.isEmpty()) {
+            Entry last = entries.get(entries.size() - 1);
+            return displayCaption(last.text, last.translation, last.provisional);
+        }
         if (!restoredText.isEmpty()) {
             int index = restoredText.lastIndexOf("\n\n");
             return index < 0 ? restoredText : restoredText.substring(index + 2);
