@@ -16,9 +16,8 @@ public class WhisperEngine {
 
         OfflineWhisperModelConfig whisper =
                 new OfflineWhisperModelConfig();
-
-        whisper.setEncoder("whisper/tiny-encoder.int8.onnx");
-        whisper.setDecoder("whisper/tiny-decoder.int8.onnx");
+        whisper.setEncoder("whisper/base-encoder.int8.onnx");
+        whisper.setDecoder("whisper/base-decoder.int8.onnx");   
         whisper.setLanguage(language);
         whisper.setTask("transcribe");
 
@@ -26,8 +25,8 @@ public class WhisperEngine {
                 new OfflineModelConfig();
 
         model.setWhisper(whisper);
-        model.setTokens("whisper/tiny-tokens.txt");
-        model.setModelType("whisper");
+        
+        model.setTokens("whisper/base-tokens.txt");
         model.setNumThreads(2);
         model.setProvider("cpu");
         model.setDebug(false);
