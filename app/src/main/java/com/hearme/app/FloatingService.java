@@ -1,88 +1,474 @@
 package com.hearme.app;
 
-import android.app.Service;
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.hardware.display.DisplayManager;
+import android.os.Binder;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.view.Display;
+import android.view.WindowManager;
+import com.google.mlkit.nl.translate.Translation;
+import com.google.mlkit.nl.translate.Translator;
+import com.google.mlkit.nl.translate.TranslatorOptions;
+import java.util.ArrayList;
 
 public class FloatingService extends Service {
-
-    private static final String CHANNEL_ID =
-        "hearme_microphone";
-
+    public static final String ACTION_START = "com.hearme.app.START_LISTENING";
+    public static final String ACTION_STOP = "com.hearme.app.STOP_LISTENING";
+    public static final String EXTRA_SOURCE = "source_language";
+    public static final String EXTRA_TARGET = "target_language";
+    private static final String CHANNEL = "hearme_microphone";
     private static final int NOTIFICATION_ID = 1001;
+    private static final int MAX_ENTRIES = 200;
 
-    @Override
-    public void onCreate() {
-        super.onCreate();
-
-        NotificationChannel channel =
-            new NotificationChannel(
-                CHANNEL_ID,
-                "HearMe - รับเสียง",
-                NotificationManager.IMPORTANCE_LOW
-            );
-
-        NotificationManager manager =
-            getSystemService(NotificationManager.class);
-
-        manager.createNotificationChannel(channel);
+    public interface Listener {
+        void onUpdate(String text, String status, boolean listening);
     }
 
-    @Override
-    public int onStartCommand(
-        Intent intent, int flags, int startId) {
+    public final class LocalBinder extends Binder {
+        public FloatingService getService() { return FloatingService.this; }
+    }
 
-        Intent openApp =
-            new Intent(this, MainActivity.class);
-
-        PendingIntent pendingIntent =
-            PendingIntent.getActivity(
-                this,
-                0,
-                openApp,
-                PendingIntent.FLAG_UPDATE_CURRENT |
-                PendingIntent.FLAG_IMMUTABLE
-            );
-
-        Notification notification =
-            new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("HearMe")
-                .setContentText("เปิดบริการซับเบื้องหลัง")
-                .setSmallIcon(
-                    android.R.drawable.ic_btn_speak_now)
-                .setContentIntent(pendingIntent)
-                .setOngoing(true)
-                .build();
-
-        if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            );
-        } else {
-            startForeground(
-                NOTIFICATION_ID,
-                notification
-            );
+    private static final class Entry {
+        final String text;
+        String translation = "";
+        boolean requested;
+        boolean provisional;
+        Entry(String text) { this.text = text; }
+        String display() {
+            return text + (provisional ? " (ยังไม่ยืนยัน)" : "") + (translation.isEmpty() ? "" : "\n🌐 " + translation);
         }
+    }
 
+    private final LocalBinder binder = new LocalBinder();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ArrayList<Entry> entries = new ArrayList<>();
+    private final Runnable restartTask = this::beginRecognition;
+    private SpeechRecognizer recognizer;
+    private Translator translator;
+    private FloatingWindowManager floatingManager;
+    private Listener listener;
+    private boolean listening, sessionActive, translationReady, sameLanguage, hasState;
+    private int generation, partialId, consecutiveErrors;
+    private String source = "th-TH", target = "en";
+    private String partial = "", partialTranslation = "", restoredText = "";
+    private String status = "พร้อมรับเสียง 🎤";
+    private String translationWarning = "";
+    private String lastOverlay = null;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,
+            "HearMe - รับเสียง", NotificationManager.IMPORTANCE_LOW));
+    }
+
+    @Override public IBinder onBind(Intent intent) { return binder; }
+
+    public boolean isListening() { return listening; }
+    public String getSource() { return source; }
+    public String getTarget() { return target; }
+    public void setListener(Listener value) { listener = value; publish(); }
+    public void clearListener(Listener value) {
+        if (listener == value) listener = null;
+    }
+
+    public void restoreIdleSnapshot(String text) {
+        if (!hasState && !listening && text != null && !text.isEmpty()) {
+            restoredText = text;
+            hasState = true;
+            status = "⏹ หยุดรับเสียงแล้ว";
+        }
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        if (ACTION_STOP.equals(intent.getAction())) {
+            stopListening();
+            hideFloatingWindow();
+            return START_NOT_STICKY;
+        }
+        if (!ACTION_START.equals(intent.getAction())) {
+            if (!listening) stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (listening) return START_NOT_STICKY;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            setStatus("ไม่มีสิทธิ์ใช้ไมโครโฟน");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(NOTIFICATION_ID, makeNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                startForeground(NOTIFICATION_ID, makeNotification());
+            }
+        } catch (RuntimeException e) {
+            setStatus("เปิดบริการรับเสียงไม่ได้: " + e.getClass().getSimpleName());
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            endCapture("ไม่พบบริการรู้จำเสียง");
+            return START_NOT_STICKY;
+        }
+        source = "en-US".equals(intent.getStringExtra(EXTRA_SOURCE)) ? "en-US" : "th-TH";
+        target = "th".equals(intent.getStringExtra(EXTRA_TARGET)) ? "th" : "en";
+        startCapture();
         return START_NOT_STICKY;
     }
 
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
+    private Notification makeNotification() {
+        Intent open = new Intent(this, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent openApp = PendingIntent.getActivity(this, 0, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent stop = new Intent(this, FloatingService.class).setAction(ACTION_STOP);
+        PendingIntent stopAction = PendingIntent.getService(this, 1, stop,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+            .setContentTitle("HearMe")
+            .setContentText("กำลังรับเสียงและสร้างซับ")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(openApp)
+            .addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this,
+                    android.R.drawable.ic_media_pause), "หยุดรับเสียง", stopAction).build())
+            .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
-    @Override
-    public void onDestroy() {
+    private void startCapture() {
+        generation++;
+        partialId++;
+        entries.clear();
+        restoredText = "";
+        partial = partialTranslation = "";
+        translationWarning = "";
+        consecutiveErrors = 0;
+        listening = true;
+        hasState = true;
+        setStatus("กำลังเริ่มรับเสียง...");
+        setupTranslator();
+        beginRecognition();
+    }
+
+    private void setupTranslator() {
+        translationReady = false;
+        String from = source.equals("th-TH") ? "th" : "en";
+        sameLanguage = from.equals(target);
+        if (sameLanguage) {
+            translationReady = true;
+            return;
+        }
+        final int run = generation;
+        try {
+            Translator client = Translation.getClient(new TranslatorOptions.Builder()
+                .setSourceLanguage(from).setTargetLanguage(target).build());
+            translator = client;
+            translationWarning = "กำลังเตรียมภาษา";
+            publish();
+            client.downloadModelIfNeeded().addOnSuccessListener(result -> {
+                if (!current(run, client)) return;
+                translationReady = true;
+                translationWarning = "";
+                for (Entry entry : entries) translateEntry(entry);
+                translatePartial();
+                publish();
+            }).addOnFailureListener(error -> {
+                if (!current(run, client)) return;
+                translationWarning = "ดาวน์โหลดภาษาไม่สำเร็จ — ยังถอดเสียงได้";
+                publish();
+            });
+        } catch (RuntimeException e) {
+            translationWarning = "เปิดระบบแปลไม่ได้ — ยังถอดเสียงได้";
+            publish();
+        }
+    }
+
+    private boolean current(int run, Translator client) {
+        return listening && generation == run && translator == client;
+    }
+
+    private void translateEntry(Entry entry) {
+        if (sameLanguage) { entry.translation = entry.text; return; }
+        if (!translationReady || translator == null || entry.requested) return;
+        entry.requested = true;
+        final int run = generation;
+        final Translator client = translator;
+        client.translate(entry.text).addOnSuccessListener(result -> {
+            if (!current(run, client) || !entries.contains(entry)) return;
+            entry.translation = result;
+            publish();
+        }).addOnFailureListener(error -> {
+            if (current(run, client)) {
+                translationWarning = "บางข้อความแปลไม่สำเร็จ";
+                publish();
+            }
+        });
+    }
+
+    private void translatePartial() {
+        if (partial.isEmpty()) return;
+        if (sameLanguage) { partialTranslation = partial; return; }
+        if (!translationReady || translator == null) return;
+        final String text = partial;
+        final int request = ++partialId;
+        final int run = generation;
+        final Translator client = translator;
+        client.translate(text).addOnSuccessListener(result -> {
+            if (current(run, client) && partialId == request && text.equals(partial)) {
+                partialTranslation = result;
+                publish();
+            }
+        });
+    }
+
+    private void addEntry(String text, String existingTranslation, boolean provisional) {
+        if (text == null || text.trim().isEmpty()) return;
+        Entry entry = new Entry(text.trim());
+        entry.translation = existingTranslation;
+        entry.provisional = provisional;
+        entries.add(entry);
+        if (entries.size() > MAX_ENTRIES) entries.remove(0);
+        if (listening && entry.translation.isEmpty()) translateEntry(entry);
+    }
+
+    private void clearPartial() {
+        partial = partialTranslation = "";
+        partialId++;
+    }
+
+    private void setupRecognizer() {
+        final SpeechRecognizer instance = SpeechRecognizer.createSpeechRecognizer(this);
+        recognizer = instance;
+        instance.setRecognitionListener(new RecognitionListener() {
+            private boolean valid() { return listening && recognizer == instance; }
+            @Override public void onReadyForSpeech(Bundle params) {
+                if (valid()) setStatus("🎤 กำลังฟังเสียง...");
+            }
+            @Override public void onBeginningOfSpeech() {
+                if (valid()) setStatus("กำลังรับเสียงพูด...");
+            }
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {
+                if (valid()) setStatus("กำลังประมวลผล...");
+            }
+            @Override public void onError(int error) {
+                if (!valid()) return;
+                sessionActive = false;
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    endCapture("ไม่มีสิทธิ์ใช้ไมโครโฟน");
+                    return;
+                }
+                // Keep the last provisional text rather than silently dropping it.
+                addEntry(partial, partialTranslation, true);
+                clearPartial();
+                boolean normal = error == SpeechRecognizer.ERROR_NO_MATCH
+                    || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                consecutiveErrors = normal ? 0 : consecutiveErrors + 1;
+                if (consecutiveErrors >= 6) {
+                    endCapture("รับเสียงไม่สำเร็จหลายครั้ง (รหัส " + error + ") กรุณากดเริ่มใหม่");
+                    return;
+                }
+                if (!normal) resetRecognizer();
+                setStatus("กำลังเริ่มฟังใหม่ (รหัส " + error + ")");
+                scheduleRestart(normal ? 500 : Math.min(5000, 1000L * consecutiveErrors));
+            }
+            @Override public void onResults(Bundle results) {
+                if (!valid()) return;
+                sessionActive = false;
+                consecutiveErrors = 0;
+                String text = firstResult(results);
+                boolean provisional = text.isEmpty();
+                if (provisional) text = partial;
+                addEntry(text, text.equals(partial) ? partialTranslation : "", provisional);
+                clearPartial();
+                setStatus("กำลังฟังต่อ...");
+                scheduleRestart(300);
+            }
+            @Override public void onPartialResults(Bundle results) {
+                if (!valid()) return;
+                String text = firstResult(results);
+                if (text.isEmpty() || text.equals(partial)) return;
+                partial = text;
+                partialTranslation = "";
+                partialId++;
+                translatePartial();
+                setStatus("🎤 กำลังรับซับระหว่างพูด");
+            }
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+    }
+
+    private String firstResult(Bundle result) {
+        if (result == null) return "";
+        ArrayList<String> texts = result.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (texts == null || texts.isEmpty() || texts.get(0) == null) return "";
+        return texts.get(0).trim();
+    }
+
+    private void beginRecognition() {
+        if (!listening || sessionActive) return;
+        try {
+            if (recognizer == null) setupRecognizer();
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, source);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 300L);
+            sessionActive = true;
+            setStatus("กำลังเปิดไมโครโฟน...");
+            recognizer.startListening(intent);
+        } catch (RuntimeException e) {
+            resetRecognizer();
+            if (++consecutiveErrors >= 6) {
+                endCapture("เปิดไมโครโฟนไม่สำเร็จ กรุณากดเริ่มใหม่");
+            } else {
+                setStatus("กำลังลองเปิดไมโครโฟนใหม่...");
+                scheduleRestart(1500);
+            }
+        }
+    }
+
+    private void scheduleRestart(long delay) {
+        handler.removeCallbacks(restartTask);
+        if (listening) handler.postDelayed(restartTask, delay);
+    }
+
+    private void resetRecognizer() {
+        SpeechRecognizer old = recognizer;
+        recognizer = null;
+        sessionActive = false;
+        if (old != null) {
+            try { old.cancel(); } catch (RuntimeException ignored) {}
+            try { old.destroy(); } catch (RuntimeException ignored) {}
+        }
+    }
+
+    public String getText() {
+        StringBuilder text = new StringBuilder(restoredText);
+        for (Entry entry : entries) {
+            if (text.length() > 0) text.append("\n\n");
+            text.append(entry.display());
+        }
+        if (!partial.isEmpty()) {
+            if (text.length() > 0) text.append("\n\n");
+            text.append(partial);
+            if (!partialTranslation.isEmpty()) text.append("\n🌐 ").append(partialTranslation);
+        }
+        return text.toString();
+    }
+
+    private String overlayText() {
+        if (!partial.isEmpty()) return partial + (partialTranslation.isEmpty() ? "" : "\n🌐 " + partialTranslation);
+        if (!entries.isEmpty()) return entries.get(entries.size() - 1).display();
+        if (!restoredText.isEmpty()) {
+            int index = restoredText.lastIndexOf("\n\n");
+            return index < 0 ? restoredText : restoredText.substring(index + 2);
+        }
+        return listening ? "กำลังรอเสียงพูด..." : "HearMe - ซับหน้าจอลอย";
+    }
+
+    private void setStatus(String text) { status = text; publish(); }
+
+    private void publish() {
+        if (floatingManager != null) {
+            String text = overlayText();
+            if (!text.equals(lastOverlay)) {
+                try {
+                    floatingManager.updateCaption(text);
+                    lastOverlay = text;
+                } catch (RuntimeException e) {
+                    hideFloatingWindow();
+                }
+            }
+        }
+        if (listener != null) {
+            listener.onUpdate(getText(), status + (translationWarning.isEmpty() ? "" : "\n" + translationWarning), listening);
+        }
+    }
+
+    public boolean showFloatingWindow() {
+        try {
+            if (floatingManager == null) {
+                Context overlayContext = this;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Display display = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+                    if (display != null) overlayContext = createDisplayContext(display)
+                        .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+                }
+                floatingManager = new FloatingWindowManager(overlayContext);
+            }
+            if (!floatingManager.show()) return false;
+            lastOverlay = null;
+            publish();
+            return floatingManager != null;
+        } catch (RuntimeException e) { return false; }
+    }
+
+    private void hideFloatingWindow() {
+        if (floatingManager != null) {
+            try { floatingManager.hide(); } catch (RuntimeException ignored) {}
+        }
+        floatingManager = null;
+        lastOverlay = null;
+    }
+
+    public void stopListening() { endCapture("⏹ หยุดรับเสียงแล้ว"); }
+
+    private void endCapture(String message) {
+        listening = false;
+        generation++;
+        handler.removeCallbacks(restartTask);
+        addEntry(partial, partialTranslation, true);
+        clearPartial();
+        resetRecognizer();
+        if (translator != null) {
+            translator.close();
+            translator = null;
+        }
+        translationReady = false;
+        translationWarning = "";
+        hasState = true;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        setStatus(message);
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        stopListening();
+        hideFloatingWindow();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override public void onDestroy() {
+        listener = null;
+        listening = false;
+        generation++;
+        handler.removeCallbacksAndMessages(null);
+        resetRecognizer();
+        if (translator != null) { translator.close(); translator = null; }
+        hideFloatingWindow();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
