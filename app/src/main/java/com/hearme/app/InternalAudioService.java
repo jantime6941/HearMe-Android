@@ -59,7 +59,7 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
-    private static final int CHUNK_SIZE = ASR_RATE * 6;
+    private static final int CHUNK_SIZE = ASR_RATE * 10;
     private final ArrayBlockingQueue<float[]> chunks = new ArrayBlockingQueue<>(2);
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
