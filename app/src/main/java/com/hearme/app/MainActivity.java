@@ -2,71 +2,68 @@ package com.hearme.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
+import android.os.IBinder;
+import android.provider.Settings;
 import android.view.Gravity;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.TextView;
 import android.widget.Spinner;
-import android.widget.ArrayAdapter;
-import java.util.ArrayList;
-import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.Translation;
-import com.google.mlkit.nl.translate.TranslatorOptions;
-import com.google.mlkit.nl.translate.TranslateLanguage;
+import android.widget.TextView;
+
 public class MainActivity extends Activity {
-
     private static final int MIC_REQUEST = 100;
+    private static final int NOTIFICATION_REQUEST = 101;
+    private FloatingService service;
+    private boolean bound, starting;
+    private TextView captions, status;
+    private Spinner languageSpinner, translationSpinner;
+    private Button start, stop, floatingButton;
+    private String savedText = "";
 
-    private SpeechRecognizer recognizer;
-    private TextView captions;
-    private TextView status;
-private Spinner languageSpinner;
-private String selectedLanguage = "th-TH";
-    private Spinner translationSpinner;
-private String targetLanguage = "en";
-    private Translator translator;
-    private boolean translationReady = false;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final StringBuilder transcript = new StringBuilder();
+    private final FloatingService.Listener listener = (text, message, listening) -> {
+        starting = false;
+        savedText = text;
+        String visible = text.isEmpty() ? (listening ? "กำลังรอเสียงพูด..."
+            : "ข้อความจากเสียงพูดจะแสดงที่นี่") : text;
+        if (!visible.contentEquals(captions.getText())) captions.setText(visible);
+        status.setText(message);
+        if (listening && service != null) {
+            int sourceIndex = "th-TH".equals(service.getSource()) ? 0 : 1;
+            int targetIndex = "en".equals(service.getTarget()) ? 0 : 1;
+            if (languageSpinner.getSelectedItemPosition() != sourceIndex) languageSpinner.setSelection(sourceIndex);
+            if (translationSpinner.getSelectedItemPosition() != targetIndex) translationSpinner.setSelection(targetIndex);
+        }
+        refreshButtons();
+    };
 
-    private boolean keepListening = false;
-    private boolean sessionActive = false;
-    private String partialText = "";
-
-    private String partialTranslation = "";
-private int translationRequestId = 0;
-
-    private final Runnable restartTask = new Runnable() {
-        @Override
-        public void run() {
-            if (keepListening) {
-                beginRecognition();
-            }
+    private final ServiceConnection connection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            service = ((FloatingService.LocalBinder) binder).getService();
+            service.restoreIdleSnapshot(savedText);
+            service.setListener(listener);
+            refreshButtons();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            service = null;
+            starting = false;
+            status.setText("ขาดการเชื่อมต่อระบบรับเสียง");
+            refreshButtons();
         }
     };
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-if (savedInstanceState != null) {
-    transcript.append(
-        savedInstanceState.getString("saved_transcript", "")
-    );
-    selectedLanguage = savedInstanceState.getString("saved_language", "th-TH");
-targetLanguage = savedInstanceState.getString("saved_target_language", "en");
-}
-        boolean resumeListening = savedInstanceState != null
-        && savedInstanceState.getBoolean("was_listening", false);
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(30, 50, 30, 30);
@@ -78,90 +75,19 @@ targetLanguage = savedInstanceState.getString("saved_target_language", "en");
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
-languageSpinner = new Spinner(this);
 
-String[] languages = {
-    "🇹🇭 ภาษาไทย",
-    "🇬🇧 English"
-};
-
-ArrayAdapter<String> languageAdapter =
-    new ArrayAdapter<String>(
-        this,
-        android.R.layout.simple_spinner_item,
-        languages
-    );
-
-languageAdapter.setDropDownViewResource(
-    android.R.layout.simple_spinner_dropdown_item
-);
-
-languageSpinner.setAdapter(languageAdapter);
-languageSpinner.setSelection(selectedLanguage.equals("th-TH") ? 0 : 1);
-languageSpinner.setOnItemSelectedListener(
-    new android.widget.AdapterView.OnItemSelectedListener() {
-        @Override
-        public void onItemSelected(
-            android.widget.AdapterView<?> parent,
-            android.view.View view,
-            int position,
-            long id
-        ) {
-            selectedLanguage = position == 0 ? "th-TH" : "en-US";
+        languageSpinner = makeSpinner(new String[]{"🇹🇭 ภาษาไทย", "🇬🇧 English"});
+        translationSpinner = makeSpinner(new String[]{"🇬🇧 แปลเป็นภาษาอังกฤษ", "🇹🇭 แปลเป็นภาษาไทย"});
+        layout.addView(languageSpinner);
+        layout.addView(translationSpinner);
+        if (state != null) {
+            languageSpinner.setSelection(state.getInt("source_index", 0));
+            translationSpinner.setSelection(state.getInt("target_index", 0));
+            savedText = state.getString("saved_transcript", "");
         }
 
-        @Override
-        public void onNothingSelected(
-            android.widget.AdapterView<?> parent
-        ) {
-        }
-    }
-);
-
-layout.addView(languageSpinner);
-        translationSpinner = new Spinner(this);
-
-String[] translationLanguages = {
-    "🇬🇧 แปลเป็นภาษาอังกฤษ",
-    "🇹🇭 แปลเป็นภาษาไทย"
-};
-
-ArrayAdapter<String> translationAdapter =
-    new ArrayAdapter<String>(
-        this,
-        android.R.layout.simple_spinner_item,
-        translationLanguages
-    );
-
-translationAdapter.setDropDownViewResource(
-    android.R.layout.simple_spinner_dropdown_item
-);
-
-translationSpinner.setAdapter(translationAdapter);
-translationSpinner.setSelection(targetLanguage.equals("en") ? 0 : 1);
-translationSpinner.setOnItemSelectedListener(
-    new android.widget.AdapterView.OnItemSelectedListener() {
-        @Override
-        public void onItemSelected(
-            android.widget.AdapterView<?> parent,
-            android.view.View view,
-            int position,
-            long id
-        ) {
-            targetLanguage = position == 0 ? "en" : "th";
-        }
-
-        @Override
-        public void onNothingSelected(
-            android.widget.AdapterView<?> parent
-        ) {
-        }
-    }
-);
-
-layout.addView(translationSpinner);
         status = new TextView(this);
-        status.setText("พร้อมรับเสียง 🎤");
+        status.setText("กำลังเชื่อมต่อระบบรับเสียง...");
         status.setTextSize(17);
         status.setTextColor(Color.LTGRAY);
         status.setGravity(Gravity.CENTER);
@@ -169,429 +95,119 @@ layout.addView(translationSpinner);
         layout.addView(status);
 
         ScrollView scrollView = new ScrollView(this);
-
         captions = new TextView(this);
-        captions.setText("ข้อความจากเสียงพูดจะแสดงที่นี่");
-        if (transcript.length() > 0) {
-    captions.setText(transcript.toString());
-        }
+        captions.setText(savedText.isEmpty() ? "ข้อความจากเสียงพูดจะแสดงที่นี่" : savedText);
         captions.setTextSize(22);
         captions.setTextColor(Color.WHITE);
         captions.setPadding(15, 20, 15, 20);
-
         scrollView.addView(captions);
+        layout.addView(scrollView, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        layout.addView(
-            scrollView,
-            new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1
-            )
-        );
-
-        Button start = new Button(this);
+        start = new Button(this);
         start.setText("🎤 เริ่มรับเสียง");
         layout.addView(start);
-
-        Button stop = new Button(this);
+        stop = new Button(this);
         stop.setText("หยุดรับเสียง");
         layout.addView(stop);
-
+        floatingButton = new Button(this);
+        floatingButton.setText("💬 เปิดซับหน้าจอลอย");
+        layout.addView(floatingButton);
         start.setOnClickListener(v -> startListening());
-        stop.setOnClickListener(v -> stopListening());
-Button floatingButton = new Button(this);
-floatingButton.setText("💬 เปิดซับหน้าจอลอย");
-layout.addView(floatingButton);
-        floatingButton.setOnClickListener(v -> {
-    if (!android.provider.Settings.canDrawOverlays(this)) {
-        Intent intent = new Intent(
-            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            android.net.Uri.parse("package:" + getPackageName())
-        );
-        startActivity(intent);
-    } else {
-        showFloatingWindow();
-    }
-});
+        stop.setOnClickListener(v -> { if (service != null) service.stopListening(); });
+        floatingButton.setOnClickListener(v -> showFloatingWindow());
+
         setContentView(layout);
-        if (resumeListening) {
-    handler.postDelayed(() -> {
-        keepListening = true;
-        setupTranslator();
-        if (recognizer == null) {
-            setupRecognizer();
-        }
-        beginRecognition();
-    }, 500);
-        }
-
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{Manifest.permission.RECORD_AUDIO},
-                MIC_REQUEST
-            );
-        }
-    }
-    private FloatingWindowManager floatingManager;
-
-private void showFloatingWindow() {
-    if (floatingManager == null) {
-        floatingManager = new FloatingWindowManager(this);
+        refreshButtons();
+        bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
+        if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
     }
 
-    if (!floatingManager.show()) {
-        status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
-    } else {
-        updateCaptions();
+    private Spinner makeSpinner(String[] items) {
+        Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        return spinner;
     }
-}
-private void hideFloatingWindow() {
-    if (floatingManager != null) {
-        floatingManager.hide();
+
+    private void refreshButtons() {
+        boolean connected = service != null;
+        boolean listening = connected && service.isListening();
+        start.setEnabled(connected && !listening && !starting);
+        stop.setEnabled(connected && listening);
+        floatingButton.setEnabled(connected);
+        languageSpinner.setEnabled(connected && !listening && !starting);
+        translationSpinner.setEnabled(connected && !listening && !starting);
     }
-}
 
     private void startListening() {
-
-        if (keepListening) {
-            status.setText("กำลังรับเสียงอยู่แล้ว");
+        if (service == null || service.isListening() || starting) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
             return;
         }
-
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            status.setText("กรุณาอนุญาตไมโครโฟน");
-            requestPermissions(
-                new String[]{Manifest.permission.RECORD_AUDIO},
-                MIC_REQUEST
-            );
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
             return;
         }
-
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.setText("ไม่พบบริการรู้จำเสียง");
-            return;
-        }
-transcript.setLength(0);
-captions.setText("กำลังรอเสียงพูด...");
-        keepListening = true;
-        partialText = "";
-        partialTranslation = "";
-translationRequestId++;
-        handler.removeCallbacks(restartTask);
-setupTranslator();
-        if (recognizer == null) {
-            setupRecognizer();
-        }
-
-        beginRecognition();
-    }
-private void setupTranslator() {
-   translationReady = false;
-    if (translator != null) {
-        translator.close();
-        translator = null;
-    }
-
-    String sourceLanguage = selectedLanguage.equals("th-TH")
-            ? TranslateLanguage.THAI
-            : TranslateLanguage.ENGLISH;
-
-    TranslatorOptions options = new TranslatorOptions.Builder()
-            .setSourceLanguage(sourceLanguage)
-            .setTargetLanguage(targetLanguage)
-            .build();
-
-    translator = Translation.getClient(options);
-
-   status.setText("กำลังเตรียมระบบแปลภาษา...");
-
-translator.downloadModelIfNeeded()
-    .addOnSuccessListener(unused -> {
-        translationReady = true;
-        status.setText("✅ ระบบแปลภาษาพร้อมใช้งาน");
-    })
-    .addOnFailureListener(e -> {
-        status.setText("❌ ดาวน์โหลดภาษาไม่สำเร็จ");
-    });
-    }
-    private void setupRecognizer() {
-
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-
-        recognizer.setRecognitionListener(new RecognitionListener() {
-
-            @Override
-            public void onReadyForSpeech(Bundle params) {
-                status.setText("🎤 กำลังฟังเสียง...");
-            }
-
-            @Override
-            public void onBeginningOfSpeech() {
-                status.setText("กำลังรับเสียงพูด...");
-            }
-
-            @Override
-            public void onRmsChanged(float rmsdB) {}
-
-            @Override
-            public void onBufferReceived(byte[] buffer) {}
-
-            @Override
-            public void onEndOfSpeech() {
-                status.setText("กำลังประมวลผล...");
-            }
-
-            @Override
-            public void onError(int error) {
-                sessionActive = false;
-                // partialText = "";
-                updateCaptions();
-
-                if (!keepListening) {
-                    return;
-                }
-
-                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    keepListening = false;
-                    status.setText("ไม่มีสิทธิ์ใช้ไมโครโฟน");
-                    return;
-                }
-
-                if (error == SpeechRecognizer.ERROR_CLIENT ||
-                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                    resetRecognizer();
-                }
-
-                status.setText(
-                    "กำลังเริ่มฟังใหม่ (รหัส " + error + ")"
-                );
-
-                scheduleRestart();
-            }
-
-            @Override
-            public void onResults(Bundle results) {
-                sessionActive = false;
-
-                ArrayList<String> texts =
-                    results.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    );
-
-                if (texts != null && !texts.isEmpty()) {
-                    appendTranscript(texts.get(0));
-                }
-
-                partialText = "";
-                partialTranslation = "";
-                translationRequestId++;
-                updateCaptions();
-
-                if (keepListening) {
-                    status.setText("กำลังฟังต่อ...");
-                    scheduleRestart();
-                }
-            }
-
-            @Override
-            public void onPartialResults(Bundle partialResults) {
-
-                ArrayList<String> texts =
-                    partialResults.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    );
-
-                if (texts != null && !texts.isEmpty()) {
-                    partialText = texts.get(0);
-status.setText("🎤 ได้รับซับระหว่างพูด: " + partialText.length() + " ตัวอักษร");
-updateCaptions();
-
-                    if (translator != null && translationReady) {
-    final int requestId = ++translationRequestId;
-
-    translator.translate(partialText)
-        .addOnSuccessListener(result -> {
-            if (requestId == translationRequestId) {
-                partialTranslation = result;
-                updateCaptions();
-            }
-        });
-                    }
-                    
-                }
-            }
-
-            @Override
-            public void onEvent(int eventType, Bundle params) {}
-        });
-    }
-
-    private void beginRecognition() {
-
-        if (!keepListening || sessionActive) {
-            return;
-        }
-
-        if (recognizer == null) {
-            setupRecognizer();
-        }
-
-        Intent intent = new Intent(
-            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-        );
-
-        intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-        );
-
-        intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE,
-            selectedLanguage
-        );
-
-        intent.putExtra(
-            RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-            true
-        );
-intent.putExtra(
-    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-    500L
-);
-
-intent.putExtra(
-    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-    300L
-);
+        String source = languageSpinner.getSelectedItemPosition() == 0 ? "th-TH" : "en-US";
+        String target = translationSpinner.getSelectedItemPosition() == 0 ? "en" : "th";
+        Intent intent = new Intent(this, FloatingService.class)
+            .setAction(FloatingService.ACTION_START)
+            .putExtra(FloatingService.EXTRA_SOURCE, source)
+            .putExtra(FloatingService.EXTRA_TARGET, target);
+        starting = true;
+        refreshButtons();
+        status.setText("กำลังเริ่มรับเสียง...");
         try {
-            sessionActive = true;
-            status.setText("กำลังเปิดไมโครโฟน...");
-            recognizer.startListening(intent);
-
-        } catch (Exception e) {
-            sessionActive = false;
-
-            if (keepListening) {
-                status.setText("กำลังลองเปิดไมโครโฟนใหม่...");
-                resetRecognizer();
-                scheduleRestart();
-            }
+            startForegroundService(intent);
+        } catch (RuntimeException e) {
+            starting = false;
+            status.setText("เปิดบริการรับเสียงไม่ได้: " + e.getClass().getSimpleName());
+            refreshButtons();
         }
     }
 
-    private void appendTranscript(String text) {
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == MIC_REQUEST) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            status.setText(granted ? "อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง" : "กรุณาอนุญาตไมโครโฟนก่อนรับเสียง");
+        } else if (requestCode == NOTIFICATION_REQUEST) {
+            status.setText("กรุณากดเริ่มรับเสียงอีกครั้ง");
+        }
+    }
 
-        if (text == null || text.trim().isEmpty()) {
+    private void showFloatingWindow() {
+        if (!Settings.canDrawOverlays(this)) {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getPackageName())));
             return;
         }
-
-        if (transcript.length() > 0) {
-            transcript.append("\n\n");
-        }
-
-        transcript.append(text.trim());
-   if (translator != null && translationReady) {
-    translator.translate(text.trim())
-        .addOnSuccessListener(translatedText -> {
-            transcript.append("\n🌐 " + translatedText);
-            updateCaptions();
-        })
-        .addOnFailureListener(e -> {
-            status.setText("❌ แปลภาษาไม่สำเร็จ");
-        });
-   }
-    }
-
-    private void updateCaptions() {
-
-        String savedText = transcript.toString();
-
-        if (!partialText.isEmpty()) {
-            if (!savedText.isEmpty()) {
-                savedText += "\n\n";
-            }
-            savedText += partialText;
-            if (!partialTranslation.isEmpty()) {
-    savedText += "\n🌐 " + partialTranslation;
-            }
-        }
-
-        if (savedText.isEmpty()) {
-            savedText = "กำลังรอเสียงพูด...";
-        }
-
-        captions.setText(savedText);
-    
-if (floatingManager != null) {
-    String floatingText = savedText;
-
-    int lastBlock = floatingText.lastIndexOf("\n\n");
-
-    if (lastBlock >= 0) {
-        floatingText = floatingText.substring(lastBlock + 2);
-    }
-
-    floatingManager.updateCaption(floatingText);
-}
-}    
-        private void scheduleRestart() {
-        handler.removeCallbacks(restartTask);
-
-        if (keepListening) {
-            handler.postDelayed(restartTask, 300);
+        if (service == null || !service.showFloatingWindow()) {
+            status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
         }
     }
 
-    private void resetRecognizer() {
-
-        if (recognizer != null) {
-            recognizer.destroy();
-            recognizer = null;
-        }
-
-        sessionActive = false;
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        String text = service == null ? savedText : service.getText();
+        // Limit the saved UI snapshot to avoid oversized Android state transactions.
+        if (text.length() > 50000) text = text.substring(text.length() - 50000);
+        outState.putString("saved_transcript", text);
+        outState.putInt("source_index", languageSpinner.getSelectedItemPosition());
+        outState.putInt("target_index", translationSpinner.getSelectedItemPosition());
+        super.onSaveInstanceState(outState);
     }
 
-    private void stopListening() {
-    keepListening = false;
-    sessionActive = false;
-    partialText = "";
-partialTranslation = "";
-translationRequestId++;
-    handler.removeCallbacks(restartTask);
-
-    if (recognizer != null) {
-        recognizer.cancel();
-    }
-
-updateCaptions();
-status.setText("⏹ หยุดรับเสียงแล้ว");
-}
-@Override
-protected void onSaveInstanceState(Bundle outState) {
-    outState.putString("saved_transcript", transcript.toString());
-    outState.putString("saved_language", selectedLanguage);
-    outState.putString("saved_target_language", targetLanguage);
-    outState.putBoolean("was_listening", keepListening);
-    super.onSaveInstanceState(outState);
-}
-@Override
-protected void onDestroy() {
-hideFloatingWindow();
-        keepListening = false;
-        handler.removeCallbacks(restartTask);
-
-        if (recognizer != null) {
-            recognizer.destroy();
-            recognizer = null;
-        }
-if (translator != null) {
-    translator.close();
-    translator = null;
-    }
+    @Override protected void onDestroy() {
+        if (service != null) service.clearListener(listener);
+        if (bound) { unbindService(connection); bound = false; }
+        service = null;
+        // Do not stop the active service during rotation or when leaving the screen.
         super.onDestroy();
     }
 }
