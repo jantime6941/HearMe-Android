@@ -29,6 +29,14 @@ jobs:
         run: |
           mkdir -p app/libs
           curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o app/libs/sherpa-onnx.aar
+      - name: Download Whisper Model
+        run: |
+          mkdir -p app/src/main/assets/whisper
+          curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 -o /tmp/whisper.tar.bz2
+          tar -xjf /tmp/whisper.tar.bz2 -C /tmp
+          cp /tmp/sherpa-onnx-whisper-tiny/tiny-encoder.int8.onnx app/src/main/assets/whisper/
+          cp /tmp/sherpa-onnx-whisper-tiny/tiny-decoder.int8.onnx app/src/main/assets/whisper/
+          cp /tmp/sherpa-onnx-whisper-tiny/tiny-tokens.txt app/src/main/assets/whisper/
       - name: Build APK
         run: gradle assembleDebug
 
