@@ -106,7 +106,7 @@ public class InternalAudioService extends Service {
             droppedChunks = 0;
         }
         if (pause) hideOverlay();
-        aiStatus = pause ? "กำลังพักการรับเสียง..." : "กำลังเริ่มรับเสียงต่อ...";
+        aiStatus = pause ? "กำลังหยุดรับเสียง..." : "กำลังเริ่มรับเสียงต่อ...";
         captureStatus = aiStatus;
         lastUpdate = 0;
         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, 0));
@@ -574,7 +574,7 @@ public class InternalAudioService extends Service {
                     if ((epoch & 1) != 0) {
                         main.post(() -> {
                             if (running && captureEpoch == epoch) {
-                                captureStatus = "พักชั่วคราว — ไม่รับเสียง | สิทธิ์ยังอยู่";
+                                captureStatus = "หยุดรับเสียงแล้ว — สิทธิ์ยังอยู่ กดเริ่มได้เลย";
                                 getSystemService(NotificationManager.class).notify(
                                         NOTIFICATION_ID, notification(captureStatus, 0));
                             }
