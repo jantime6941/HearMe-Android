@@ -68,6 +68,7 @@ public class InternalAudioService extends Service {
     private Thread decodeThread;
     private volatile String aiStatus = "กำลังโหลด Whisper AI...";
     private volatile int droppedChunks;
+    private volatile String filterStatus = "กำลังเตรียมตัวกรองเสียง";
     private String source = "th", target = "th";
     private boolean both;
 
@@ -122,6 +123,7 @@ public class InternalAudioService extends Service {
         WhisperEngine engine = null;
         Translator translator = null;
         Task<Void> modelDownload = null;
+        SpeechFilters filters = null;
         try {
             // Catch missing assets before passing paths to the native library.
             for (String asset : new String[]{"base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt"}) {
@@ -130,6 +132,8 @@ public class InternalAudioService extends Service {
             if (!running) return;
             engine = new WhisperEngine(this, source);
             if (!running) return;
+            filters = new SpeechFilters(this);
+            filterStatus = filters.status();
             if (!source.equals(target)) {
                 translator = Translation.getClient(new TranslatorOptions.Builder()
                         .setSourceLanguage(source).setTargetLanguage(target).build());
@@ -139,8 +143,17 @@ public class InternalAudioService extends Service {
             while (running) {
                 float[] audio = chunks.poll(250, TimeUnit.MILLISECONDS);
                 if (audio == null || !running) continue;
+                aiStatus = "กำลังกรองเสียงก่อนถอดซับ...";
+                float[] cleaned = filters.clean(audio);
+                boolean hasSpeech = filters.hasSpeech(cleaned);
+                filterStatus = filters.status();
+                if (!running) break;
+                if (!hasSpeech) {
+                    aiStatus = "กำลังรอเสียงพูด";
+                    continue;
+                }
                 aiStatus = "AI กำลังถอดเสียง...";
-                String text = engine.transcribe(audio, ASR_RATE);
+                String text = engine.transcribe(cleaned, ASR_RATE);
                 if (!running) break;
                 if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
                 if (translator == null) {
@@ -168,9 +181,135 @@ public class InternalAudioService extends Service {
             android.util.Log.e("HearMeWhisper", "Whisper failed", e);
             main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName() + ": " + e.getMessage()); });
         } finally {
+            if (filters != null) filters.close();
             if (translator != null) translator.close();
             if (engine != null) engine.close();
         }
+    }
+
+    // Optional native speech enhancement and speech detection. The Android AAR
+    // has changed API shape across releases, so probe the API at runtime.
+    // All model inference is on the existing decoder worker, never the UI thread.
+    private static final class SpeechFilters {
+        private static final String PKG = "com.k2fsa.sherpa.onnx.";
+        private Object denoiser, vad;
+        private String gtcrnError = "ยังไม่พร้อม", vadError = "ยังไม่พร้อม";
+        private java.lang.reflect.Method denoiseRun, vadCompute, vadReset;
+        private static final int VAD_WINDOW = 512;
+        private static final float VAD_THRESHOLD = 0.45f;
+
+        SpeechFilters(Context context) {
+            try {
+                String path = "speech_filters/gtcrn_simple.onnx";
+                try (java.io.InputStream ignored = context.getAssets().open(path)) {}
+                Object gtcrn = newConfig("OfflineSpeechDenoiserGtcrnModelConfig");
+                set(gtcrn, "setModel", String.class, path);
+                Object model = newConfig("OfflineSpeechDenoiserModelConfig");
+                set(model, "setGtcrn", gtcrn.getClass(), gtcrn);
+                set(model, "setNumThreads", int.class, 1);
+                set(model, "setProvider", String.class, "cpu");
+                Object config = newConfig("OfflineSpeechDenoiserConfig");
+                set(config, "setModel", model.getClass(), model);
+                Class<?> type = Class.forName(PKG + "OfflineSpeechDenoiser");
+                denoiseRun = type.getMethod("run", float[].class, int.class);
+                denoiser = type.getConstructor(android.content.res.AssetManager.class,
+                        config.getClass()).newInstance(context.getAssets(), config);
+            } catch (Exception | LinkageError e) {
+                gtcrnError = reason(e);
+                android.util.Log.w("HearMeFilters", "GTCRN unavailable", e);
+                release(denoiser); denoiser = null;
+            }
+            try {
+                String path = "speech_filters/silero_vad.onnx";
+                try (java.io.InputStream ignored = context.getAssets().open(path)) {}
+                Object silero = newConfig("SileroVadModelConfig");
+                set(silero, "setModel", String.class, path);
+                set(silero, "setWindowSize", int.class, VAD_WINDOW);
+                set(silero, "setThreshold", float.class, VAD_THRESHOLD);
+                Object config = newConfig("VadModelConfig");
+                set(config, "setSileroVadModelConfig", silero.getClass(), silero);
+                set(config, "setSampleRate", int.class, ASR_RATE);
+                set(config, "setNumThreads", int.class, 1);
+                Class<?> type = Class.forName(PKG + "Vad");
+                vadCompute = type.getMethod("compute", float[].class);
+                vadReset = type.getMethod("reset");
+                vad = type.getConstructor(android.content.res.AssetManager.class,
+                        config.getClass()).newInstance(context.getAssets(), config);
+            } catch (Exception | LinkageError e) {
+                vadError = reason(e);
+                android.util.Log.w("HearMeFilters", "Silero VAD unavailable", e);
+                release(vad); vad = null;
+            }
+        }
+
+        private static Object newConfig(String name) throws Exception {
+            return Class.forName(PKG + name).getConstructor().newInstance();
+        }
+        private static void set(Object object, String name, Class<?> type, Object value)
+                throws Exception {
+            object.getClass().getMethod(name, type).invoke(object, value);
+        }
+
+        float[] clean(float[] input) {
+            if (denoiser == null) return input;
+            try {
+                Object result = denoiseRun.invoke(denoiser, input, ASR_RATE);
+                float[] output = (float[]) result.getClass().getMethod("getSamples").invoke(result);
+                int rate = ((Number) result.getClass().getMethod("getSampleRate").invoke(result)).intValue();
+                if (rate != ASR_RATE || output == null || output.length == 0)
+                    throw new IllegalStateException("Invalid denoised audio");
+                for (int i = 0; i < output.length; i++) {
+                    if (!Float.isFinite(output[i])) throw new IllegalStateException("Nonfinite audio");
+                    output[i] = Math.max(-1f, Math.min(1f, output[i]));
+                }
+                return output;
+            } catch (Exception | LinkageError e) {
+                gtcrnError = reason(e);
+                android.util.Log.w("HearMeFilters", "GTCRN failed; using original audio", e);
+                release(denoiser); denoiser = null;
+                return input;
+            }
+        }
+
+        boolean hasSpeech(float[] input) {
+            if (vad == null) return true; // keep existing energy segmenter as fallback
+            try {
+                vadReset.invoke(vad);
+                float[] window = new float[VAD_WINDOW];
+                int speechWindows = 0;
+                for (int offset = 0; offset < input.length; offset += VAD_WINDOW) {
+                    java.util.Arrays.fill(window, 0f);
+                    System.arraycopy(input, offset, window, 0,
+                            Math.min(VAD_WINDOW, input.length - offset));
+                    float probability = ((Number) vadCompute.invoke(vad, (Object) window)).floatValue();
+                    if (!Float.isFinite(probability)) throw new IllegalStateException("Invalid VAD result");
+                    // At least ~96 ms of detected speech; keep the complete audio
+                    // segment rather than clipping low-energy consonants.
+                    if (probability >= VAD_THRESHOLD && ++speechWindows >= 3) return true;
+                }
+                return false;
+            } catch (Exception | LinkageError e) {
+                vadError = reason(e);
+                android.util.Log.w("HearMeFilters", "VAD failed; using energy gate", e);
+                release(vad); vad = null;
+                return true;
+            }
+        }
+
+        String status() {
+            return (denoiser != null ? "GTCRN: เปิด" : "GTCRN: ไม่พร้อม (" + gtcrnError + ")")
+                    + " | " + (vad != null ? "VAD: เปิด" : "VAD: ไม่พร้อม (" + vadError + ")");
+        }
+        private static String reason(Throwable e) {
+            Throwable cause = e.getCause();
+            return e.getClass().getSimpleName() + (cause == null ? "" : "/" + cause.getClass().getSimpleName());
+        }
+        private static void release(Object object) {
+            if (object == null) return;
+            try { object.getClass().getMethod("release").invoke(object); }
+            catch (Exception | LinkageError e) { android.util.Log.w("HearMeFilters", "Release failed", e); }
+        }
+        void close() { release(denoiser); release(vad); denoiser = null; vad = null; }
     }
 
     private final MediaProjection.Callback projectionCallback = new MediaProjection.Callback() {
@@ -387,7 +526,7 @@ public class InternalAudioService extends Service {
                     main.post(() -> {
                         if (running && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
                             lastUpdate = SystemClock.elapsedRealtime();
-                            captureStatus = aiStatus + "\n" + message +
+                            captureStatus = aiStatus + "\n" + filterStatus + "\n" + message +
                                     (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง");
                             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
                         }
