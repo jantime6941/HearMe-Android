@@ -1,3 +1,4 @@
+
 name: Build HearMe APK
 
 on:
@@ -19,16 +20,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
       - name: Download Sherpa ONNX
         run: |
           mkdir -p app/libs
           curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o app/libs/sherpa-onnx.aar
+
       - name: Download Whisper Model
         run: |
           mkdir -p app/src/main/assets/whisper
@@ -37,6 +38,23 @@ jobs:
           cp /tmp/sherpa-onnx-whisper-base/base-encoder.int8.onnx app/src/main/assets/whisper/
           cp /tmp/sherpa-onnx-whisper-base/base-decoder.int8.onnx app/src/main/assets/whisper/
           cp /tmp/sherpa-onnx-whisper-base/base-tokens.txt app/src/main/assets/whisper/
+
+      - name: Download Speech Enhancement Models
+        run: |
+          mkdir -p app/src/main/assets/speech_filters
+          curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx -o app/src/main/assets/speech_filters/gtcrn_simple.onnx
+          curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx -o app/src/main/assets/speech_filters/silero_vad.onnx
+          test -s app/src/main/assets/speech_filters/gtcrn_simple.onnx
+          test -s app/src/main/assets/speech_filters/silero_vad.onnx
+
+      - name: Check Sherpa Speech Filter API
+        run: |
+          unzip -p app/libs/sherpa-onnx.aar classes.jar > /tmp/hearme-sherpa-classes.jar
+          jar tf /tmp/hearme-sherpa-classes.jar | grep -E 'OfflineSpeechDenoiser|SileroVadModelConfig|/Vad.class|/VadModelConfig.class' || true
+          for cls in OfflineSpeechDenoiser OfflineSpeechDenoiserConfig OfflineSpeechDenoiserModelConfig OfflineSpeechDenoiserGtcrnModelConfig DenoisedAudio Vad VadModelConfig SileroVadModelConfig; do
+            javap -classpath /tmp/hearme-sherpa-classes.jar com.k2fsa.sherpa.onnx.$cls || true
+          done
+
       - name: Build APK
         run: gradle assembleDebug "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
 
