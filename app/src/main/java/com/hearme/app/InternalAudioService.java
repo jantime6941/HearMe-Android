@@ -135,7 +135,13 @@ public class InternalAudioService extends Service {
             return true;
         } catch (RuntimeException e) { return false; }
     }
-    private void publishCaption(String text, int epoch) {
+    private void publishCaption(String rawText, int epoch) {
+        final String text = rawText
+                .replace('๐', '0').replace('๑', '1')
+                .replace('๒', '2').replace('๓', '3')
+                .replace('๔', '4').replace('๕', '5')
+                .replace('๖', '6').replace('๗', '7')
+                .replace('๘', '8').replace('๙', '9');
         main.post(() -> {
             if (!isCurrent(epoch) || activeInstance != this) return;
             history.addLast(text);
