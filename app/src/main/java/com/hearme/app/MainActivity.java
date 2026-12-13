@@ -220,15 +220,37 @@ public class MainActivity extends Activity {
         layout.addView(scrollView, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
+        // Step 60.1: visual styling only; keep all existing click listeners.
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = dp(12);
+        layout.addView(buttonRow, rowParams);
+
         start = new Button(this);
         start.setText("เริ่ม");
-        layout.addView(start);
+        styleActionButton(start, 0xFF785067, Color.WHITE, 0xFF785067);
+        LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        startParams.setMarginEnd(dp(6));
+        buttonRow.addView(start, startParams);
+
         stop = new Button(this);
         stop.setText("หยุด");
-        layout.addView(stop);
+        styleActionButton(stop, 0xFFF5E7EC, 0xFF633F52, 0xFFD5B6C4);
+        LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        stopParams.setMarginStart(dp(6));
+        buttonRow.addView(stop, stopParams);
+
         floatingButton = new Button(this);
-        floatingButton.setText("💬 เปิดซับหน้าจอลอย");
-        layout.addView(floatingButton);
+        floatingButton.setText("เปิดซับหน้าจอลอย");
+        styleActionButton(floatingButton, 0xFFF8F3EA, 0xFF5F4C3C, 0xFFE2D2BA);
+        LinearLayout.LayoutParams floatingParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        floatingParams.topMargin = dp(10);
+        layout.addView(floatingButton, floatingParams);
         start.setOnClickListener(v -> {
             if (internalMode()) {
                 if (InternalAudioService.isCaptureActive()) {
@@ -270,6 +292,45 @@ public class MainActivity extends Activity {
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private android.graphics.drawable.GradientDrawable buttonShape(int fill, int stroke) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(16));
+        shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
+    private void styleActionButton(Button button, int fill, int textColor, int stroke) {
+        int[][] states = new int[][] {
+                new int[] {-android.R.attr.state_enabled}, new int[] {}
+        };
+        android.graphics.drawable.StateListDrawable backgrounds =
+                new android.graphics.drawable.StateListDrawable();
+        backgrounds.addState(states[0], buttonShape(0xFFE8E3E6, 0xFFD8D0D5));
+        backgrounds.addState(states[1], buttonShape(fill, stroke));
+        android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x26000000), backgrounds,
+                buttonShape(Color.WHITE, Color.WHITE));
+        button.setBackgroundTintList(null);
+        button.setBackground(ripple);
+        button.setStateListAnimator(null);
+        button.setElevation(0f);
+        button.setTextColor(new android.content.res.ColorStateList(states,
+                new int[] {0xFF68626A, textColor}));
+        button.setTextSize(16);
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(dp(52));
+        button.setMinimumHeight(dp(52));
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
     }
 
     private Spinner makeSpinner(String[] items) {
