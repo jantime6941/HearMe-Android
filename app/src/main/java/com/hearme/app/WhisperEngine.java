@@ -1,12 +1,7 @@
 package com.hearme.app;
 
 import android.content.Context;
-
-import com.k2fsa.sherpa.onnx.OfflineRecognizer;
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
-import com.k2fsa.sherpa.onnx.OfflineModelConfig;
-import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig;
-import com.k2fsa.sherpa.onnx.OfflineStream;
+import com.k2fsa.sherpa.onnx.*;
 
 public class WhisperEngine {
 
@@ -14,19 +9,36 @@ public class WhisperEngine {
 
     public WhisperEngine(Context context, String language) {
 
-        OfflineWhisperModelConfig whisper =
-                new OfflineWhisperModelConfig();
-        whisper.setEncoder("whisper/base-encoder.int8.onnx");
-        whisper.setDecoder("whisper/base-decoder.int8.onnx");   
-        whisper.setLanguage(language);
-        whisper.setTask("transcribe");
-
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
-        model.setWhisper(whisper);
-        
-        model.setTokens("whisper/base-tokens.txt");
+        if ("th".equals(language)) {
+
+            OfflineTransducerModelConfig thai =
+                    new OfflineTransducerModelConfig();
+
+            thai.setEncoder("zipformer_th/encoder-epoch-12-avg-5.int8.onnx");
+            thai.setDecoder("zipformer_th/decoder-epoch-12-avg-5.onnx");
+            thai.setJoiner("zipformer_th/joiner-epoch-12-avg-5.int8.onnx");
+
+            model.setTransducer(thai);
+            model.setModelType("transducer");
+            model.setTokens("zipformer_th/tokens.txt");
+
+        } else {
+
+            OfflineWhisperModelConfig whisper =
+                    new OfflineWhisperModelConfig();
+
+            whisper.setEncoder("whisper/base-encoder.int8.onnx");
+            whisper.setDecoder("whisper/base-decoder.int8.onnx");
+            whisper.setLanguage(language);
+            whisper.setTask("transcribe");
+
+            model.setWhisper(whisper);
+            model.setTokens("whisper/base-tokens.txt");
+        }
+
         model.setNumThreads(2);
         model.setProvider("cpu");
         model.setDebug(false);
@@ -49,7 +61,8 @@ public class WhisperEngine {
             return "";
         }
 
-        OfflineStream stream = recognizer.createStream();
+        OfflineStream stream =
+                recognizer.createStream();
 
         try {
             stream.acceptWaveform(samples, sampleRate);
