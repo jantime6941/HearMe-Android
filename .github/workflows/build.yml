@@ -30,15 +30,12 @@ jobs:
           mkdir -p app/libs
           curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o app/libs/sherpa-onnx.aar
 
-      - name: Download Whisper Model
+      - name: Download Whisper Small Model
         run: |
           mkdir -p app/src/main/assets/whisper
-          curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2 -o /tmp/whisper.tar.bz2
-          tar -xjf /tmp/whisper.tar.bz2 -C /tmp
-          cp /tmp/sherpa-onnx-whisper-base/base-encoder.int8.onnx app/src/main/assets/whisper/
-          cp /tmp/sherpa-onnx-whisper-base/base-decoder.int8.onnx app/src/main/assets/whisper/
-          cp /tmp/sherpa-onnx-whisper-base/base-tokens.txt app/src/main/assets/whisper/
-
+          curl -fL --retry 3 https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx -o app/src/main/assets/whisper/base-encoder.int8.onnx
+          curl -fL --retry 3 https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx -o app/src/main/assets/whisper/base-decoder.int8.onnx
+          curl -fL --retry 3 https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt -o app/src/main/assets/whisper/base-tokens.txt
       - name: Download Speech Enhancement Models
         run: |
           mkdir -p app/src/main/assets/speech_filters
