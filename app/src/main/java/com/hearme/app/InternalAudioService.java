@@ -143,10 +143,10 @@ public class InternalAudioService extends Service {
             while (running) {
                 float[] audio = chunks.poll(250, TimeUnit.MILLISECONDS);
                 if (audio == null || !running) continue;
-                aiStatus = "กำลังกรองเสียงก่อนถอดซับ...";
-                float[] cleaned = filters.clean(audio);
-                boolean hasSpeech = filters.hasSpeech(cleaned);
-                filterStatus = filters.status();
+                aiStatus = "กำลังตรวจจับเสียงพูด...";
+float[] cleaned = audio;
+boolean hasSpeech = filters.hasSpeech(cleaned);
+filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
                 if (!running) break;
                 if (!hasSpeech) {
                     aiStatus = "กำลังรอเสียงพูด";
