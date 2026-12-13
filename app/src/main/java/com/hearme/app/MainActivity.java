@@ -232,17 +232,23 @@ public class MainActivity extends Activity {
         start.setOnClickListener(v -> {
             if (internalMode()) {
                 if (InternalAudioService.isCaptureActive()) {
-                    boolean changed = InternalAudioService.isCapturePaused()
-                            ? InternalAudioService.resumeCapture()
-                            : InternalAudioService.pauseCapture();
-                    if (!changed) status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                    if (InternalAudioService.isCapturePaused()
+                            && !InternalAudioService.resumeCapture()) {
+                        status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                    }
                     refreshButtons();
                 } else requestInternalAudio();
             } else startListening();
         });
         stop.setOnClickListener(v -> {
-            if (internalMode()) endInternalSession();
-            else if (service != null) service.stopListening();
+            if (internalMode()) {
+                if (InternalAudioService.isCaptureActive()) {
+                    if (!InternalAudioService.pauseCapture()) {
+                        status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                    }
+                    refreshButtons();
+                }
+            } else if (service != null) service.stopListening();
         });
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
@@ -264,13 +270,6 @@ public class MainActivity extends Activity {
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
-    }
-
-    private void endInternalSession() {
-        internalStartDeadline = 0;
-        stopService(new Intent(this, InternalAudioService.class));
-        status.setText("สิ้นสุดการรับเสียงภายในเครื่องแล้ว");
-        refreshButtons();
     }
 
     private Spinner makeSpinner(String[] items) {
@@ -320,10 +319,10 @@ public class MainActivity extends Activity {
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         boolean paused = internalActive && InternalAudioService.isCapturePaused();
-        start.setText(internal && internalActive ? (paused ? "เริ่มต่อ" : "หยุด") : "เริ่ม");
-        stop.setText(internal ? "สิ้นสุดการใช้งาน" : "หยุด");
-        start.setEnabled(idle || (internal && internalActive));
-        stop.setEnabled(internal ? (internalActive || internalStartDeadline > now) : connected && listening);
+        start.setText("เริ่ม");
+        stop.setText("หยุด");
+        start.setEnabled(idle || (internal && paused));
+        stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
         audioSourceSpinner.setEnabled(idle);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
         languageSpinner.setEnabled(idle);
