@@ -153,7 +153,13 @@ filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้า
                     continue;
                 }
                 aiStatus = "AI กำลังถอดเสียง...";
-                String text = engine.transcribe(cleaned, ASR_RATE);
+long decodeStart = SystemClock.elapsedRealtime();
+String text = engine.transcribe(cleaned, ASR_RATE);
+long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
+filterStatus += String.format(Locale.US,
+        "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
+        cleaned.length / (double) ASR_RATE,
+        decodeMs / 1000.0);
                 if (!running) break;
                 if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
                 if (translator == null) {
