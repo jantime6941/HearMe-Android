@@ -406,7 +406,7 @@ filterStatus += String.format(Locale.US,
         private static final int FRAME = ASR_RATE / 50;
         private static final int PRE_ROLL = 15; // 300 ms
         private static final int START_FRAMES = 3; // 60 ms
-        private static final int END_FRAMES = 30; // 600 ms
+        private static final int END_FRAMES = 15; // 600 ms
         private static final int MIN_ACTIVE = 12; // 240 ms total activity
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
         private final java.util.function.Consumer<float[]> output;
