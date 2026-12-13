@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
     private int safeIndex(int index) {
         return index >= 0 && index < LANGUAGES.length ? index : 0;
     }
-    private Button start, stop, floatingButton, endInternal;
+    private Button start, stop, floatingButton;
     private String savedText = "";
 
     private final FloatingService.Listener listener = (text, message, listening) -> {
@@ -226,30 +226,23 @@ public class MainActivity extends Activity {
         stop = new Button(this);
         stop.setText("หยุด");
         layout.addView(stop);
-        endInternal = new Button(this);
-        endInternal.setText("สิ้นสุดการใช้งาน");
-        endInternal.setVisibility(android.view.View.GONE);
-        layout.addView(endInternal);
-        endInternal.setOnClickListener(v -> endInternalSession());
         floatingButton = new Button(this);
         floatingButton.setText("💬 เปิดซับหน้าจอลอย");
         layout.addView(floatingButton);
         start.setOnClickListener(v -> {
             if (internalMode()) {
-                if (InternalAudioService.isCapturePaused()) {
-                    if (!InternalAudioService.resumeCapture())
-                        status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                if (InternalAudioService.isCaptureActive()) {
+                    boolean changed = InternalAudioService.isCapturePaused()
+                            ? InternalAudioService.resumeCapture()
+                            : InternalAudioService.pauseCapture();
+                    if (!changed) status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
                     refreshButtons();
                 } else requestInternalAudio();
             } else startListening();
         });
         stop.setOnClickListener(v -> {
-            if (internalMode()) {
-                if (InternalAudioService.isCaptureActive()) {
-                    InternalAudioService.pauseCapture();
-                    refreshButtons();
-                } else endInternalSession();
-            } else if (service != null) service.stopListening();
+            if (internalMode()) endInternalSession();
+            else if (service != null) service.stopListening();
         });
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
@@ -327,13 +320,10 @@ public class MainActivity extends Activity {
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         boolean paused = internalActive && InternalAudioService.isCapturePaused();
-        start.setText(paused ? "เริ่มต่อ" : "เริ่ม");
-        stop.setText(internal ? "พักชั่วคราว" : "หยุด");
-        start.setEnabled(idle || (internal && paused));
-        stop.setEnabled(internal ? internalActive && !paused : connected && listening);
-        endInternal.setVisibility(internal && (internalActive || internalStartDeadline > now)
-                ? android.view.View.VISIBLE : android.view.View.GONE);
-        endInternal.setEnabled(internalActive || internalStartDeadline > now);
+        start.setText(internal && internalActive ? (paused ? "เริ่มต่อ" : "หยุด") : "เริ่ม");
+        stop.setText(internal ? "สิ้นสุดการใช้งาน" : "หยุด");
+        start.setEnabled(idle || (internal && internalActive));
+        stop.setEnabled(internal ? (internalActive || internalStartDeadline > now) : connected && listening);
         audioSourceSpinner.setEnabled(idle);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
         languageSpinner.setEnabled(idle);
