@@ -60,7 +60,15 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
     private static final int CHUNK_SIZE = ASR_RATE * 2;
-    private final ArrayBlockingQueue<float[]> chunks = new ArrayBlockingQueue<>(2);
+    private final Object captureLock = new Object();
+    // Even = capturing, odd = paused. Every transition invalidates old audio/results.
+    private volatile int captureEpoch;
+    private static final class AudioChunk {
+        final float[] samples;
+        final int epoch;
+        AudioChunk(float[] samples, int epoch) { this.samples = samples; this.epoch = epoch; }
+    }
+    private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(2);
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
     private static InternalAudioService activeInstance; // main-thread only
@@ -72,10 +80,43 @@ public class InternalAudioService extends Service {
     private String source = "th", target = "th";
     private boolean both;
 
+    private boolean isCurrent(int epoch) {
+        return running && captureEpoch == epoch && (epoch & 1) == 0;
+    }
+
+    // Called on the main thread by MainActivity. The projection itself remains alive.
+    public static boolean isCapturePaused() {
+        InternalAudioService s = activeInstance;
+        return s != null && s.running && (s.captureEpoch & 1) != 0;
+    }
+    public static boolean pauseCapture() {
+        InternalAudioService s = activeInstance;
+        return s != null && s.changePause(true);
+    }
+    public static boolean resumeCapture() {
+        InternalAudioService s = activeInstance;
+        return s != null && s.changePause(false);
+    }
+    private boolean changePause(boolean pause) {
+        synchronized (captureLock) {
+            if (!running || projection == null) return false;
+            if (((captureEpoch & 1) != 0) == pause) return true;
+            captureEpoch++;
+            chunks.clear();
+            droppedChunks = 0;
+        }
+        if (pause) hideOverlay();
+        aiStatus = pause ? "กำลังพักการรับเสียง..." : "กำลังเริ่มรับเสียงต่อ...";
+        captureStatus = aiStatus;
+        lastUpdate = 0;
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, 0));
+        return true;
+    }
+
     public static String getCaptionText() { return captionText; }
     public static boolean showFloatingCaption() {
         InternalAudioService instance = activeInstance;
-        return instance != null && instance.running && instance.showOverlay();
+        return instance != null && instance.running && !isCapturePaused() && instance.showOverlay();
     }
     private boolean showOverlay() {
         if (!Settings.canDrawOverlays(this)) return false;
@@ -94,9 +135,9 @@ public class InternalAudioService extends Service {
             return true;
         } catch (RuntimeException e) { return false; }
     }
-    private void publishCaption(String text) {
+    private void publishCaption(String text, int epoch) {
         main.post(() -> {
-            if (!running || activeInstance != this) return;
+            if (!isCurrent(epoch) || activeInstance != this) return;
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n\n", history);
@@ -112,11 +153,15 @@ public class InternalAudioService extends Service {
             floatingManager = null;
         }
     }
-    private void enqueue(float[] audio) {
-        if (!chunks.offer(audio)) {
-            chunks.poll();
-            droppedChunks++;
-            chunks.offer(audio);
+    private void enqueue(float[] audio, int epoch) {
+        synchronized (captureLock) {
+            if (!isCurrent(epoch)) return;
+            AudioChunk chunk = new AudioChunk(audio, epoch);
+            if (!chunks.offer(chunk)) {
+                chunks.poll();
+                droppedChunks++;
+                chunks.offer(chunk);
+            }
         }
     }
     private void decodeAudio() {
@@ -141,43 +186,44 @@ public class InternalAudioService extends Service {
             }
             aiStatus = "Whisper พร้อม — กำลังรอเสียงพูด";
             while (running) {
-                float[] audio = chunks.poll(250, TimeUnit.MILLISECONDS);
-                if (audio == null || !running) continue;
+                AudioChunk chunk = chunks.poll(250, TimeUnit.MILLISECONDS);
+                if (chunk == null || !isCurrent(chunk.epoch)) continue;
+                int epoch = chunk.epoch;
                 aiStatus = "กำลังตรวจจับเสียงพูด...";
-float[] cleaned = audio;
-boolean hasSpeech = filters.hasSpeech(cleaned);
-filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
-                if (!running) break;
+                float[] cleaned = chunk.samples;
+                boolean hasSpeech = filters.hasSpeech(cleaned);
+                filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
+                if (!isCurrent(epoch)) continue;
                 if (!hasSpeech) {
                     aiStatus = "กำลังรอเสียงพูด";
                     continue;
                 }
                 aiStatus = "AI กำลังถอดเสียง...";
-long decodeStart = SystemClock.elapsedRealtime();
-String text = engine.transcribe(cleaned, ASR_RATE);
-long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
-filterStatus += String.format(Locale.US,
-        "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
-        cleaned.length / (double) ASR_RATE,
-        decodeMs / 1000.0);
-                if (!running) break;
+                long decodeStart = SystemClock.elapsedRealtime();
+                String text = engine.transcribe(cleaned, ASR_RATE);
+                long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
+                if (!isCurrent(epoch)) continue;
+                filterStatus += String.format(Locale.US,
+                        "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
+                        cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
                 if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
                 if (translator == null) {
-                    publishCaption(text);
+                    publishCaption(text, epoch);
                     aiStatus = "ถอดเสียงแล้ว";
                 } else {
                     try {
                         aiStatus = "กำลังเตรียมภาษาและแปลข้อความ...";
                         Tasks.await(modelDownload, 60, TimeUnit.SECONDS);
-                        if (!running) break;
+                        if (!isCurrent(epoch)) continue;
                         String translated = Tasks.await(translator.translate(text), 15, TimeUnit.SECONDS);
-                        if (!running) break;
-                        publishCaption(both ? text + "\n🌐 " + translated : translated);
+                        if (!isCurrent(epoch)) continue;
+                        publishCaption(both ? text + "\n🌐 " + translated : translated, epoch);
                         aiStatus = "ถอดเสียงและแปลแล้ว";
                     } catch (InterruptedException e) { throw e; }
                     catch (Exception e) {
+                        if (!isCurrent(epoch)) continue;
                         aiStatus = "แปลไม่ได้ — ตรวจสอบอินเทอร์เน็ต/โมเดลภาษา";
-                        if (both && running) publishCaption(text + "\n[ยังแปลไม่ได้]");
+                        if (both) publishCaption(text + "\n[ยังแปลไม่ได้]", epoch);
                     }
                 }
             }
@@ -396,7 +442,7 @@ filterStatus += String.format(Locale.US,
                 .setContentIntent(open)
                 .setProgress(100, level, false)
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this,
-                        android.R.drawable.ic_media_pause), "หยุด", stop).build())
+                        android.R.drawable.ic_media_pause), "สิ้นสุดการใช้งาน", stop).build())
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
@@ -406,7 +452,7 @@ filterStatus += String.format(Locale.US,
         private static final int FRAME = ASR_RATE / 50;
         private static final int PRE_ROLL = 15; // 300 ms
         private static final int START_FRAMES = 3; // 60 ms
-        private static final int END_FRAMES = 15; // 600 ms
+        private static final int END_FRAMES = 15; // 300 ms
         private static final int MIN_ACTIVE = 12; // 240 ms total activity
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
         private final java.util.function.Consumer<float[]> output;
@@ -490,9 +536,6 @@ filterStatus += String.format(Locale.US,
             if (record.getState() != AudioRecord.STATE_INITIALIZED)
                 throw new IllegalStateException("AudioRecord initialization failed");
             if (!running) return;
-            record.startRecording();
-            if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
-                throw new IllegalStateException("Recording did not start");
             short[] buffer = new short[4096];
             // Convert 48 kHz stereo PCM to 16 kHz mono, keeping partial groups across reads.
             // Validate the configured format before interpreting PCM samples.
@@ -500,14 +543,52 @@ filterStatus += String.format(Locale.US,
                 throw new IllegalStateException("Unexpected audio format: "
                         + record.getSampleRate() + " Hz, " + record.getChannelCount() + " channels");
             }
-            SpeechSegmenter segmenter = new SpeechSegmenter(this::enqueue);
+            SpeechSegmenter segmenter = null;
+            int recordEpoch = -1;
+            boolean recording = false;
             int groupAt = 0;
             double groupSum = 0;
             double sum = 0;
             long samples = 0;
             long windowStart = SystemClock.elapsedRealtime();
             while (running) {
+                final int epoch = captureEpoch;
+                if (recordEpoch != epoch) {
+                    if (recording) {
+                        record.stop();
+                        recording = false;
+                    }
+                    recordEpoch = epoch;
+                    segmenter = null;
+                    groupAt = 0;
+                    groupSum = 0;
+                    sum = 0;
+                    samples = 0;
+                    windowStart = SystemClock.elapsedRealtime();
+                    if ((epoch & 1) != 0) {
+                        main.post(() -> {
+                            if (running && captureEpoch == epoch) {
+                                captureStatus = "พักชั่วคราว — ไม่รับเสียง | สิทธิ์ยังอยู่";
+                                getSystemService(NotificationManager.class).notify(
+                                        NOTIFICATION_ID, notification(captureStatus, 0));
+                            }
+                        });
+                    }
+                }
+                if (!isCurrent(epoch)) {
+                    SystemClock.sleep(20);
+                    continue;
+                }
+                if (!recording) {
+                    record.startRecording();
+                    if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                        throw new IllegalStateException("Recording did not start");
+                    recording = true;
+                    segmenter = new SpeechSegmenter(audio -> enqueue(audio, epoch));
+                }
+                if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
+                if (!isCurrent(epoch)) continue;
                 if (count < 0) throw new IllegalStateException("Audio read " + count);
                 for (int i = 0; i < count; i++) {
                     double value = buffer[i] / 32768.0;
@@ -530,7 +611,7 @@ filterStatus += String.format(Locale.US,
                             ? "สัญญาณเงียบ (0) — ลองเปิดวิดีโอ"
                             : String.format(java.util.Locale.US, "พบสัญญาณเสียง: %.1f dBFS (ระดับ %d/100)", db, level);
                     main.post(() -> {
-                        if (running && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
+                        if (isCurrent(epoch) && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
                             lastUpdate = SystemClock.elapsedRealtime();
                             captureStatus = aiStatus + "\n" + filterStatus + "\n" + message +
                                     (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง");
