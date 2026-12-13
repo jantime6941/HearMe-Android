@@ -27,7 +27,7 @@ public class WhisperEngine {
         model.setWhisper(whisper);
         
         model.setTokens("whisper/base-tokens.txt");
-        model.setNumThreads(2);
+        model.setNumThreads(4);
         model.setProvider("cpu");
         model.setDebug(false);
 
