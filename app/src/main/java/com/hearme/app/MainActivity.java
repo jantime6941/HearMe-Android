@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
     private int safeIndex(int index) {
         return index >= 0 && index < LANGUAGES.length ? index : 0;
     }
-    private Button start, stop, floatingButton;
+    private Button start, stop, floatingButton, endInternal;
     private String savedText = "";
 
     private final FloatingService.Listener listener = (text, message, listening) -> {
@@ -226,19 +226,29 @@ public class MainActivity extends Activity {
         stop = new Button(this);
         stop.setText("หยุด");
         layout.addView(stop);
+        endInternal = new Button(this);
+        endInternal.setText("สิ้นสุดการใช้งาน");
+        endInternal.setVisibility(android.view.View.GONE);
+        layout.addView(endInternal);
+        endInternal.setOnClickListener(v -> endInternalSession());
         floatingButton = new Button(this);
         floatingButton.setText("💬 เปิดซับหน้าจอลอย");
         layout.addView(floatingButton);
         start.setOnClickListener(v -> {
-            if (internalMode()) requestInternalAudio();
-            else startListening();
+            if (internalMode()) {
+                if (InternalAudioService.isCapturePaused()) {
+                    if (!InternalAudioService.resumeCapture())
+                        status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                    refreshButtons();
+                } else requestInternalAudio();
+            } else startListening();
         });
         stop.setOnClickListener(v -> {
             if (internalMode()) {
-                internalStartDeadline = 0;
-                stopService(new Intent(this, InternalAudioService.class));
-                status.setText("หยุดรับเสียงภายในเครื่องแล้ว");
-                refreshButtons();
+                if (InternalAudioService.isCaptureActive()) {
+                    InternalAudioService.pauseCapture();
+                    refreshButtons();
+                } else endInternalSession();
             } else if (service != null) service.stopListening();
         });
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
@@ -261,6 +271,13 @@ public class MainActivity extends Activity {
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
+    }
+
+    private void endInternalSession() {
+        internalStartDeadline = 0;
+        stopService(new Intent(this, InternalAudioService.class));
+        status.setText("สิ้นสุดการรับเสียงภายในเครื่องแล้ว");
+        refreshButtons();
     }
 
     private Spinner makeSpinner(String[] items) {
@@ -309,10 +326,16 @@ public class MainActivity extends Activity {
         }
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
-        start.setEnabled(idle);
-        stop.setEnabled(connected && (listening || internalActive || internalStartDeadline > now));
+        boolean paused = internalActive && InternalAudioService.isCapturePaused();
+        start.setText(paused ? "เริ่มต่อ" : "เริ่ม");
+        stop.setText(internal ? "พักชั่วคราว" : "หยุด");
+        start.setEnabled(idle || (internal && paused));
+        stop.setEnabled(internal ? internalActive && !paused : connected && listening);
+        endInternal.setVisibility(internal && (internalActive || internalStartDeadline > now)
+                ? android.view.View.VISIBLE : android.view.View.GONE);
+        endInternal.setEnabled(internalActive || internalStartDeadline > now);
         audioSourceSpinner.setEnabled(idle);
-        floatingButton.setEnabled(internal ? internalActive : connected && !internalBusy);
+        floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
         languageSpinner.setEnabled(idle);
         translationSpinner.setEnabled(idle);
         displaySpinner.setEnabled(idle);
