@@ -82,7 +82,7 @@ public class InternalAudioService extends Service {
         public final String source, target;
         public final boolean both;
         LanguageConfig(String source, String target, boolean both) {
-            this.source = source; this.target = target; this.both = both;
+            this.source = source; this.target = target; this.both = false; // Internal audio: target captions only
         }
     }
     private volatile LanguageConfig languageConfig = new LanguageConfig("th", "th", false);
@@ -99,14 +99,29 @@ public class InternalAudioService extends Service {
     public static boolean changeLanguages(String source, String target, boolean both) {
         InternalAudioService s = activeInstance;
         if (s == null || !supported(source, target)) return false;
+        boolean targetChanged;
         synchronized (s.captureLock) {
             if (!s.running || s.projection == null) return false;
             LanguageConfig old = s.languageConfig;
-            if (old.source.equals(source) && old.target.equals(target) && old.both == both) return true;
-            s.languageConfig = new LanguageConfig(source, target, both);
-            s.captureEpoch += 2; // preserve paused/running state, invalidate old audio/results
-            s.chunks.clear();
-            s.droppedChunks = 0;
+            if (old.source.equals(source) && old.target.equals(target)) return true;
+            targetChanged = !old.target.equals(target);
+            s.languageConfig = new LanguageConfig(source, target, false);
+            // Only a SOURCE change requires a new speech segment/ASR epoch.
+            // A target-only change preserves audio capture, queued speech and the ASR engine.
+            if (!old.source.equals(source)) {
+                s.captureEpoch += 2;
+                s.chunks.clear();
+                s.droppedChunks = 0;
+            }
+        }
+        if (targetChanged) {
+            // Main thread: clear old-language captions; config identity rejects stale results.
+            s.history.clear();
+            captionText = "";
+            if (s.floatingManager != null) {
+                try { s.floatingManager.updateCaption(""); }
+                catch (RuntimeException e) { s.hideOverlay(); }
+            }
         }
         s.aiStatus = isCapturePaused() ? "หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว"
                 : "กำลังเปลี่ยนภาษา...";
@@ -179,7 +194,11 @@ public class InternalAudioService extends Service {
             return true;
         } catch (RuntimeException e) { return false; }
     }
-    private void publishCaption(String rawText, int epoch) {
+    private boolean isCurrentLanguage(int epoch, LanguageConfig cfg) {
+        return isCurrent(epoch) && languageConfig == cfg;
+    }
+
+    private void publishCaption(String rawText, int epoch, LanguageConfig cfg) {
         final String text = rawText
                 .replace('๐', '0').replace('๑', '1')
                 .replace('๒', '2').replace('๓', '3')
@@ -187,7 +206,7 @@ public class InternalAudioService extends Service {
                 .replace('๖', '6').replace('๗', '7')
                 .replace('๘', '8').replace('๙', '9');
         main.post(() -> {
-            if (!isCurrent(epoch) || activeInstance != this) return;
+            if (!isCurrentLanguage(epoch, cfg) || activeInstance != this) return;
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n\n", history);
@@ -243,18 +262,6 @@ public class InternalAudioService extends Service {
                         engineSource = cfg.source;
                     }
                     if (!isCurrent(epoch)) continue;
-                    if (!cfg.source.equals(translatorSource) || !cfg.target.equals(translatorTarget)) {
-                        if (translator != null) { translator.close(); translator = null; }
-                        modelDownload = null;
-                        translatorSource = null; translatorTarget = null;
-                        if (!cfg.source.equals(cfg.target)) {
-                            translator = Translation.getClient(new TranslatorOptions.Builder()
-                                    .setSourceLanguage(cfg.source).setTargetLanguage(cfg.target).build());
-                            modelDownload = translator.downloadModelIfNeeded();
-                        }
-                        translatorSource = cfg.source; translatorTarget = cfg.target;
-                    }
-                    if (!isCurrent(epoch)) continue;
                     aiStatus = "กำลังตรวจจับเสียงพูด...";
                     float[] cleaned = chunk.samples;
                     boolean hasSpeech = filters.hasSpeech(cleaned);
@@ -270,49 +277,63 @@ public class InternalAudioService extends Service {
                             "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
                             cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
                     if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                    // Reuse recognized speech when only the target changed during ASR.
+                    final LanguageConfig targetCfg = languageConfig;
+                    if (!isCurrent(epoch) || !cfg.source.equals(targetCfg.source)) continue;
+                    if (!targetCfg.source.equals(translatorSource) || !targetCfg.target.equals(translatorTarget)) {
+                        if (translator != null) { translator.close(); translator = null; }
+                        modelDownload = null;
+                        translatorSource = null; translatorTarget = null;
+                        if (!targetCfg.source.equals(targetCfg.target)) {
+                            translator = Translation.getClient(new TranslatorOptions.Builder()
+                                    .setSourceLanguage(targetCfg.source).setTargetLanguage(targetCfg.target).build());
+                            modelDownload = translator.downloadModelIfNeeded();
+                        }
+                        translatorSource = targetCfg.source; translatorTarget = targetCfg.target;
+                    }
+                    if (!isCurrentLanguage(epoch, targetCfg)) continue;
                     if (translator == null) {
-                        publishCaption(text, epoch);
+                        publishCaption(text, epoch, targetCfg);
                         aiStatus = "ถอดเสียงแล้ว";
                     } else {
                         try {
                             if (modelDownload != null && !modelDownload.isComplete()) {
                                 aiStatus = "กำลังดาวน์โหลดโมเดลภาษา — ใช้อินเทอร์เน็ต";
-                                if (cfg.both) publishCaption(text + "\n[กำลังเตรียมคำแปล]", epoch);
                                 continue; // do not block the worker or queue for a model download
                             }
                             if (modelDownload != null && !modelDownload.isSuccessful()) {
                                 aiStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
-                                if (cfg.both) publishCaption(text + "\n[ยังแปลไม่ได้]", epoch);
                                 continue;
                             }
                             aiStatus = "กำลังแปลข้อความ...";
                             Task<String> translation = translator.translate(text);
                             long deadline = SystemClock.elapsedRealtime() + 15000;
-                            while (isCurrent(epoch) && !translation.isComplete()
+                            while (isCurrentLanguage(epoch, targetCfg) && !translation.isComplete()
                                     && SystemClock.elapsedRealtime() < deadline) {
                                 Thread.sleep(25);
                             }
-                            if (!isCurrent(epoch)) continue;
+                            if (!isCurrentLanguage(epoch, targetCfg)) continue;
                             if (!translation.isSuccessful()) throw new IllegalStateException("Translation unavailable");
                             String translated = translation.getResult();
-                            if (!isCurrent(epoch)) continue;
-                            publishCaption(cfg.both ? text + "\n🌐 " + translated : translated, epoch);
+                            if (!isCurrentLanguage(epoch, targetCfg)) continue;
+                            if (translated != null && !translated.trim().isEmpty()) {
+                                publishCaption(translated, epoch, targetCfg);
+                            }
                             aiStatus = "ถอดเสียงและแปลแล้ว";
                         } catch (InterruptedException e) { throw e; }
                         catch (Exception e) {
-                            if (!isCurrent(epoch)) continue;
+                            if (!isCurrentLanguage(epoch, targetCfg)) continue;
                             aiStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
-                            if (cfg.both) publishCaption(text + "\n[ยังแปลไม่ได้]", epoch);
                         }
                     }
                 } catch (InterruptedException e) { throw e; }
                 catch (Exception | LinkageError e) {
                     android.util.Log.e("HearMeWhisper", "Language engine failed", e);
-                    if (!isCurrent(epoch)) continue;
+                    if (!isCurrentLanguage(epoch, cfg)) continue;
                     failedConfig = cfg;
                     aiStatus = "เปิด AI ภาษานี้ไม่ได้ — กรุณาเลือกภาษาอื่น";
                     main.post(() -> {
-                        if (isCurrent(epoch)) Toast.makeText(this, aiStatus, Toast.LENGTH_LONG).show();
+                        if (isCurrentLanguage(epoch, cfg)) Toast.makeText(this, aiStatus, Toast.LENGTH_LONG).show();
                     });
                 }
             }
@@ -477,14 +498,13 @@ public class InternalAudioService extends Service {
         captionText = "";
         String source = intent.getStringExtra(EXTRA_SOURCE);
         String target = intent.getStringExtra(EXTRA_TARGET);
-        boolean both = intent.getBooleanExtra(EXTRA_BOTH, false);
         if (source == null) source = "th";
         if (target == null) target = source;
         if (!supported(source, target)) {
             fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");
             return START_NOT_STICKY;
         }
-        languageConfig = new LanguageConfig(source, target, both);
+        languageConfig = new LanguageConfig(source, target, false);
         captureStatus = "กำลังเตรียมจับเสียงภายในเครื่อง...";
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
         Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
