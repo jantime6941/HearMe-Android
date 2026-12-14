@@ -35,7 +35,7 @@ public class FloatingWindowManager {
     private boolean expanded, anchorNextLayout;
     private int opacity = 100, fontSize = 22;
     private int savedX, savedY;
-    private String latest = "กำลังรอเสียงพูด...";
+    private String latest = HearMeText.t("กำลังรอเสียงพูด...");
 
     public FloatingWindowManager(Context context) {
         this.context = context;
@@ -106,7 +106,7 @@ public class FloatingWindowManager {
     public void updateCaption(String text) {
         if (text != null) latest = text;
         if (caption == null) return;
-        caption.setText(latest.isEmpty() ? "กำลังรอซับ..." : latest);
+        caption.setText(latest.isEmpty() ? HearMeText.t("กำลังรอซับ...") : latest);
         if (captionScroll != null) {
             ScrollView scroll = captionScroll;
             scroll.post(() -> { if (captionScroll == scroll) scroll.fullScroll(View.FOCUS_DOWN); });
@@ -202,13 +202,13 @@ public class FloatingWindowManager {
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
         View dragArea = new View(context);
-        dragArea.setContentDescription("ลากเพื่อย้ายตำแหน่งซับ");
+        dragArea.setContentDescription(HearMeText.t("ลากเพื่อย้ายตำแหน่งซับ"));
         header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(48),1f));
         arrow = button("▼", 10, true);
-        arrow.setContentDescription("ตั้งค่า");
+        arrow.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
         Button close = button("×",20,true);
-        close.setContentDescription("ปิดซับหน้าจอลอย");
+        close.setContentDescription(HearMeText.t("ปิดซับหน้าจอลอย"));
         header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));
         addFull(captionPanel,header,0,-2);
         arrow.setOnClickListener(v -> setExpanded(!expanded));
@@ -249,7 +249,7 @@ public class FloatingWindowManager {
 
     private String[] languageNames() {
         String[] list = new String[MainActivity.LANGUAGES.length];
-        for (int i=0; i<list.length; i++) list[i] = MainActivity.LANGUAGES[i][2];
+        for (int i=0; i<list.length; i++) list[i] = HearMeText.languageName(MainActivity.LANGUAGES[i]);
         return list;
     }
     private int currentIndex(String field, int length) {
@@ -259,7 +259,7 @@ public class FloatingWindowManager {
             for (int i=0; i<MainActivity.LANGUAGES.length; i++)
                 if (MainActivity.LANGUAGES[i][0].equals(code)) return i;
         }
-        int value = "audio_source".equals(field) ? (InternalAudioService.isCaptureActive() ? 1 : 0) : languages().getInt(field,0);
+        int value = "audio_source".equals(field) ? (InternalAudioService.isCaptureActive() ? 1 : 0) : languages().getInt(field,HearMeText.defaultLanguageIndex());
         return Math.max(0,Math.min(length-1,value));
     }
     private void choice(String title, String field, String[] choices) {
@@ -298,7 +298,7 @@ public class FloatingWindowManager {
                 languages().edit().putInt(field,value).apply();
                 setExpanded(false);
             } else {
-                Toast.makeText(context,"ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว",Toast.LENGTH_SHORT).show();
+                Toast.makeText(context,HearMeText.t("ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว"),Toast.LENGTH_SHORT).show();
                 buildSettings();
             }
             return;
@@ -312,20 +312,20 @@ public class FloatingWindowManager {
             context.startActivity(intent);
             hide();
         } catch (RuntimeException e) {
-            Toast.makeText(context,"กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา",Toast.LENGTH_SHORT).show();
+            Toast.makeText(context,HearMeText.t("กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา"),Toast.LENGTH_SHORT).show();
         }
     }
     private void buildSettings() {
         if (menuBody == null) return;
         menuBody.removeAllViews();
-        choice("แหล่งเสียง","audio_source",new String[]{"ไมโครโฟน","ภายในเครื่อง"});
-        choice("ภาษาเสียง","source",languageNames());
-        choice("ภาษาซับ","target",languageNames());
+        choice(HearMeText.t("แหล่งเสียง"),"audio_source",new String[]{HearMeText.t("ไมโครโฟน"),HearMeText.t("ภายในเครื่อง")});
+        choice(HearMeText.t("ภาษาเสียง"),"source",languageNames());
+        choice(HearMeText.t("ภาษาซับ"),"target",languageNames());
         divider(menuBody);
         LinearLayout sizeRow = new LinearLayout(context);
         sizeRow.setGravity(Gravity.CENTER_VERTICAL);
         sizeRow.addView(label("A",14));
-        SeekBar font = seekBar(28,fontSize-14,"ขนาดตัวอักษร");
+        SeekBar font = seekBar(28,fontSize-14,HearMeText.t("ขนาดตัวอักษร"));
         sizeRow.addView(font,new LinearLayout.LayoutParams(0,dp(48),1f));
         sizeRow.addView(label("A",26));
         addFull(menuBody,sizeRow,0,-2);
@@ -338,14 +338,14 @@ public class FloatingWindowManager {
             @Override public void onStopTrackingTouch(SeekBar b) { prefs().edit().putInt("overlay_font",fontSize).apply(); }
         });
         divider(menuBody);
-        opacityLabel=label("ความทึบพื้นหลัง: " + opacity + "%",14);
+        opacityLabel=label(HearMeText.t("ความทึบพื้นหลัง: ") + opacity + "%",14);
         addFull(menuBody,opacityLabel,8,-2);
-        SeekBar opacityBar=seekBar(100,opacity,"ความทึบพื้นหลัง");
+        SeekBar opacityBar=seekBar(100,opacity,HearMeText.t("ความทึบพื้นหลัง"));
         addFull(menuBody,opacityBar,0,44);
         opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b,int progress,boolean user) {
                 opacity=progress;
-                if(opacityLabel!=null) opacityLabel.setText("ความทึบพื้นหลัง: "+opacity+"%");
+                if(opacityLabel!=null) opacityLabel.setText(HearMeText.t("ความทึบพื้นหลัง: ")+opacity+"%");
                 updateBackground();
             }
             @Override public void onStartTrackingTouch(SeekBar b) { }
@@ -362,7 +362,7 @@ public class FloatingWindowManager {
         }
         if (arrow != null) {
             arrow.setText(value ? "▲" : "▼");
-            arrow.setContentDescription(value ? "ปิดการตั้งค่า" : "ตั้งค่า");
+            arrow.setContentDescription(value ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
         }
         if(captionScroll!=null) captionScroll.requestLayout();
         if(root!=null) root.post(this::clampPosition);
