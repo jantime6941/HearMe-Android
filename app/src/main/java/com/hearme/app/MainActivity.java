@@ -8,6 +8,17 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
+import android.view.View;
+import android.widget.Switch;
 import android.net.Uri;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -31,7 +42,10 @@ public class MainActivity extends Activity {
     private FloatingService service;
     private boolean bound, starting;
     private TextView captions, status;
-    private Spinner languageSpinner, translationSpinner, displaySpinner, audioSourceSpinner;
+    private Spinner languageSpinner, translationSpinner, audioSourceSpinner;
+    private Switch displaySwitch;
+    private static final int INK = 0xFF192452;
+    private static final int PURPLE = 0xFF6738D4;
     private boolean internalRequestPending, internalWasActive;
     private long internalStartDeadline;
     private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -143,7 +157,7 @@ public class MainActivity extends Activity {
             int sourceIndex = languageIndex(service.getSource(), 1);
             int targetIndex = languageIndex(service.getTarget(), 0);
             int displayIndex = service.showsBothLanguages() ? 1 : 0;
-            if (displaySpinner.getSelectedItemPosition() != displayIndex) displaySpinner.setSelection(displayIndex);
+            if (displaySwitch.isChecked() != (displayIndex == 1)) displaySwitch.setChecked(displayIndex == 1);
             if (languageSpinner.getSelectedItemPosition() != sourceIndex) languageSpinner.setSelection(sourceIndex);
             if (translationSpinner.getSelectedItemPosition() != targetIndex) translationSpinner.setSelection(targetIndex);
         }
@@ -167,30 +181,60 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout layout = new LinearLayout(this);
+        // Native views, no external UI libraries or image assets.
+        getWindow().setStatusBarColor(0xFFF6F8FF);
+        getWindow().setNavigationBarColor(0xFFF6F8FF);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+
+        LinearLayout layout = new PastelLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(30, 50, 30, 30);
-        layout.setBackgroundColor(Color.rgb(12, 20, 40));
+        layout.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        TextView title = new TextView(this);
-        title.setText("HearMe");
-        title.setTextSize(34);
-        title.setTextColor(Color.WHITE);
-        title.setGravity(Gravity.CENTER);
-        layout.addView(title);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        View logo = new WaveLogo(this);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(logo, new LinearLayout.LayoutParams(dp(66), dp(66)));
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.VERTICAL);
+        heading.setPadding(dp(10), 0, 0, 0);
+        TextView title = label("HearMe", 32, INK, true);
+        title.setText(android.text.Html.fromHtml("Hear<font color='#6738D4'>Me</font>", android.text.Html.FROM_HTML_MODE_LEGACY));
+        heading.addView(title);
+        TextView tagline = label("ตัวช่วยสื่อสารสำหรับทุกคน", 13, INK, false);
+        heading.addView(tagline);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+        layout.addView(header, fullRow(0));
 
-        audioSourceSpinner = makeSpinner(new String[]{"แหล่งเสียง: ไมโครโฟน", "แหล่งเสียง: ภายในเครื่อง (AI ทดลอง)"});
-        layout.addView(audioSourceSpinner);
-        languageSpinner = makeSpinner(languageLabels("ภาษาเสียง: "));
-        translationSpinner = makeSpinner(languageLabels("ภาษาซับ: "));
-        displaySpinner = makeSpinner(new String[]{"แสดงเฉพาะภาษาซับ", "แสดงต้นฉบับ + คำแปล"});
-        layout.addView(languageSpinner);
-        layout.addView(translationSpinner);
-        layout.addView(displaySpinner);
+        LinearLayout options = card(0xFFFFFFFF, 0xFFE0E5F6, 22);
+        options.setPadding(dp(12), dp(4), dp(12), dp(4));
+        layout.addView(options, fullRow(12));
+        audioSourceSpinner = makeSpinner(new String[]{"ไมโครโฟน", "ภายในเครื่อง"});
+        languageSpinner = makeSpinner(languageLabels(""));
+        translationSpinner = makeSpinner(languageLabels(""));
+        addChoice(options, "แหล่งเสียง", audioSourceSpinner);
+        addDivider(options);
+        addChoice(options, "ภาษาเสียง", languageSpinner);
+        addDivider(options);
+        addChoice(options, "ภาษาซับ", translationSpinner);
+        addDivider(options);
+        displaySwitch = new Switch(this);
+        displaySwitch.setText("แสดงต้นฉบับและคำแปล");
+        displaySwitch.setTextColor(INK);
+        displaySwitch.setTextSize(14);
+        displaySwitch.setMinHeight(dp(48));
+        displaySwitch.setSwitchPadding(dp(8));
+        displaySwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        displaySwitch.setTrackTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{PURPLE, 0xFFB7BED3}));
+        options.addView(displaySwitch, fullRow(0));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
         languageSpinner.setSelection(safeIndex(choices.getInt("source", 0)));
         translationSpinner.setSelection(safeIndex(choices.getInt("target", 0)));
-        displaySpinner.setSelection(choices.getBoolean("both", false) ? 1 : 0);
+        displaySwitch.setChecked(choices.getBoolean("both", false));
         audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : 0);
         if (state != null) {
             if (!InternalAudioService.isCaptureActive()) audioSourceSpinner.setSelection(state.getInt("audio_source", 0) == 1 ? 1 : 0);
@@ -198,27 +242,32 @@ public class MainActivity extends Activity {
             internalStartDeadline = state.getLong("internal_deadline", 0);
             languageSpinner.setSelection(safeIndex(state.getInt("world_source_index", languageSpinner.getSelectedItemPosition())));
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
-            displaySpinner.setSelection(state.getBoolean("world_both", displaySpinner.getSelectedItemPosition() == 1) ? 1 : 0);
+            displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
         }
 
-        status = new TextView(this);
-        status.setText("กำลังเชื่อมต่อระบบรับเสียง...");
-        status.setTextSize(17);
-        status.setTextColor(Color.LTGRAY);
-        status.setGravity(Gravity.CENTER);
-        status.setPadding(0, 20, 0, 20);
-        layout.addView(status);
+        status = label("กำลังเชื่อมต่อระบบรับเสียง...", 14, 0xFF145A47, true);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(14), dp(10), dp(14), dp(10));
+        status.setMinHeight(dp(48));
+        status.setBackground(shape(0xFFE3FAF1, 0xFFC7EDDF, 18));
+        layout.addView(status, fullRow(10));
 
+        LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFDCD5F8, 22);
+        LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
+        transcriptParams.topMargin = dp(10);
+        layout.addView(transcriptCard, transcriptParams);
+        TextView transcriptHeading = label("ข้อความจากเสียงพูด", 17, INK, true);
+        transcriptHeading.setBackground(shape(0xFFF5F2FF, 0xFFF5F2FF, 12));
+        transcriptHeading.setPadding(dp(12), dp(8), dp(12), dp(8));
+        transcriptCard.addView(transcriptHeading, fullRow(0));
         ScrollView scrollView = new ScrollView(this);
-        captions = new TextView(this);
-        captions.setText(savedText.isEmpty() ? "ข้อความจากเสียงพูดจะแสดงที่นี่" : savedText);
-        captions.setTextSize(22);
-        captions.setTextColor(Color.WHITE);
-        captions.setPadding(15, 20, 15, 20);
-        scrollView.addView(captions);
-        layout.addView(scrollView, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        scrollView.setFillViewport(true);
+        captions = label(savedText.isEmpty() ? "ข้อความจากเสียงพูดจะแสดงที่นี่" : savedText, 22, INK, false);
+        captions.setLineSpacing(dp(4), 1.08f);
+        captions.setPadding(dp(8), dp(10), dp(8), dp(10));
+        scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
+        transcriptCard.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // Step 60.1: visual styling only; keep all existing click listeners.
         LinearLayout buttonRow = new LinearLayout(this);
@@ -229,16 +278,16 @@ public class MainActivity extends Activity {
         layout.addView(buttonRow, rowParams);
 
         start = new Button(this);
-        start.setText("เริ่ม");
-        styleActionButton(start, 0xFF785067, Color.WHITE, 0xFF785067);
+        start.setText("▶  เริ่ม");
+        styleActionButton(start, 0xFF1268CF, 0xFF7430CB, Color.WHITE, 0xFF5969DE);
         LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         startParams.setMarginEnd(dp(6));
         buttonRow.addView(start, startParams);
 
         stop = new Button(this);
-        stop.setText("หยุด");
-        styleActionButton(stop, 0xFFF5E7EC, 0xFF633F52, 0xFFD5B6C4);
+        stop.setText("■  หยุด");
+        styleActionButton(stop, 0xFFE8EFFF, 0xFFEBE4FF, INK, 0xFFBFCDF5);
         LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         stopParams.setMarginStart(dp(6));
@@ -246,7 +295,7 @@ public class MainActivity extends Activity {
 
         floatingButton = new Button(this);
         floatingButton.setText("เปิดซับหน้าจอลอย");
-        styleActionButton(floatingButton, 0xFFF8F3EA, 0xFF5F4C3C, 0xFFE2D2BA);
+        styleActionButton(floatingButton, 0xFFFFF5AD, 0xFFFFDB58, INK, 0xFFE9C750);
         LinearLayout.LayoutParams floatingParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         floatingParams.topMargin = dp(10);
@@ -298,53 +347,167 @@ public class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private android.graphics.drawable.GradientDrawable buttonShape(int fill, int stroke) {
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(fill);
-        shape.setCornerRadius(dp(16));
-        shape.setStroke(dp(1), stroke);
-        return shape;
+    private GradientDrawable shape(int fill, int stroke, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radius));
+        d.setStroke(dp(1), stroke);
+        return d;
     }
 
-    private void styleActionButton(Button button, int fill, int textColor, int stroke) {
-        int[][] states = new int[][] {
-                new int[] {-android.R.attr.state_enabled}, new int[] {}
-        };
-        android.graphics.drawable.StateListDrawable backgrounds =
-                new android.graphics.drawable.StateListDrawable();
-        backgrounds.addState(states[0], buttonShape(0xFFE8E3E6, 0xFFD8D0D5));
-        backgrounds.addState(states[1], buttonShape(fill, stroke));
-        android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x26000000), backgrounds,
-                buttonShape(Color.WHITE, Color.WHITE));
+    private GradientDrawable gradient(int left, int right, int stroke) {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{left, right});
+        d.setCornerRadius(dp(28));
+        d.setStroke(dp(1), stroke);
+        return d;
+    }
+
+    private LinearLayout.LayoutParams fullRow(int margin) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(margin);
+        return p;
+    }
+
+    private TextView label(String text, float size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(size);
+        v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return v;
+    }
+
+    private LinearLayout card(int fill, int stroke, int radius) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(shape(fill, stroke, radius));
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+        card.setElevation(dp(2));
+        return card;
+    }
+
+    private void addDivider(LinearLayout parent) {
+        View line = new View(this);
+        line.setBackgroundColor(0xFFE7EAF4);
+        parent.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+    }
+
+    private void addChoice(LinearLayout parent, String name, Spinner spinner) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setMinimumHeight(dp(48));
+        TextView nameView = label(name, 15, INK, true);
+        nameView.setPadding(0, 0, dp(4), 0);
+        row.addView(nameView, new LinearLayout.LayoutParams(0, -2, 0.42f));
+        spinner.setContentDescription(name);
+        row.addView(spinner, new LinearLayout.LayoutParams(0, -2, 0.58f));
+        parent.addView(row, fullRow(0));
+    }
+
+    private void styleActionButton(Button button, int left, int right, int textColor, int stroke) {
+        int[][] states = new int[][] {new int[]{-android.R.attr.state_enabled}, new int[]{}};
+        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+        bg.addState(states[0], shape(0xFFEEF1F8, 0xFFD8DFEF, 28));
+        bg.addState(states[1], gradient(left, right, stroke));
         button.setBackgroundTintList(null);
-        button.setBackground(ripple);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x24000000), bg, shape(Color.WHITE, Color.WHITE, 28)));
         button.setStateListAnimator(null);
-        button.setElevation(0f);
-        button.setTextColor(new android.content.res.ColorStateList(states,
-                new int[] {0xFF68626A, textColor}));
-        button.setTextSize(16);
+        button.setElevation(dp(2));
+        button.setTextColor(new ColorStateList(states, new int[]{0xFF626A80, textColor}));
+        button.setTextSize(18);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(52));
         button.setMinimumHeight(dp(52));
         button.setMinWidth(0);
         button.setMinimumWidth(0);
-        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setPadding(dp(10), dp(9), dp(10), dp(9));
     }
 
     private Spinner makeSpinner(String[] items) {
-        Spinner spinner = new Spinner(this);
+        Spinner spinner = new Spinner(this, Spinner.MODE_DROPDOWN);
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
-            @Override public android.view.View getView(int position, android.view.View convertView, android.view.ViewGroup parent) {
-                android.view.View view = super.getView(position, convertView, parent);
-                if (view instanceof TextView) ((TextView) view).setTextColor(Color.WHITE);
+            @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                View view = super.getView(position, convertView, parent);
+                if (view instanceof TextView) {
+                    TextView t = (TextView) view;
+                    t.setTextColor(INK);
+                    t.setTextSize(15);
+                }
+                return view;
+            }
+            @Override public View getDropDownView(int position, View convertView, android.view.ViewGroup parent) {
+                View view = super.getDropDownView(position, convertView, parent);
+                if (view instanceof TextView) {
+                    ((TextView) view).setTextColor(INK);
+                    ((TextView) view).setTextSize(16);
+                    view.setBackgroundColor(Color.WHITE);
+                }
                 return view;
             }
         };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
+        spinner.setMinimumHeight(dp(44));
+        spinner.setBackgroundTintList(ColorStateList.valueOf(PURPLE));
+        spinner.setPopupBackgroundDrawable(shape(Color.WHITE, 0xFFD8DFEF, 12));
         return spinner;
+    }
+
+    // Decorative waves are drawn behind the controls, never over captions.
+    private final class PastelLayout extends LinearLayout {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        PastelLayout(Context context) {
+            super(context);
+            setWillNotDraw(false);
+            setBackgroundColor(Color.WHITE);
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            paint.setShader(new LinearGradient(0, 0, w, h,
+                    new int[]{0xFFF1F6FF, Color.WHITE, 0xFFF9F5FF}, null, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, paint);
+            paint.setShader(null);
+            float top = dp(115), bottom = dp(90);
+            paint.setColor(0xFFDDEFFF);
+            path.reset(); path.moveTo(0, 0); path.lineTo(w * .53f, 0);
+            path.cubicTo(w * .35f, top * .1f, w * .15f, top, 0, top * .65f);
+            path.close(); canvas.drawPath(path, paint);
+            paint.setColor(0xFFECE0FF);
+            path.reset(); path.moveTo(0, h); path.lineTo(0, h - bottom);
+            path.cubicTo(w * .25f, h - bottom * .2f, w * .65f, h - bottom * 1.4f, w, h - bottom * .6f);
+            path.lineTo(w, h); path.close(); canvas.drawPath(path, paint);
+        }
+    }
+
+    private final class WaveLogo extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final float[] heights = {12, 23, 34, 22, 12};
+        WaveLogo(Context context) { super(context); }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            c.save(); c.scale(getWidth() / 66f, getHeight() / 66f);
+            paint.setColor(0xFFDDC8FF);
+            c.drawRoundRect(new RectF(12, 13, 64, 57), 18, 18, paint);
+            paint.setShader(new LinearGradient(5, 5, 57, 56, 0xFF18B6EA, 0xFF6934DB, Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(2, 3, 56, 53), 18, 18, paint);
+            path.reset(); path.moveTo(15, 48); path.lineTo(12, 61); path.lineTo(30, 51); path.close();
+            c.drawPath(path, paint);
+            paint.setShader(null); paint.setColor(Color.WHITE);
+            for (int i = 0; i < heights.length; i++) {
+                float x = 11 + i * 8, hh = heights[i] / 2;
+                c.drawRoundRect(new RectF(x, 28 - hh, x + 4, 28 + hh), 2, 2, paint);
+            }
+            c.restore();
+        }
     }
 
     private void refreshButtons() {
@@ -380,15 +543,15 @@ public class MainActivity extends Activity {
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         boolean paused = internalActive && InternalAudioService.isCapturePaused();
-        start.setText("เริ่ม");
-        stop.setText("หยุด");
+        start.setText("▶  เริ่ม");
+        stop.setText("■  หยุด");
         start.setEnabled(idle || (internal && paused));
         stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
         audioSourceSpinner.setEnabled(idle);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
         languageSpinner.setEnabled(idle);
         translationSpinner.setEnabled(idle);
-        displaySpinner.setEnabled(idle);
+        displaySwitch.setEnabled(idle);
     }
 
     @Override protected void onStart() {
@@ -420,7 +583,7 @@ public class MainActivity extends Activity {
         int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
         String source = LANGUAGES[sourceIndex][1];
         String target = LANGUAGES[targetIndex][0];
-        boolean both = displaySpinner.getSelectedItemPosition() == 1;
+        boolean both = displaySwitch.isChecked();
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
             .putInt("source", sourceIndex).putInt("target", targetIndex)
             .putBoolean("both", both).apply();
@@ -505,7 +668,7 @@ public class MainActivity extends Activity {
         service.hideFloatingWindow();
         int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
         int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
-        boolean both = displaySpinner.getSelectedItemPosition() == 1;
+        boolean both = displaySwitch.isChecked();
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
                 .putInt("source", sourceIndex).putInt("target", targetIndex)
                 .putBoolean("both", both).apply();
@@ -552,7 +715,7 @@ public class MainActivity extends Activity {
         outState.putLong("internal_deadline", internalStartDeadline);
         outState.putInt("world_source_index", languageSpinner.getSelectedItemPosition());
         outState.putInt("world_target_index", translationSpinner.getSelectedItemPosition());
-        outState.putBoolean("world_both", displaySpinner.getSelectedItemPosition() == 1);
+        outState.putBoolean("world_both", displaySwitch.isChecked());
         super.onSaveInstanceState(outState);
     }
 
