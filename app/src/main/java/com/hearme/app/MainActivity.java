@@ -19,6 +19,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.content.res.ColorStateList;
 import android.view.View;
 import android.widget.Switch;
+import android.widget.SeekBar;
+import android.app.AlertDialog;
 import android.net.Uri;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -33,6 +35,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+// HEARME_STEP_66_SETTINGS: compatible with black floating overlay.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -44,6 +47,16 @@ public class MainActivity extends Activity {
     private TextView captions, status;
     private Spinner languageSpinner, translationSpinner, audioSourceSpinner;
     private Switch displaySwitch;
+    private LinearLayout options;
+    private Button settingsButton, editSessionButton;
+    private int mainFontSize = 22;
+    private String pendingField;
+    private int pendingValue;
+    private boolean pendingConfirmed;
+    private boolean settingsDialogShowing;
+    public static final String EXTRA_SETTING_FIELD = "hearme_setting_field";
+    public static final String EXTRA_SETTING_VALUE = "hearme_setting_value";
+    private static final String PREF_UI = "hearme_ui";
     private static final int INK = 0xFF192452;
     private static final int PURPLE = 0xFF6738D4;
     private boolean internalRequestPending, internalWasActive;
@@ -60,7 +73,7 @@ public class MainActivity extends Activity {
         return audioSourceSpinner != null && audioSourceSpinner.getSelectedItemPosition() == 1;
     }
     // Code for ML Kit, requested speech locale, Thai display name.
-    private static final String[][] LANGUAGES = {
+    static final String[][] LANGUAGES = {
         {"th", "th-TH", "ไทย"},
         {"en", "en-US", "อังกฤษ"},
         {"zh", "zh-CN", "จีน (กลาง)"},
@@ -196,19 +209,31 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         View logo = new WaveLogo(this);
         logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(logo, new LinearLayout.LayoutParams(dp(66), dp(66)));
+        header.addView(logo, new LinearLayout.LayoutParams(dp(54), dp(54)));
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.VERTICAL);
         heading.setPadding(dp(10), 0, 0, 0);
-        TextView title = label("HearMe", 32, INK, true);
+        TextView title = label("HearMe", 28, INK, true);
         title.setText(android.text.Html.fromHtml("Hear<font color='#6738D4'>Me</font>", android.text.Html.FROM_HTML_MODE_LEGACY));
         heading.addView(title);
-        TextView tagline = label("ตัวช่วยสื่อสารสำหรับทุกคน", 13, INK, false);
+        TextView tagline = label("ตัวช่วยสื่อสารสำหรับทุกคน", 12, INK, false);
         heading.addView(tagline);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+        settingsButton = new Button(this);
+        settingsButton.setText("⚙︎");
+        settingsButton.setTextSize(25);
+        settingsButton.setTextColor(PURPLE);
+        settingsButton.setAllCaps(false);
+        settingsButton.setPadding(0,0,0,0);
+        settingsButton.setMinWidth(0);
+        settingsButton.setMinimumWidth(0);
+        settingsButton.setBackgroundTintList(null);
+        settingsButton.setBackground(shape(Color.WHITE, 0xFFDCD5F8, 24));
+        settingsButton.setContentDescription("ตั้งค่า");
+        header.addView(settingsButton, new LinearLayout.LayoutParams(dp(48),dp(48)));
         layout.addView(header, fullRow(0));
 
-        LinearLayout options = card(0xFFFFFFFF, 0xFFE0E5F6, 22);
+        options = card(0xFFFFFFFF, 0xFFE0E5F6, 22);
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
         layout.addView(options, fullRow(12));
         audioSourceSpinner = makeSpinner(new String[]{"ไมโครโฟน", "ภายในเครื่อง"});
@@ -231,11 +256,45 @@ public class MainActivity extends Activity {
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{PURPLE, 0xFFB7BED3}));
         options.addView(displaySwitch, fullRow(0));
+        addDivider(options);
+        mainFontSize = Math.max(14, Math.min(42, getSharedPreferences(PREF_UI, MODE_PRIVATE).getInt("main_font", 22)));
+        LinearLayout sizeRow = new LinearLayout(this);
+        sizeRow.setGravity(Gravity.CENTER_VERTICAL);
+        sizeRow.addView(label("A", 14, INK, true));
+        SeekBar sizeSeek = new SeekBar(this);
+        sizeSeek.setMax(28);
+        sizeSeek.setProgress(mainFontSize - 14);
+        sizeSeek.setProgressTintList(ColorStateList.valueOf(PURPLE));
+        sizeSeek.setThumbTintList(ColorStateList.valueOf(PURPLE));
+        sizeSeek.setContentDescription("ขนาดตัวอักษร");
+        sizeRow.addView(sizeSeek, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        sizeRow.addView(label("A", 27, INK, true));
+        options.addView(sizeRow, fullRow(0));
+        sizeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                mainFontSize = progress + 14;
+                if (captions != null) captions.setTextSize(mainFontSize);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt("main_font", mainFontSize).apply();
+            }
+        });
+        editSessionButton = new Button(this);
+        editSessionButton.setText("เปลี่ยนภาษา / แหล่งเสียง");
+        editSessionButton.setAllCaps(false);
+        editSessionButton.setTextColor(PURPLE);
+        editSessionButton.setBackgroundTintList(null);
+        editSessionButton.setBackground(shape(0xFFF5F2FF, 0xFFDCD5F8, 14));
+        editSessionButton.setOnClickListener(v -> confirmNewSession(false));
+        options.addView(editSessionButton, fullRow(4));
+        options.setVisibility(View.GONE);
+        settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
         languageSpinner.setSelection(safeIndex(choices.getInt("source", 0)));
         translationSpinner.setSelection(safeIndex(choices.getInt("target", 0)));
         displaySwitch.setChecked(choices.getBoolean("both", false));
-        audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : 0);
+        audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : (choices.getInt("audio_source", 0) == 1 ? 1 : 0));
         if (state != null) {
             if (!InternalAudioService.isCaptureActive()) audioSourceSpinner.setSelection(state.getInt("audio_source", 0) == 1 ? 1 : 0);
             internalRequestPending = state.getBoolean("internal_pending", false);
@@ -244,6 +303,10 @@ public class MainActivity extends Activity {
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
             displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
+            setSettingsOpen(state.getBoolean("settings_open", false));
+            pendingField = state.getString("pending_field");
+            pendingValue = state.getInt("pending_value", 0);
+            pendingConfirmed = state.getBoolean("pending_confirmed", false);
         }
 
         status = label("กำลังเชื่อมต่อระบบรับเสียง...", 14, 0xFF145A47, true);
@@ -263,7 +326,7 @@ public class MainActivity extends Activity {
         transcriptCard.addView(transcriptHeading, fullRow(0));
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
-        captions = label(savedText.isEmpty() ? "ข้อความจากเสียงพูดจะแสดงที่นี่" : savedText, 22, INK, false);
+        captions = label(savedText.isEmpty() ? "ข้อความจากเสียงพูดจะแสดงที่นี่" : savedText, mainFontSize, INK, false);
         captions.setLineSpacing(dp(4), 1.08f);
         captions.setPadding(dp(8), dp(10), dp(8), dp(10));
         scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
@@ -301,6 +364,7 @@ public class MainActivity extends Activity {
         floatingParams.topMargin = dp(10);
         layout.addView(floatingButton, floatingParams);
         start.setOnClickListener(v -> {
+            setSettingsOpen(false);
             if (internalMode()) {
                 if (InternalAudioService.isCaptureActive()) {
                     if (InternalAudioService.isCapturePaused()
@@ -338,9 +402,73 @@ public class MainActivity extends Activity {
         floatingButton.setOnClickListener(v -> showFloatingWindow());
 
         setContentView(layout);
+        if (state == null) readSettingIntent(getIntent());
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
+    }
+
+    private void setSettingsOpen(boolean open) {
+        if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (settingsButton != null) settingsButton.setContentDescription(open ? "ปิดการตั้งค่า" : "ตั้งค่า");
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readSettingIntent(intent);
+        refreshButtons();
+    }
+
+    private void readSettingIntent(Intent intent) {
+        if (intent == null) return;
+        String field = intent.getStringExtra(EXTRA_SETTING_FIELD);
+        if (field == null) return;
+        int value = intent.getIntExtra(EXTRA_SETTING_VALUE, -1);
+        intent.removeExtra(EXTRA_SETTING_FIELD);
+        intent.removeExtra(EXTRA_SETTING_VALUE);
+        if (("audio_source".equals(field) && value >= 0 && value <= 1)
+                || (("source".equals(field) || "target".equals(field)) && value >= 0 && value < LANGUAGES.length)) {
+            pendingField = field;
+            pendingValue = value;
+            pendingConfirmed = false;
+            setSettingsOpen(true);
+        }
+    }
+
+    private void confirmNewSession(boolean fromOverlay) {
+        if (settingsDialogShowing || internalRequestPending || starting || internalStartDeadline > android.os.SystemClock.elapsedRealtime()) return;
+        settingsDialogShowing = true;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("เปลี่ยนการตั้งค่า")
+                .setMessage("ต้องสิ้นสุดการรับเสียงเดิมก่อน หากใช้เสียงภายใน จะต้องอนุญาตอีกครั้งเมื่อเริ่มใหม่")
+                .setNegativeButton("ยกเลิก", (d,w) -> { if (fromOverlay) pendingField = null; })
+                .setPositiveButton("เปลี่ยน", (d,w) -> {
+                    if (fromOverlay) pendingConfirmed = true;
+                    if (InternalAudioService.isCaptureActive()) stopService(new Intent(this, InternalAudioService.class));
+                    if (service != null) {
+                        if (service.isListening()) service.stopListening();
+                        service.hideFloatingWindow();
+                    }
+                    setSettingsOpen(true);
+                    refreshButtons();
+                }).create();
+        dialog.setOnCancelListener(d -> { if (fromOverlay) pendingField = null; });
+        dialog.setOnDismissListener(d -> settingsDialogShowing = false);
+        dialog.show();
+    }
+
+    private void applyPendingSetting() {
+        String field = pendingField;
+        int value = pendingValue;
+        pendingField = null;
+        pendingConfirmed = false;
+        if ("audio_source".equals(field)) audioSourceSpinner.setSelection(value);
+        else if ("source".equals(field)) languageSpinner.setSelection(value);
+        else if ("target".equals(field)) translationSpinner.setSelection(value);
+        getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt(field, value).apply();
+        setSettingsOpen(true);
+        status.setText("กดเริ่มเพื่อใช้การตั้งค่าใหม่");
     }
 
     private int dp(float value) {
@@ -552,6 +680,13 @@ public class MainActivity extends Activity {
         languageSpinner.setEnabled(idle);
         translationSpinner.setEnabled(idle);
         displaySwitch.setEnabled(idle);
+        if (editSessionButton != null) editSessionButton.setVisibility((internalActive || listening) ? View.VISIBLE : View.GONE);
+        if (pendingField != null && connected) {
+            if (idle) applyPendingSetting();
+            else if ((internalActive || listening) && !pendingConfirmed && !settingsDialogShowing) {
+                confirmNewSession(true);
+            }
+        }
     }
 
     @Override protected void onStart() {
@@ -586,7 +721,7 @@ public class MainActivity extends Activity {
         boolean both = displaySwitch.isChecked();
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
             .putInt("source", sourceIndex).putInt("target", targetIndex)
-            .putBoolean("both", both).apply();
+            .putBoolean("both", both).putInt("audio_source", 0).apply();
         Intent intent = new Intent(this, FloatingService.class)
             .setAction(FloatingService.ACTION_START)
             .putExtra(FloatingService.EXTRA_SOURCE, source)
@@ -671,7 +806,7 @@ public class MainActivity extends Activity {
         boolean both = displaySwitch.isChecked();
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
                 .putInt("source", sourceIndex).putInt("target", targetIndex)
-                .putBoolean("both", both).apply();
+                .putBoolean("both", both).putInt("audio_source", 1).apply();
         Intent intent = new Intent(this, InternalAudioService.class)
                 .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data)
@@ -716,6 +851,10 @@ public class MainActivity extends Activity {
         outState.putInt("world_source_index", languageSpinner.getSelectedItemPosition());
         outState.putInt("world_target_index", translationSpinner.getSelectedItemPosition());
         outState.putBoolean("world_both", displaySwitch.isChecked());
+        outState.putBoolean("settings_open", options.getVisibility() == View.VISIBLE);
+        outState.putString("pending_field", pendingField);
+        outState.putInt("pending_value", pendingValue);
+        outState.putBoolean("pending_confirmed", pendingConfirmed);
         super.onSaveInstanceState(outState);
     }
 
