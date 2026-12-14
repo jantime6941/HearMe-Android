@@ -190,7 +190,7 @@ public class InternalAudioService extends Service {
                 floatingManager = new FloatingWindowManager(context);
             }
             if (!floatingManager.show()) return false;
-            floatingManager.updateCaption(history.isEmpty() ? "กำลังรอซับจากเสียงภายใน..." : history.peekLast());
+            floatingManager.updateCaption(history.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายใน...") : history.peekLast());
             return true;
         } catch (RuntimeException e) { return false; }
     }
@@ -333,7 +333,7 @@ public class InternalAudioService extends Service {
                     failedConfig = cfg;
                     aiStatus = "เปิด AI ภาษานี้ไม่ได้ — กรุณาเลือกภาษาอื่น";
                     main.post(() -> {
-                        if (isCurrentLanguage(epoch, cfg)) Toast.makeText(this, aiStatus, Toast.LENGTH_LONG).show();
+                        if (isCurrentLanguage(epoch, cfg)) Toast.makeText(this, HearMeText.status(aiStatus), Toast.LENGTH_LONG).show();
                     });
                 }
             }
@@ -481,7 +481,7 @@ public class InternalAudioService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, "HearMe - เสียงภายในเครื่อง",
+                new NotificationChannel(CHANNEL, HearMeText.t("HearMe - เสียงภายในเครื่อง"),
                         NotificationManager.IMPORTANCE_LOW));
     }
 
@@ -543,14 +543,14 @@ public class InternalAudioService extends Service {
                 new Intent(this, InternalAudioService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setContentTitle("HearMe - เสียงภายในเครื่อง")
-                .setContentText(message)
-                .setStyle(new Notification.BigTextStyle().bigText(message))
+                .setContentTitle(HearMeText.t("HearMe - เสียงภายในเครื่อง"))
+                .setContentText(HearMeText.status(message))
+                .setStyle(new Notification.BigTextStyle().bigText(HearMeText.status(message)))
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentIntent(open)
                 .setProgress(100, level, false)
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this,
-                        android.R.drawable.ic_media_pause), "สิ้นสุดการใช้งาน", stop).build())
+                        android.R.drawable.ic_media_pause), HearMeText.t("สิ้นสุดการใช้งาน"), stop).build())
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
@@ -744,7 +744,7 @@ public class InternalAudioService extends Service {
         endMessage = message;
         captureStatus = message;
         running = false;
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, HearMeText.status(message), Toast.LENGTH_LONG).show();
         stopSelf();
     }
 
