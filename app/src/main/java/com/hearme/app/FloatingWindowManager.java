@@ -1,12 +1,13 @@
 package com.hearme.app;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -18,65 +19,70 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
-/** Transparent floating subtitles. Call from the main thread, as in the existing services. */
+/** Step 64: black floating subtitles, compact controls, same public service API. */
 public class FloatingWindowManager {
-    private static final int INK = Color.BLACK;
-    private static final int MIN_OPACITY = 0;
+    private static final int BLUE = 0xFF169DF1;
     private final Context context;
     private final WindowManager wm;
-    private LinearLayout root, controls;
+    private LinearLayout root, captionPanel, controls, menuBody;
     private TextView caption, opacityLabel;
-    private Button modeButton, arrow;
-    private ScrollView captionScroll;
+    private Button arrow;
+    private ScrollView captionScroll, settingsScroll;
     private WindowManager.LayoutParams params;
     private GradientDrawable panelBackground;
-    private boolean expanded = false, bottomMode = false;
-    private int opacity = 100;
-    private int savedX = 0, savedY = 0;
+    private boolean expanded, anchorNextLayout;
+    private int opacity = 100, fontSize = 22;
+    private int savedX, savedY;
     private String latest = "กำลังรอเสียงพูด...";
 
     public FloatingWindowManager(Context context) {
         this.context = context;
-        this.wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
     }
 
     private int dp(float value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
-
     private DisplayMetrics screen() {
         DisplayMetrics m = new DisplayMetrics();
         wm.getDefaultDisplay().getMetrics(m);
         return m;
     }
-
-    private int panelWidth() {
-        int available = Math.max(dp(120), screen().widthPixels - dp(24));
-        return bottomMode ? available : Math.min(dp(340), available);
-    }
+    private int panelWidth() { return Math.max(dp(120), screen().widthPixels - dp(16)); }
+    private SharedPreferences prefs() { return context.getSharedPreferences("hearme_ui", Context.MODE_PRIVATE); }
+    private SharedPreferences languages() { return context.getSharedPreferences("world_languages", Context.MODE_PRIVATE); }
 
     public boolean show() {
         if (root != null) return true;
         if (wm == null || !Settings.canDrawOverlays(context)) return false;
         try {
             expanded = false;
-            opacity = 100; // Start with a solid white background on each new overlay.
+            anchorNextLayout = false;
+            opacity = 100; // Each newly opened overlay is solid black until adjusted.
+            fontSize = Math.max(14, Math.min(42, prefs().getInt("overlay_font", 22)));
             buildPanel();
             params = new WindowManager.LayoutParams(panelWidth(),
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                    PixelFormat.TRANSLUCENT);
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.LEFT;
             savedX = Math.max(0, (screen().widthPixels - panelWidth()) / 2);
-            savedY = Math.max(dp(12), screen().heightPixels / 5);
-            applyPosition();
+            savedY = Math.max(dp(12), (int)(screen().heightPixels * .62f));
+            params.x = savedX;
+            params.y = savedY;
             wm.addView(root, params);
             root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
-                if (root != v || params == null || bottomMode) return;
-                if (b-t != ob-ot || r-l != or-ol) clampPosition();
+                if (root != v || params == null) return;
+                int oldHeight = ob - ot, newHeight = b - t;
+                if (newHeight != oldHeight || r-l != or-ol) {
+                    if (oldHeight > 0 && (expanded || anchorNextLayout)) savedY += oldHeight - newHeight;
+                    anchorNextLayout = false;
+                    clampPosition();
+                }
             });
+            root.post(this::clampPosition);
             return true;
         } catch (RuntimeException e) {
             hide();
@@ -89,246 +95,267 @@ public class FloatingWindowManager {
         LinearLayout old = root;
         root = null;
         if (old != null && wm != null) {
-            try { wm.removeViewImmediate(old); }
-            catch (RuntimeException ignored) { }
+            try { wm.removeViewImmediate(old); } catch (RuntimeException ignored) { }
         }
-        controls = null;
-        caption = null;
-        captionScroll = null;
-        opacityLabel = null;
-        modeButton = null;
-        arrow = null;
-        params = null;
-        panelBackground = null;
+        captionPanel = null; controls = null; menuBody = null; caption = null;
+        captionScroll = null; settingsScroll = null; opacityLabel = null;
+        arrow = null; params = null; panelBackground = null;
     }
 
     public void updateCaption(String text) {
         if (text != null) latest = text;
-        if (caption == null) return; // never reopen a window closed by X
+        if (caption == null) return;
         caption.setText(latest.isEmpty() ? "กำลังรอซับ..." : latest);
         if (captionScroll != null) {
-            ScrollView s = captionScroll;
-            s.post(() -> { if (captionScroll == s) s.fullScroll(View.FOCUS_DOWN); });
+            ScrollView scroll = captionScroll;
+            scroll.post(() -> { if (captionScroll == scroll) scroll.fullScroll(View.FOCUS_DOWN); });
         }
     }
 
-    private GradientDrawable shape(int[] colors, float radius, int stroke) {
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+    private GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
         d.setCornerRadius(dp(radius));
-        if (stroke != 0) d.setStroke(dp(1), stroke);
+        if (stroke != Color.TRANSPARENT) d.setStroke(Math.max(1, dp(1)), stroke);
         return d;
     }
-
-    private TextView label(String text, float sp, boolean bold) {
+    private TextView label(String text, float size) {
         TextView t = new TextView(context);
-        t.setText(text);
-        t.setTextSize(sp);
-        t.setTextColor(INK);
-        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        t.setShadowLayer(dp(2), 0f, 0f, Color.WHITE);
+        t.setText(text); t.setTextSize(size); t.setTextColor(Color.WHITE);
         return t;
     }
-
-    private Button button(String text, int[] colors, int outline, float size) {
+    private Button button(String text, float size, boolean icon) {
         Button b = new Button(context);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(INK);
-        b.setTextSize(size);
-        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(dp(48));
-        b.setMinimumHeight(dp(48));
-        b.setPadding(dp(8), dp(2), dp(8), dp(2));
-        b.setBackgroundTintList(null);
-        b.setStateListAnimator(null);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000),
-                shape(colors, 24, outline), null));
+        b.setText(text); b.setAllCaps(false); b.setTextColor(Color.WHITE);
+        b.setTextSize(size); b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
+        b.setMinWidth(0); b.setMinimumWidth(0);
+        b.setMinHeight(0); b.setMinimumHeight(0);
+        b.setPadding(dp(icon ? 0 : 8), dp(4), dp(icon ? 0 : 8), dp(4));
+        b.setBackgroundTintList(null); b.setStateListAnimator(null);
+        b.setBackground(icon ? null : shape(0xFF242424, 18, 0xFF666666));
+        b.setElevation(0);
+        if (icon) b.setShadowLayer(dp(2), 0, 0, Color.BLACK);
         return b;
     }
-
-    private void addFull(LinearLayout parent, View view, int top, int height) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,
-                height < 0 ? height : dp(height));
-        p.topMargin = dp(top);
-        parent.addView(view, p);
+    private void addFull(LinearLayout parent, View child, int margin, int height) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, height < 0 ? height : dp(height));
+        lp.topMargin = dp(margin);
+        parent.addView(child, lp);
     }
-
-    // Plain transparent hit target: no emoji, circle, ripple, fill or elevation.
-    private Button iconButton(String symbol, float size) {
-        Button b = new Button(context);
-        b.setText(symbol);
-        b.setAllCaps(false);
-        b.setTextColor(Color.BLACK);
-        b.setTextSize(size);
-        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setIncludeFontPadding(false);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setPadding(0, 0, 0, 0);
-        b.setBackgroundTintList(null);
-        b.setStateListAnimator(null);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        b.setElevation(0);
-        b.setShadowLayer(dp(2), 0f, 0f, Color.WHITE);
+    private void divider(LinearLayout parent) {
+        View line = new View(context);
+        line.setBackgroundColor(0xFF404040);
+        parent.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1,dp(1))));
+    }
+    private SeekBar seekBar(int max, int progress, String description) {
+        SeekBar b = new SeekBar(context);
+        b.setMax(max); b.setProgress(progress);
+        b.setProgressTintList(ColorStateList.valueOf(BLUE));
+        b.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF575757));
+        b.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        b.setContentDescription(description);
         return b;
     }
 
     private void updateBackground() {
-        if (panelBackground != null) {
-            // 0% = completely transparent. No tint, waves, border or blur.
-            panelBackground.setColor(Color.argb(Math.round(opacity * 255f / 100f), 255, 255, 255));
-        }
+        if (panelBackground == null) return;
+        int alpha = Math.round(opacity * 255f / 100f);
+        panelBackground.setColor(Color.argb(alpha,0,0,0));
+        panelBackground.setStroke(Math.max(1,dp(1)), Color.argb(Math.round(alpha * .65f),210,210,210));
     }
 
     private void buildPanel() {
         root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(6), dp(2), dp(6), dp(5));
-        panelBackground = new GradientDrawable();
-        panelBackground.setCornerRadius(dp(18));
-        root.setBackground(panelBackground);
-        root.setElevation(0);
+        root.setBackgroundColor(Color.TRANSPARENT);
+
+        // Menu is separate from the caption background. It stays legible at 0% subtitle opacity.
+        controls = new LinearLayout(context);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setBackground(shape(0xFF101010, 16, 0xFF858585));
+        controls.setPadding(dp(10),dp(5),dp(10),dp(5));
+        settingsScroll = new ScrollView(context) {
+            @Override protected void onMeasure(int w, int h) {
+                int max = Math.min(dp(340), screen().heightPixels * 44 / 100);
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(max,View.MeasureSpec.AT_MOST));
+            }
+        };
+        menuBody = new LinearLayout(context);
+        menuBody.setOrientation(LinearLayout.VERTICAL);
+        settingsScroll.addView(menuBody, new ScrollView.LayoutParams(-1,-2));
+        addFull(controls, settingsScroll, 0, -2);
+        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(-1,-2);
+        menuParams.leftMargin = dp(30); menuParams.bottomMargin = dp(6);
+        root.addView(controls,menuParams);
+        controls.setVisibility(View.GONE);
+
+        captionPanel = new LinearLayout(context);
+        captionPanel.setOrientation(LinearLayout.VERTICAL);
+        captionPanel.setPadding(dp(6),0,dp(6),dp(8));
+        panelBackground = shape(Color.BLACK, 12, 0xFF888888);
+        captionPanel.setBackground(panelBackground);
+        addFull(root,captionPanel,0,-2);
         updateBackground();
 
         LinearLayout header = new LinearLayout(context);
-        header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        // Invisible drag area replaces the old title and logo.
         View dragArea = new View(context);
         dragArea.setContentDescription("ลากเพื่อย้ายตำแหน่งซับ");
-        header.addView(dragArea, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        arrow = iconButton("▼", 19);
-        arrow.setContentDescription("แสดงตัวเลือกซับ");
-        header.addView(arrow, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        Button close = iconButton("×", 27);
+        header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(44),1f));
+        arrow = button("▼", 10, true);
+        arrow.setContentDescription("ตั้งค่า");
+        header.addView(arrow,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        Button close = button("×",25,true);
         close.setContentDescription("ปิดซับหน้าจอลอย");
-        header.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        addFull(root, header, 0, -2);
+        header.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        addFull(captionPanel,header,0,-2);
         arrow.setOnClickListener(v -> setExpanded(!expanded));
         close.setOnClickListener(v -> hide());
-        View.OnTouchListener drag = new View.OnTouchListener() {
-            float x, y; int startX, startY;
+        dragArea.setOnTouchListener(new View.OnTouchListener() {
+            float x,y; int sx,sy;
             @Override public boolean onTouch(View v, MotionEvent e) {
-                if (params == null || bottomMode) return false;
-                switch (e.getActionMasked()) {
+                if (params == null) return false;
+                switch(e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        x = e.getRawX(); y = e.getRawY();
-                        startX = savedX; startY = savedY; return true;
+                        x=e.getRawX(); y=e.getRawY(); sx=savedX; sy=savedY; return true;
                     case MotionEvent.ACTION_MOVE:
-                        savedX = startX + Math.round(e.getRawX()-x);
-                        savedY = startY + Math.round(e.getRawY()-y);
+                        savedX=sx+Math.round(e.getRawX()-x); savedY=sy+Math.round(e.getRawY()-y);
                         clampPosition(); return true;
                     case MotionEvent.ACTION_UP: v.performClick(); return true;
                     case MotionEvent.ACTION_CANCEL: return true;
                     default: return false;
                 }
             }
-        };
-        dragArea.setOnTouchListener(drag);
-
-        // A scrollable caption with a bounded height, not a decorative screenshot.
+        });
         captionScroll = new ScrollView(context) {
-            @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                int limit = Math.min(dp(112), screen().heightPixels / 4);
-                super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST));
+            @Override protected void onMeasure(int w, int h) {
+                int limit = Math.min(dp(240), screen().heightPixels * (expanded ? 22 : 33) / 100);
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));
             }
         };
-        captionScroll.setFillViewport(false);
-        caption = label(latest, 19, false);
-        caption.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        caption.setPadding(dp(5), 0, dp(5), dp(4));
-        caption.setLineSpacing(dp(3), 1f);
-        // Keeps letters legible when the surrounding panel is transparent.
-        caption.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        caption.setShadowLayer(dp(2), 0f, 0f, Color.WHITE);
-        captionScroll.addView(caption, new ScrollView.LayoutParams(-1, -2));
-        addFull(root, captionScroll, 0, -2);
+        caption = label(latest, fontSize);
+        caption.setGravity(Gravity.CENTER);
+        caption.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+        caption.setLineSpacing(dp(2), 1f);
+        caption.setPadding(dp(6),0,dp(6),dp(4));
+        caption.setShadowLayer(dp(2),0,0,Color.BLACK);
+        captionScroll.addView(caption,new ScrollView.LayoutParams(-1,-2));
+        addFull(captionPanel,captionScroll,0,-2);
+    }
 
-        controls = new LinearLayout(context);
-        controls.setOrientation(LinearLayout.VERTICAL);
-        addFull(root, controls, 6, -2);
-
-        LinearLayout opacityCard = new LinearLayout(context);
-        opacityCard.setOrientation(LinearLayout.VERTICAL);
-        opacityCard.setPadding(dp(10), dp(8), dp(10), dp(2));
-        opacityLabel = label("ความทึบพื้นหลัง: " + opacity + "%", 14, true);
-        addFull(opacityCard, opacityLabel, 0, -2);
-        SeekBar seek = new SeekBar(context);
-        seek.setMax(100 - MIN_OPACITY);
-        seek.setProgress(opacity - MIN_OPACITY);
-        seek.setProgressTintList(ColorStateList.valueOf(Color.BLACK));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0xFFBDBDBD));
-        seek.setThumbTintList(ColorStateList.valueOf(Color.BLACK));
-        seek.setContentDescription("ปรับความทึบพื้นหลัง");
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int value, boolean user) {
-                opacity = value + MIN_OPACITY;
-                if (opacityLabel != null) opacityLabel.setText("ความทึบพื้นหลัง: " + opacity + "%");
+    private String[] languageNames() {
+        String[] list = new String[MainActivity.LANGUAGES.length];
+        for (int i=0; i<list.length; i++) list[i] = MainActivity.LANGUAGES[i][2];
+        return list;
+    }
+    private int currentIndex(String field, int length) {
+        int value = "audio_source".equals(field) ? (InternalAudioService.isCaptureActive() ? 1 : 0) : languages().getInt(field,0);
+        return Math.max(0,Math.min(length-1,value));
+    }
+    private void choice(String title, String field, String[] choices) {
+        LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(label(title,14),new LinearLayout.LayoutParams(0,-2,1f));
+        Button pick = button(choices[currentIndex(field,choices.length)] + "  ▾",14,false);
+        pick.setContentDescription(title);
+        row.addView(pick,new LinearLayout.LayoutParams(0,dp(42),1.1f));
+        pick.setOnClickListener(v -> showChoices(title, field, choices));
+        addFull(menuBody,row,3,-2);
+    }
+    private void showChoices(String title, String field, String[] choices) {
+        if (menuBody == null) return;
+        menuBody.removeAllViews();
+        Button back = button("‹  " + title,15,false);
+        back.setOnClickListener(v -> buildSettings());
+        addFull(menuBody,back,0,44);
+        int current = currentIndex(field,choices.length);
+        for (int i=0;i<choices.length;i++) {
+            final int selected=i;
+            Button item=button((i==current ? "✓  " : "") + choices[i],15,false);
+            item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            item.setOnClickListener(v -> {
+                if (selected == current) buildSettings();
+                else openMainSetting(field,selected);
+            });
+            addFull(menuBody,item,4,44);
+        }
+        if (settingsScroll != null) settingsScroll.scrollTo(0,0);
+    }
+    private void openMainSetting(String field,int value) {
+        // The audio engines bind languages at session start. Do not silently change them mid-stream.
+        Intent intent = new Intent(context,MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_SETTING_FIELD,field)
+                .putExtra(MainActivity.EXTRA_SETTING_VALUE,value);
+        try {
+            context.startActivity(intent);
+            hide();
+        } catch (RuntimeException e) {
+            Toast.makeText(context,"กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา",Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void buildSettings() {
+        if (menuBody == null) return;
+        menuBody.removeAllViews();
+        choice("แหล่งเสียง","audio_source",new String[]{"ไมโครโฟน","ภายในเครื่อง"});
+        choice("ภาษาเสียง","source",languageNames());
+        choice("ภาษาซับ","target",languageNames());
+        divider(menuBody);
+        LinearLayout sizeRow = new LinearLayout(context);
+        sizeRow.setGravity(Gravity.CENTER_VERTICAL);
+        sizeRow.addView(label("A",14));
+        SeekBar font = seekBar(28,fontSize-14,"ขนาดตัวอักษร");
+        sizeRow.addView(font,new LinearLayout.LayoutParams(0,dp(44),1f));
+        sizeRow.addView(label("A",26));
+        addFull(menuBody,sizeRow,0,-2);
+        font.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b,int progress,boolean user) {
+                fontSize = progress+14;
+                if (caption != null) caption.setTextSize(fontSize);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { prefs().edit().putInt("overlay_font",fontSize).apply(); }
+        });
+        divider(menuBody);
+        opacityLabel=label("ความทึบพื้นหลัง: " + opacity + "%",14);
+        addFull(menuBody,opacityLabel,8,-2);
+        SeekBar opacityBar=seekBar(100,opacity,"ความทึบพื้นหลัง");
+        addFull(menuBody,opacityBar,0,44);
+        opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b,int progress,boolean user) {
+                opacity=progress;
+                if(opacityLabel!=null) opacityLabel.setText("ความทึบพื้นหลัง: "+opacity+"%");
                 updateBackground();
             }
-            @Override public void onStartTrackingTouch(SeekBar s) { }
-            @Override public void onStopTrackingTouch(SeekBar s) { }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
         });
-        addFull(opacityCard, seek, 0, 48);
-        addFull(controls, opacityCard, 8, -2);
-        modeButton = button(bottomMode ? "▲ โหมดซับลอย" : "▼ โหมดซับด้านล่าง",
-                new int[]{Color.TRANSPARENT, Color.TRANSPARENT}, 0,15);
-        modeButton.setShadowLayer(dp(2), 0f, 0f, Color.WHITE);
-        modeButton.setOnClickListener(v -> {
-            bottomMode = !bottomMode;
-            modeButton.setText(bottomMode ? "▲ โหมดซับลอย" : "▼ โหมดซับด้านล่าง");
-            if (bottomMode) setExpanded(false);
-            reposition();
-        });
-        addFull(controls, modeButton, 8, -2);
-        setExpanded(expanded);
+        if (settingsScroll != null) settingsScroll.scrollTo(0,0);
     }
-
     private void setExpanded(boolean value) {
-        expanded = value;
-        if (controls != null) controls.setVisibility(value ? View.VISIBLE : View.GONE);
+        anchorNextLayout = expanded != value;
+        expanded=value;
+        if (controls != null) {
+            if (value) buildSettings();
+            controls.setVisibility(value ? View.VISIBLE : View.GONE);
+        }
         if (arrow != null) {
             arrow.setText(value ? "▲" : "▼");
-            arrow.setContentDescription(value ? "ปิดตัวเลือกซับ" : "แสดงตัวเลือกซับ");
+            arrow.setContentDescription(value ? "ปิดการตั้งค่า" : "ตั้งค่า");
         }
-        if (captionScroll != null) captionScroll.requestLayout();
+        if(captionScroll!=null) captionScroll.requestLayout();
+        if(root!=null) root.post(this::clampPosition);
     }
-
-    private void applyPosition() {
-        if (params == null) return;
-        params.width = panelWidth();
-        if (bottomMode) {
-            params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            params.x = 0; params.y = dp(12);
-        } else {
-            params.gravity = Gravity.TOP | Gravity.LEFT;
-            params.x = savedX; params.y = savedY;
-        }
-    }
-
-    private void reposition() {
-        if (root == null || params == null) return;
-        applyPosition();
-        try { wm.updateViewLayout(root, params); }
-        catch (RuntimeException e) { android.util.Log.w("HearMeOverlay", "Cannot reposition", e); }
-        if (!bottomMode) root.post(this::clampPosition);
-    }
-
     private void clampPosition() {
-        if (root == null || params == null || bottomMode) return;
-        DisplayMetrics m = screen();
-        savedX = Math.max(0, Math.min(savedX, Math.max(0, m.widthPixels - params.width)));
-        savedY = Math.max(0, Math.min(savedY, Math.max(0, m.heightPixels - root.getHeight())));
-        if (params.x == savedX && params.y == savedY) return;
-        params.x = savedX; params.y = savedY;
-        try { wm.updateViewLayout(root, params); }
-        catch (RuntimeException e) { android.util.Log.w("HearMeOverlay", "Cannot move", e); }
+        if (root==null || params==null) return;
+        DisplayMetrics m=screen();
+        int width=panelWidth();
+        savedX=Math.max(0,Math.min(savedX,Math.max(0,m.widthPixels-width)));
+        savedY=Math.max(0,Math.min(savedY,Math.max(0,m.heightPixels-root.getHeight())));
+        if(params.x==savedX && params.y==savedY && params.width==width) return;
+        params.x=savedX; params.y=savedY; params.width=width;
+        try { wm.updateViewLayout(root,params); }
+        catch(RuntimeException e) { android.util.Log.w("HearMeOverlay","Cannot move",e); }
     }
-
 }
