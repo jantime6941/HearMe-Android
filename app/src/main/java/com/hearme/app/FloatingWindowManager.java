@@ -253,6 +253,12 @@ public class FloatingWindowManager {
         return list;
     }
     private int currentIndex(String field, int length) {
+        InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
+        if (cfg != null && ("source".equals(field) || "target".equals(field))) {
+            String code = "source".equals(field) ? cfg.source : cfg.target;
+            for (int i=0; i<MainActivity.LANGUAGES.length; i++)
+                if (MainActivity.LANGUAGES[i][0].equals(code)) return i;
+        }
         int value = "audio_source".equals(field) ? (InternalAudioService.isCaptureActive() ? 1 : 0) : languages().getInt(field,0);
         return Math.max(0,Math.min(length-1,value));
     }
@@ -286,7 +292,18 @@ public class FloatingWindowManager {
         if (settingsScroll != null) settingsScroll.scrollTo(0,0);
     }
     private void openMainSetting(String field,int value) {
-        // The audio engines bind languages at session start. Do not silently change them mid-stream.
+        // Change language directly inside the active internal-audio session.
+        if (InternalAudioService.isCaptureActive() && ("source".equals(field) || "target".equals(field))) {
+            if (InternalAudioService.changeLanguageIndex(field,value)) {
+                languages().edit().putInt(field,value).apply();
+                setExpanded(false);
+            } else {
+                Toast.makeText(context,"ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว",Toast.LENGTH_SHORT).show();
+                buildSettings();
+            }
+            return;
+        }
+        // Switching audio source or changing microphone settings uses the existing path.
         Intent intent = new Intent(context,MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_SETTING_FIELD,field)
