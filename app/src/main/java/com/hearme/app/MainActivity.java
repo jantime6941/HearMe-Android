@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -199,6 +199,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        HearMeText.initLanguage(this);
         // Native views, no external UI libraries or image assets.
         getWindow().setStatusBarColor(0xFFF6F8FF);
         getWindow().setNavigationBarColor(0xFFF6F8FF);
@@ -241,6 +242,8 @@ public class MainActivity extends Activity {
         options = card(0xFFFFFFFF, 0xFFE0E5F6, 22);
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
         layout.addView(options, fullRow(12));
+        addAppLanguageChoice(options);
+        addDivider(options);
         audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
         languageSpinner = makeSpinner(languageLabels(""));
         translationSpinner = makeSpinner(languageLabels(""));
@@ -570,6 +573,62 @@ public class MainActivity extends Activity {
         View line = new View(this);
         line.setBackgroundColor(0xFFE7EAF4);
         parent.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+    }
+
+    // UI language is independent of speech recognition and translation languages.
+    private static final String[] APP_LANGUAGE_CODES = {"auto", "th", "en", "ja", "ko", "zh"};
+    private String[] appLanguageLabels() {
+        return new String[]{HearMeText.t("ตามภาษาของเครื่อง"), "ไทย", "English", "日本語", "한국어", "简体中文"};
+    }
+
+    private void addAppLanguageChoice(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setMinimumHeight(dp(48));
+        TextView name = label(HearMeText.t("ภาษาแอป"), 15, INK, true);
+        name.setPadding(0, 0, dp(4), 0);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 0.42f));
+        Button choice = new Button(this);
+        choice.setAllCaps(false);
+        choice.setTextColor(INK);
+        choice.setTextSize(15);
+        choice.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        choice.setMinWidth(0);
+        choice.setMinimumWidth(0);
+        choice.setMinHeight(dp(48));
+        choice.setPadding(dp(8), 0, dp(4), 0);
+        choice.setBackgroundTintList(null);
+        choice.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x226738D4), null, shape(Color.WHITE, Color.WHITE, 10)));
+        int selected = 0;
+        for (int i = 0; i < APP_LANGUAGE_CODES.length; i++) {
+            if (APP_LANGUAGE_CODES[i].equals(HearMeText.languagePreference())) selected = i;
+        }
+        choice.setText(appLanguageLabels()[selected] + " ▾");
+        choice.setContentDescription(HearMeText.t("ภาษาแอป") + ": " + appLanguageLabels()[selected]);
+        row.addView(choice, new LinearLayout.LayoutParams(0, -2, 0.58f));
+        parent.addView(row, fullRow(0));
+        final int checked = selected;
+        choice.setOnClickListener(v -> {
+            if (starting || internalRequestPending || switchingToMicrophone ||
+                    internalStartDeadline > android.os.SystemClock.elapsedRealtime()) {
+                Toast.makeText(this, HearMeText.t("กรุณารอให้ระบบพร้อมก่อน"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(HearMeText.t("ภาษาแอป"))
+                    .setSingleChoiceItems(appLanguageLabels(), checked, (dialog, which) -> {
+                        dialog.dismiss();
+                        String next = APP_LANGUAGE_CODES[which];
+                        if (next.equals(HearMeText.languagePreference())) return;
+                        HearMeText.setLanguage(this, next);
+                        // Rebuild only the Activity. The running audio service is not stopped.
+                        recreate();
+                    })
+                    .setNegativeButton(HearMeText.t("ยกเลิก"), null)
+                    .show();
+        });
     }
 
     private void addChoice(LinearLayout parent, String name, Spinner spinner) {
@@ -965,7 +1024,11 @@ public class MainActivity extends Activity {
 // Localize UI messages only. Never translate recognition results here.
 final class HearMeText {
     private static final java.util.Map<String,String[]> TEXT = new java.util.HashMap<>();
+    private static volatile String appLanguage = "auto";
     static {
+        put("ภาษาแอป", "App language", "アプリの言語", "앱 언어", "应用语言");
+        put("ตามภาษาของเครื่อง", "System default", "システムの言語", "시스템 언어", "跟随系统");
+        put("กรุณารอให้ระบบพร้อมก่อน", "Please wait until the audio system is ready.", "音声システムの準備が完了するまでお待ちください。", "오디오 시스템이 준비될 때까지 기다려 주세요.", "请等待音频系统就绪。");
         put("ตัวช่วยสื่อสารสำหรับทุกคน", "Communication for everyone", "すべての人のためのコミュニケーション", "모두를 위한 소통", "为每个人提供沟通帮助");
         put("ตั้งค่า", "Settings", "設定", "설정", "设置");
         put("ปิดการตั้งค่า", "Close settings", "設定を閉じる", "설정 닫기", "关闭设置");
@@ -1094,8 +1157,22 @@ final class HearMeText {
     }
     private static void put(String key,String... values) { TEXT.put(key,values); }
     static java.util.Locale deviceLocale() { return java.util.Locale.getDefault(); }
+    static String normalizePreference(String code) {
+        return "th".equals(code) || "en".equals(code) || "ja".equals(code) ||
+                "ko".equals(code) || "zh".equals(code) ? code : "auto";
+    }
+    static void initLanguage(Context context) {
+        appLanguage = normalizePreference(context.getSharedPreferences("hearme_ui", Context.MODE_PRIVATE)
+                .getString("app_language", "auto"));
+    }
+    static void setLanguage(Context context, String code) {
+        appLanguage = normalizePreference(code);
+        context.getSharedPreferences("hearme_ui", Context.MODE_PRIVATE).edit()
+                .putString("app_language", appLanguage).apply();
+    }
+    static String languagePreference() { return appLanguage; }
     static String uiLanguage() {
-        String lang = deviceLocale().getLanguage();
+        String lang = "auto".equals(appLanguage) ? deviceLocale().getLanguage() : appLanguage;
         return ("th".equals(lang)||"ja".equals(lang)||"ko".equals(lang)||"zh".equals(lang)) ? lang : "en";
     }
     static String t(String text) {
