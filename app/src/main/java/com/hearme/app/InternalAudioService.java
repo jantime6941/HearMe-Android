@@ -77,8 +77,52 @@ public class InternalAudioService extends Service {
     private volatile String aiStatus = "กำลังโหลด Whisper AI...";
     private volatile int droppedChunks;
     private volatile String filterStatus = "กำลังเตรียมตัวกรองเสียง";
-    private String source = "th", target = "th";
-    private boolean both;
+    // Immutable configuration, exchanged only on the main thread under captureLock.
+    public static final class LanguageConfig {
+        public final String source, target;
+        public final boolean both;
+        LanguageConfig(String source, String target, boolean both) {
+            this.source = source; this.target = target; this.both = both;
+        }
+    }
+    private volatile LanguageConfig languageConfig = new LanguageConfig("th", "th", false);
+    public static LanguageConfig getLanguageConfig() {
+        InternalAudioService s = activeInstance;
+        return s != null && s.running ? s.languageConfig : null;
+    }
+    private static boolean supported(String source, String target) {
+        return source != null && target != null && !"eo".equals(source) && !"ga".equals(source)
+                && TranslateLanguage.getAllLanguages().contains(source)
+                && TranslateLanguage.getAllLanguages().contains(target);
+    }
+    // Main-thread only. Never stop the MediaProjection or remove the floating window.
+    public static boolean changeLanguages(String source, String target, boolean both) {
+        InternalAudioService s = activeInstance;
+        if (s == null || !supported(source, target)) return false;
+        synchronized (s.captureLock) {
+            if (!s.running || s.projection == null) return false;
+            LanguageConfig old = s.languageConfig;
+            if (old.source.equals(source) && old.target.equals(target) && old.both == both) return true;
+            s.languageConfig = new LanguageConfig(source, target, both);
+            s.captureEpoch += 2; // preserve paused/running state, invalidate old audio/results
+            s.chunks.clear();
+            s.droppedChunks = 0;
+        }
+        s.aiStatus = isCapturePaused() ? "หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว"
+                : "กำลังเปลี่ยนภาษา...";
+        captureStatus = s.aiStatus;
+        s.lastUpdate = 0;
+        s.getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, s.notification(captureStatus, 0));
+        return true;
+    }
+    public static boolean changeLanguageIndex(String field, int index) {
+        LanguageConfig c = getLanguageConfig();
+        if (c == null || index < 0 || index >= MainActivity.LANGUAGES.length) return false;
+        String code = MainActivity.LANGUAGES[index][0];
+        if (!"source".equals(field) && !"target".equals(field)) return false;
+        return changeLanguages("source".equals(field) ? code : c.source,
+                "target".equals(field) ? code : c.target, c.both);
+    }
 
     private boolean isCurrent(int epoch) {
         return running && captureEpoch == epoch && (epoch & 1) == 0;
@@ -175,69 +219,108 @@ public class InternalAudioService extends Service {
         Translator translator = null;
         Task<Void> modelDownload = null;
         SpeechFilters filters = null;
+        String engineSource = null, translatorSource = null, translatorTarget = null;
+        LanguageConfig failedConfig = null;
         try {
-            // Catch missing assets before passing paths to the native library.
-            for (String asset : new String[]{"base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt"}) {
-                try (java.io.InputStream ignored = getAssets().open("whisper/" + asset)) {}
-            }
-            if (!running) return;
-            engine = new WhisperEngine(this, source);
-            if (!running) return;
             filters = new SpeechFilters(this);
             filterStatus = filters.status();
-            if (!source.equals(target)) {
-                translator = Translation.getClient(new TranslatorOptions.Builder()
-                        .setSourceLanguage(source).setTargetLanguage(target).build());
-                modelDownload = translator.downloadModelIfNeeded();
-            }
-            aiStatus = "Whisper พร้อม — กำลังรอเสียงพูด";
             while (running) {
                 AudioChunk chunk = chunks.poll(250, TimeUnit.MILLISECONDS);
-                if (chunk == null || !isCurrent(chunk.epoch)) continue;
-                int epoch = chunk.epoch;
-                aiStatus = "กำลังตรวจจับเสียงพูด...";
-                float[] cleaned = chunk.samples;
-                boolean hasSpeech = filters.hasSpeech(cleaned);
-                filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
-                if (!isCurrent(epoch)) continue;
-                if (!hasSpeech) {
-                    aiStatus = "กำลังรอเสียงพูด";
-                    continue;
+                if (chunk == null) continue;
+                final int epoch = chunk.epoch;
+                final LanguageConfig cfg;
+                synchronized (captureLock) {
+                    if (!isCurrent(epoch)) continue;
+                    cfg = languageConfig;
                 }
-                aiStatus = "AI กำลังถอดเสียง...";
-                long decodeStart = SystemClock.elapsedRealtime();
-                String text = engine.transcribe(cleaned, ASR_RATE);
-                long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
-                if (!isCurrent(epoch)) continue;
-                filterStatus += String.format(Locale.US,
-                        "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
-                        cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
-                if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
-                if (translator == null) {
-                    publishCaption(text, epoch);
-                    aiStatus = "ถอดเสียงแล้ว";
-                } else {
-                    try {
-                        aiStatus = "กำลังเตรียมภาษาและแปลข้อความ...";
-                        Tasks.await(modelDownload, 60, TimeUnit.SECONDS);
-                        if (!isCurrent(epoch)) continue;
-                        String translated = Tasks.await(translator.translate(text), 15, TimeUnit.SECONDS);
-                        if (!isCurrent(epoch)) continue;
-                        publishCaption(both ? text + "\n🌐 " + translated : translated, epoch);
-                        aiStatus = "ถอดเสียงและแปลแล้ว";
-                    } catch (InterruptedException e) { throw e; }
-                    catch (Exception e) {
-                        if (!isCurrent(epoch)) continue;
-                        aiStatus = "แปลไม่ได้ — ตรวจสอบอินเทอร์เน็ต/โมเดลภาษา";
-                        if (both) publishCaption(text + "\n[ยังแปลไม่ได้]", epoch);
+                if (failedConfig == cfg) continue;
+                try {
+                    if (engine == null || !cfg.source.equals(engineSource)) {
+                        aiStatus = "กำลังโหลด AI ภาษาใหม่...";
+                        if (engine != null) { engine.close(); engine = null; }
+                        engineSource = null;
+                        engine = new WhisperEngine(this, cfg.source);
+                        engineSource = cfg.source;
                     }
+                    if (!isCurrent(epoch)) continue;
+                    if (!cfg.source.equals(translatorSource) || !cfg.target.equals(translatorTarget)) {
+                        if (translator != null) { translator.close(); translator = null; }
+                        modelDownload = null;
+                        translatorSource = null; translatorTarget = null;
+                        if (!cfg.source.equals(cfg.target)) {
+                            translator = Translation.getClient(new TranslatorOptions.Builder()
+                                    .setSourceLanguage(cfg.source).setTargetLanguage(cfg.target).build());
+                            modelDownload = translator.downloadModelIfNeeded();
+                        }
+                        translatorSource = cfg.source; translatorTarget = cfg.target;
+                    }
+                    if (!isCurrent(epoch)) continue;
+                    aiStatus = "กำลังตรวจจับเสียงพูด...";
+                    float[] cleaned = chunk.samples;
+                    boolean hasSpeech = filters.hasSpeech(cleaned);
+                    filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
+                    if (!isCurrent(epoch)) continue;
+                    if (!hasSpeech) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                    aiStatus = "AI กำลังถอดเสียง...";
+                    long decodeStart = SystemClock.elapsedRealtime();
+                    String text = engine.transcribe(cleaned, ASR_RATE);
+                    long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
+                    if (!isCurrent(epoch)) continue;
+                    filterStatus += String.format(Locale.US,
+                            "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
+                            cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
+                    if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                    if (translator == null) {
+                        publishCaption(text, epoch);
+                        aiStatus = "ถอดเสียงแล้ว";
+                    } else {
+                        try {
+                            if (modelDownload != null && !modelDownload.isComplete()) {
+                                aiStatus = "กำลังดาวน์โหลดโมเดลภาษา — ใช้อินเทอร์เน็ต";
+                                if (cfg.both) publishCaption(text + "\n[กำลังเตรียมคำแปล]", epoch);
+                                continue; // do not block the worker or queue for a model download
+                            }
+                            if (modelDownload != null && !modelDownload.isSuccessful()) {
+                                aiStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
+                                if (cfg.both) publishCaption(text + "\n[ยังแปลไม่ได้]", epoch);
+                                continue;
+                            }
+                            aiStatus = "กำลังแปลข้อความ...";
+                            Task<String> translation = translator.translate(text);
+                            long deadline = SystemClock.elapsedRealtime() + 15000;
+                            while (isCurrent(epoch) && !translation.isComplete()
+                                    && SystemClock.elapsedRealtime() < deadline) {
+                                Thread.sleep(25);
+                            }
+                            if (!isCurrent(epoch)) continue;
+                            if (!translation.isSuccessful()) throw new IllegalStateException("Translation unavailable");
+                            String translated = translation.getResult();
+                            if (!isCurrent(epoch)) continue;
+                            publishCaption(cfg.both ? text + "\n🌐 " + translated : translated, epoch);
+                            aiStatus = "ถอดเสียงและแปลแล้ว";
+                        } catch (InterruptedException e) { throw e; }
+                        catch (Exception e) {
+                            if (!isCurrent(epoch)) continue;
+                            aiStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
+                            if (cfg.both) publishCaption(text + "\n[ยังแปลไม่ได้]", epoch);
+                        }
+                    }
+                } catch (InterruptedException e) { throw e; }
+                catch (Exception | LinkageError e) {
+                    android.util.Log.e("HearMeWhisper", "Language engine failed", e);
+                    if (!isCurrent(epoch)) continue;
+                    failedConfig = cfg;
+                    aiStatus = "เปิด AI ภาษานี้ไม่ได้ — กรุณาเลือกภาษาอื่น";
+                    main.post(() -> {
+                        if (isCurrent(epoch)) Toast.makeText(this, aiStatus, Toast.LENGTH_LONG).show();
+                    });
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception | LinkageError e) {
-            android.util.Log.e("HearMeWhisper", "Whisper failed", e);
-            main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName() + ": " + e.getMessage()); });
+            android.util.Log.e("HearMeWhisper", "Audio worker failed", e);
+            main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName()); });
         } finally {
             if (filters != null) filters.close();
             if (translator != null) translator.close();
@@ -392,17 +475,16 @@ public class InternalAudioService extends Service {
         captureActive = true;
         activeInstance = this;
         captionText = "";
-        source = intent.getStringExtra(EXTRA_SOURCE);
-        target = intent.getStringExtra(EXTRA_TARGET);
-        both = intent.getBooleanExtra(EXTRA_BOTH, false);
+        String source = intent.getStringExtra(EXTRA_SOURCE);
+        String target = intent.getStringExtra(EXTRA_TARGET);
+        boolean both = intent.getBooleanExtra(EXTRA_BOTH, false);
         if (source == null) source = "th";
         if (target == null) target = source;
-        if ("eo".equals(source) || "ga".equals(source)
-                || !TranslateLanguage.getAllLanguages().contains(source)
-                || !TranslateLanguage.getAllLanguages().contains(target)) {
+        if (!supported(source, target)) {
             fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");
             return START_NOT_STICKY;
         }
+        languageConfig = new LanguageConfig(source, target, both);
         captureStatus = "กำลังเตรียมจับเสียงภายในเครื่อง...";
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
         Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
@@ -560,7 +642,7 @@ public class InternalAudioService extends Service {
             while (running) {
                 final int epoch = captureEpoch;
                 if (recordEpoch != epoch) {
-                    if (recording) {
+                    if (recording && (epoch & 1) != 0) {
                         record.stop();
                         recording = false;
                     }
@@ -590,8 +672,8 @@ public class InternalAudioService extends Service {
                     if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                         throw new IllegalStateException("Recording did not start");
                     recording = true;
-                    segmenter = new SpeechSegmenter(audio -> enqueue(audio, epoch));
                 }
+                if (segmenter == null) segmenter = new SpeechSegmenter(audio -> enqueue(audio, epoch));
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
                 if (!isCurrent(epoch)) continue;
