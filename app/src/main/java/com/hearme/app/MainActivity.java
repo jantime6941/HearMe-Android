@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_66_SETTINGS: compatible with black floating overlay.
+// HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -50,7 +50,8 @@ public class MainActivity extends Activity {
     private Spinner languageSpinner, translationSpinner, audioSourceSpinner;
     private Switch displaySwitch;
     private LinearLayout options;
-    private Button settingsButton, editSessionButton;
+    private Button settingsButton;
+    private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
     private int pendingValue;
@@ -284,14 +285,6 @@ public class MainActivity extends Activity {
                 getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt("main_font", mainFontSize).apply();
             }
         });
-        editSessionButton = new Button(this);
-        editSessionButton.setText("เปลี่ยนแหล่งเสียง");
-        editSessionButton.setAllCaps(false);
-        editSessionButton.setTextColor(PURPLE);
-        editSessionButton.setBackgroundTintList(null);
-        editSessionButton.setBackground(shape(0xFFF5F2FF, 0xFFDCD5F8, 14));
-        editSessionButton.setOnClickListener(v -> confirmNewSession(false));
-        options.addView(editSessionButton, fullRow(4));
         options.setVisibility(View.GONE);
         settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
@@ -300,7 +293,9 @@ public class MainActivity extends Activity {
         displaySwitch.setChecked(choices.getBoolean("both", false));
         audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : (choices.getInt("audio_source", 0) == 1 ? 1 : 0));
         if (state != null) {
-            if (!InternalAudioService.isCaptureActive()) audioSourceSpinner.setSelection(state.getInt("audio_source", 0) == 1 ? 1 : 0);
+            switchingToMicrophone = state.getBoolean("switching_to_mic", false);
+            if (switchingToMicrophone) audioSourceSpinner.setSelection(0);
+            else if (!InternalAudioService.isCaptureActive()) audioSourceSpinner.setSelection(state.getInt("audio_source", 0) == 1 ? 1 : 0);
             internalRequestPending = state.getBoolean("internal_pending", false);
             internalStartDeadline = state.getLong("internal_deadline", 0);
             languageSpinner.setSelection(safeIndex(state.getInt("world_source_index", languageSpinner.getSelectedItemPosition())));
@@ -391,6 +386,16 @@ public class MainActivity extends Activity {
         });
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
+                if (parent.getSelectedItemPosition() != position) return;
+                if (position == 0 && InternalAudioService.isCaptureActive()) {
+                    // refreshButtons handles paused internal -> microphone without a dialog.
+                    refreshButtons();
+                    return;
+                }
+                if (!InternalAudioService.isCaptureActive()) {
+                    getSharedPreferences("world_languages", MODE_PRIVATE).edit()
+                            .putInt("audio_source", position).apply();
+                }
                 if (internalMode()) {
                     status.setText("พร้อมรับเสียงภายในเครื่อง");
                     String text = InternalAudioService.getCaptionText();
@@ -405,13 +410,8 @@ public class MainActivity extends Activity {
         });
         languageSpinner.setOnItemSelectedListener(languageListener("source"));
         translationSpinner.setOnItemSelectedListener(languageListener("target"));
-        displaySwitch.setOnCheckedChangeListener((v, checked) -> {
-            if (syncingLanguageViews) return;
-            InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
-            if (cfg != null && cfg.both != checked && InternalAudioService.changeLanguages(cfg.source, cfg.target, checked)) {
-                syncLiveLanguages();
-            }
-        });
+        // The dual-language switch is only used for microphone mode.
+        // Internal audio always publishes the selected target language.
         floatingButton.setOnClickListener(v -> showFloatingWindow());
 
         setContentView(layout);
@@ -449,9 +449,8 @@ public class MainActivity extends Activity {
         try {
             if (languageSpinner.getSelectedItemPosition() != source) languageSpinner.setSelection(source);
             if (translationSpinner.getSelectedItemPosition() != target) translationSpinner.setSelection(target);
-            if (displaySwitch.isChecked() != cfg.both) displaySwitch.setChecked(cfg.both);
             getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("source",source)
-                    .putInt("target",target).putBoolean("both",cfg.both).apply();
+                    .putInt("target",target).apply();
         } finally { syncingLanguageViews = false; }
     }
 
@@ -690,6 +689,33 @@ public class MainActivity extends Activity {
         boolean listening = connected && service.isListening();
         boolean internalActive = InternalAudioService.isCaptureActive();
         boolean internal = internalMode();
+        boolean paused = internalActive && InternalAudioService.isCapturePaused();
+        // Stop preserves MediaProjection. Only switching to the microphone ends it.
+        if (internalActive && paused && !internal && !switchingToMicrophone) {
+            switchingToMicrophone = true;
+            getSharedPreferences("world_languages", MODE_PRIVATE).edit()
+                    .putInt("audio_source", 0).apply();
+            stopService(new Intent(this, InternalAudioService.class));
+        }
+        if (switchingToMicrophone) {
+            if (internalActive) {
+                status.setText("กำลังเปลี่ยนเป็นไมโครโฟน...");
+                start.setEnabled(false);
+                stop.setEnabled(false);
+                floatingButton.setEnabled(false);
+                audioSourceSpinner.setEnabled(false);
+                languageSpinner.setEnabled(false);
+                translationSpinner.setEnabled(false);
+                displaySwitch.setEnabled(false);
+                return;
+            }
+            switchingToMicrophone = false;
+            internalWasActive = false;
+            internalStartDeadline = 0;
+            shownLanguageConfig = null;
+            status.setText("พร้อมรับเสียงไมโครโฟน");
+            captions.setText("ข้อความจากเสียงพูดจะแสดงที่นี่");
+        }
         if (internalActive && !internal) {
             audioSourceSpinner.setSelection(1);
             internal = true;
@@ -719,18 +745,17 @@ public class MainActivity extends Activity {
         if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
-        boolean paused = internalActive && InternalAudioService.isCapturePaused();
         start.setText("▶  เริ่ม");
         stop.setText("■  หยุด");
         start.setEnabled(idle || (internal && paused));
         stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
-        audioSourceSpinner.setEnabled(idle);
+        audioSourceSpinner.setEnabled(idle || paused);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
         boolean liveLanguage = internalActive && InternalAudioService.getLanguageConfig() != null;
         languageSpinner.setEnabled(idle || liveLanguage);
         translationSpinner.setEnabled(idle || liveLanguage);
-        displaySwitch.setEnabled(idle || liveLanguage);
-        if (editSessionButton != null) editSessionButton.setVisibility((internalActive || listening) ? View.VISIBLE : View.GONE);
+        displaySwitch.setVisibility(internal ? View.GONE : View.VISIBLE);
+        displaySwitch.setEnabled(!internal && idle);
         if (pendingField != null && connected) {
             if (liveLanguage && ("source".equals(pendingField) || "target".equals(pendingField))) {
                 String field = pendingField;
@@ -741,6 +766,12 @@ public class MainActivity extends Activity {
                     Toast.makeText(this,"ภาษานี้ยังไม่รองรับ",Toast.LENGTH_SHORT).show();
                 }
                 syncLiveLanguages();
+            } else if (paused && "audio_source".equals(pendingField)) {
+                int value = pendingValue;
+                pendingField = null;
+                pendingConfirmed = false;
+                audioSourceSpinner.setSelection(value);
+                // The selection callback or next UI refresh ends the paused session if needed.
             } else if (idle) applyPendingSetting();
             else if ((internalActive || listening) && !pendingConfirmed && !settingsDialogShowing) {
                 confirmNewSession(true);
@@ -862,16 +893,15 @@ public class MainActivity extends Activity {
         service.hideFloatingWindow();
         int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
         int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
-        boolean both = displaySwitch.isChecked();
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
                 .putInt("source", sourceIndex).putInt("target", targetIndex)
-                .putBoolean("both", both).putInt("audio_source", 1).apply();
+                .putInt("audio_source", 1).apply();
         Intent intent = new Intent(this, InternalAudioService.class)
                 .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data)
                 .putExtra(InternalAudioService.EXTRA_SOURCE, LANGUAGES[sourceIndex][0])
                 .putExtra(InternalAudioService.EXTRA_TARGET, LANGUAGES[targetIndex][0])
-                .putExtra(InternalAudioService.EXTRA_BOTH, both);
+                .putExtra(InternalAudioService.EXTRA_BOTH, false);
         try {
             internalStartDeadline = android.os.SystemClock.elapsedRealtime() + 5000;
             status.setText("กำลังเตรียมจับเสียงภายในเครื่อง...");
@@ -905,6 +935,7 @@ public class MainActivity extends Activity {
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
+        outState.putBoolean("switching_to_mic", switchingToMicrophone);
         outState.putBoolean("internal_pending", internalRequestPending);
         outState.putLong("internal_deadline", internalStartDeadline);
         outState.putInt("world_source_index", languageSpinner.getSelectedItemPosition());
