@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_70: source selection enabled while internal capture is paused.
+// HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -143,7 +143,7 @@ public class MainActivity extends Activity {
     private String[] languageLabels(String prefix) {
         String[] labels = new String[LANGUAGES.length];
         for (int i = 0; i < labels.length; i++) {
-            labels[i] = prefix + LANGUAGES[i][2];
+            labels[i] = prefix + HearMeText.languageName(LANGUAGES[i]);
         }
         return labels;
     }
@@ -164,11 +164,11 @@ public class MainActivity extends Activity {
     private final FloatingService.Listener listener = (text, message, listening) -> {
         starting = false;
         savedText = text;
-        String visible = text.isEmpty() ? (listening ? "กำลังรอเสียงพูด..."
-            : "ข้อความจากเสียงพูดจะแสดงที่นี่") : text;
+        String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
+            : HearMeText.t("ข้อความจากเสียงพูดจะแสดงที่นี่")) : text;
         if (!internalMode() || listening) {
             if (!visible.contentEquals(captions.getText())) captions.setText(visible);
-            status.setText(message);
+            status.setText(HearMeText.status(message));
         }
         if (listening && service != null) {
             if (internalMode()) audioSourceSpinner.setSelection(0);
@@ -192,7 +192,7 @@ public class MainActivity extends Activity {
         @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
             starting = false;
-            status.setText("ขาดการเชื่อมต่อระบบรับเสียง");
+            status.setText(HearMeText.t("ขาดการเชื่อมต่อระบบรับเสียง"));
             refreshButtons();
         }
     };
@@ -221,7 +221,7 @@ public class MainActivity extends Activity {
         TextView title = label("HearMe", 28, INK, true);
         title.setText(android.text.Html.fromHtml("Hear<font color='#6738D4'>Me</font>", android.text.Html.FROM_HTML_MODE_LEGACY));
         heading.addView(title);
-        TextView tagline = label("ตัวช่วยสื่อสารสำหรับทุกคน", 12, INK, false);
+        TextView tagline = label(HearMeText.t("ตัวช่วยสื่อสารสำหรับทุกคน"), 12, INK, false);
         heading.addView(tagline);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
         settingsButton = new Button(this);
@@ -234,24 +234,24 @@ public class MainActivity extends Activity {
         settingsButton.setMinimumWidth(0);
         settingsButton.setBackgroundTintList(null);
         settingsButton.setBackground(shape(Color.WHITE, 0xFFDCD5F8, 24));
-        settingsButton.setContentDescription("ตั้งค่า");
+        settingsButton.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(settingsButton, new LinearLayout.LayoutParams(dp(48),dp(48)));
         layout.addView(header, fullRow(0));
 
         options = card(0xFFFFFFFF, 0xFFE0E5F6, 22);
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
         layout.addView(options, fullRow(12));
-        audioSourceSpinner = makeSpinner(new String[]{"ไมโครโฟน", "ภายในเครื่อง"});
+        audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
         languageSpinner = makeSpinner(languageLabels(""));
         translationSpinner = makeSpinner(languageLabels(""));
-        addChoice(options, "แหล่งเสียง", audioSourceSpinner);
+        addChoice(options, HearMeText.t("แหล่งเสียง"), audioSourceSpinner);
         addDivider(options);
-        addChoice(options, "ภาษาเสียง", languageSpinner);
+        addChoice(options, HearMeText.t("ภาษาเสียง"), languageSpinner);
         addDivider(options);
-        addChoice(options, "ภาษาซับ", translationSpinner);
+        addChoice(options, HearMeText.t("ภาษาซับ"), translationSpinner);
         addDivider(options);
         displaySwitch = new Switch(this);
-        displaySwitch.setText("แสดงต้นฉบับและคำแปล");
+        displaySwitch.setText(HearMeText.t("แสดงต้นฉบับและคำแปล"));
         displaySwitch.setTextColor(INK);
         displaySwitch.setTextSize(14);
         displaySwitch.setMinHeight(dp(48));
@@ -271,7 +271,7 @@ public class MainActivity extends Activity {
         sizeSeek.setProgress(mainFontSize - 14);
         sizeSeek.setProgressTintList(ColorStateList.valueOf(PURPLE));
         sizeSeek.setThumbTintList(ColorStateList.valueOf(PURPLE));
-        sizeSeek.setContentDescription("ขนาดตัวอักษร");
+        sizeSeek.setContentDescription(HearMeText.t("ขนาดตัวอักษร"));
         sizeRow.addView(sizeSeek, new LinearLayout.LayoutParams(0, dp(44), 1f));
         sizeRow.addView(label("A", 27, INK, true));
         options.addView(sizeRow, fullRow(0));
@@ -288,8 +288,13 @@ public class MainActivity extends Activity {
         options.setVisibility(View.GONE);
         settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
-        languageSpinner.setSelection(safeIndex(choices.getInt("source", 0)));
-        translationSpinner.setSelection(safeIndex(choices.getInt("target", 0)));
+        // First launch: choose the device language if supported. Preserve existing user choices.
+        android.content.SharedPreferences.Editor defaults = choices.edit();
+        if (!choices.contains("source")) defaults.putInt("source", HearMeText.defaultLanguageIndex());
+        if (!choices.contains("target")) defaults.putInt("target", HearMeText.defaultLanguageIndex());
+        defaults.apply();
+        languageSpinner.setSelection(safeIndex(choices.getInt("source", HearMeText.defaultLanguageIndex())));
+        translationSpinner.setSelection(safeIndex(choices.getInt("target", HearMeText.defaultLanguageIndex())));
         displaySwitch.setChecked(choices.getBoolean("both", false));
         audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : (choices.getInt("audio_source", 0) == 1 ? 1 : 0));
         if (state != null) {
@@ -308,7 +313,7 @@ public class MainActivity extends Activity {
             pendingConfirmed = state.getBoolean("pending_confirmed", false);
         }
 
-        status = label("กำลังเชื่อมต่อระบบรับเสียง...", 14, 0xFF145A47, true);
+        status = label(HearMeText.t("กำลังเชื่อมต่อระบบรับเสียง..."), 14, 0xFF145A47, true);
         status.setGravity(Gravity.CENTER_VERTICAL);
         status.setPadding(dp(14), dp(10), dp(14), dp(10));
         status.setMinHeight(dp(48));
@@ -319,13 +324,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
         transcriptParams.topMargin = dp(10);
         layout.addView(transcriptCard, transcriptParams);
-        TextView transcriptHeading = label("ข้อความจากเสียงพูด", 17, INK, true);
+        TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
         transcriptHeading.setBackground(shape(0xFFF5F2FF, 0xFFF5F2FF, 12));
         transcriptHeading.setPadding(dp(12), dp(8), dp(12), dp(8));
         transcriptCard.addView(transcriptHeading, fullRow(0));
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
-        captions = label(savedText.isEmpty() ? "ข้อความจากเสียงพูดจะแสดงที่นี่" : savedText, mainFontSize, INK, false);
+        captions = label(savedText.isEmpty() ? HearMeText.t("ข้อความจากเสียงพูดจะแสดงที่นี่") : savedText, mainFontSize, INK, false);
         captions.setLineSpacing(dp(4), 1.08f);
         captions.setPadding(dp(8), dp(10), dp(8), dp(10));
         scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
@@ -340,7 +345,7 @@ public class MainActivity extends Activity {
         layout.addView(buttonRow, rowParams);
 
         start = new Button(this);
-        start.setText("▶  เริ่ม");
+        start.setText(HearMeText.t("▶  เริ่ม"));
         styleActionButton(start, 0xFF1268CF, 0xFF7430CB, Color.WHITE, 0xFF5969DE);
         LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -348,7 +353,7 @@ public class MainActivity extends Activity {
         buttonRow.addView(start, startParams);
 
         stop = new Button(this);
-        stop.setText("■  หยุด");
+        stop.setText(HearMeText.t("■  หยุด"));
         styleActionButton(stop, 0xFFE8EFFF, 0xFFEBE4FF, INK, 0xFFBFCDF5);
         LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -356,7 +361,7 @@ public class MainActivity extends Activity {
         buttonRow.addView(stop, stopParams);
 
         floatingButton = new Button(this);
-        floatingButton.setText("เปิดซับหน้าจอลอย");
+        floatingButton.setText(HearMeText.t("เปิดซับหน้าจอลอย"));
         styleActionButton(floatingButton, 0xFFFFF5AD, 0xFFFFDB58, INK, 0xFFE9C750);
         LinearLayout.LayoutParams floatingParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -368,7 +373,7 @@ public class MainActivity extends Activity {
                 if (InternalAudioService.isCaptureActive()) {
                     if (InternalAudioService.isCapturePaused()
                             && !InternalAudioService.resumeCapture()) {
-                        status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                        status.setText(HearMeText.t("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่"));
                     }
                     refreshButtons();
                 } else requestInternalAudio();
@@ -378,7 +383,7 @@ public class MainActivity extends Activity {
             if (internalMode()) {
                 if (InternalAudioService.isCaptureActive()) {
                     if (!InternalAudioService.pauseCapture()) {
-                        status.setText("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่");
+                        status.setText(HearMeText.t("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่"));
                     }
                     refreshButtons();
                 }
@@ -397,9 +402,9 @@ public class MainActivity extends Activity {
                             .putInt("audio_source", position).apply();
                 }
                 if (internalMode()) {
-                    status.setText("พร้อมรับเสียงภายในเครื่อง");
+                    status.setText(HearMeText.t("พร้อมรับเสียงภายในเครื่อง"));
                     String text = InternalAudioService.getCaptionText();
-                    captions.setText(text.isEmpty() ? "กดเริ่มเพื่อถอดเสียงภายในเครื่อง" : text);
+                    captions.setText(text.isEmpty() ? HearMeText.t("กดเริ่มเพื่อถอดเสียงภายในเครื่อง") : text);
                     if (service != null && !service.isListening()) service.hideFloatingWindow();
                 } else if (service != null) {
                     service.setListener(listener);
@@ -418,7 +423,7 @@ public class MainActivity extends Activity {
         if (state == null) readSettingIntent(getIntent());
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
-        if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
+        if (!bound) status.setText(HearMeText.t("เชื่อมต่อระบบรับเสียงไม่ได้"));
     }
 
     private android.widget.AdapterView.OnItemSelectedListener languageListener(String field) {
@@ -430,7 +435,7 @@ public class MainActivity extends Activity {
                 int index = languageIndex("source".equals(field) ? cfg.source : cfg.target, 0);
                 if (position == index) return;
                 if (!InternalAudioService.changeLanguageIndex(field, position)) {
-                    Toast.makeText(MainActivity.this,"ภาษานี้ยังไม่รองรับ",Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this,HearMeText.t("ภาษานี้ยังไม่รองรับ"),Toast.LENGTH_SHORT).show();
                     shownLanguageConfig = null;
                 }
                 syncLiveLanguages();
@@ -456,7 +461,7 @@ public class MainActivity extends Activity {
 
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (settingsButton != null) settingsButton.setContentDescription(open ? "ปิดการตั้งค่า" : "ตั้งค่า");
+        if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -486,10 +491,10 @@ public class MainActivity extends Activity {
         if (settingsDialogShowing || internalRequestPending || starting || internalStartDeadline > android.os.SystemClock.elapsedRealtime()) return;
         settingsDialogShowing = true;
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("เปลี่ยนการตั้งค่า")
-                .setMessage("ต้องสิ้นสุดการรับเสียงเดิมก่อน หากใช้เสียงภายใน จะต้องอนุญาตอีกครั้งเมื่อเริ่มใหม่")
-                .setNegativeButton("ยกเลิก", (d,w) -> { if (fromOverlay) pendingField = null; })
-                .setPositiveButton("เปลี่ยน", (d,w) -> {
+                .setTitle(HearMeText.t("เปลี่ยนการตั้งค่า"))
+                .setMessage(HearMeText.t("ต้องสิ้นสุดการรับเสียงเดิมก่อน หากใช้เสียงภายใน จะต้องอนุญาตอีกครั้งเมื่อเริ่มใหม่"))
+                .setNegativeButton(HearMeText.t("ยกเลิก"), (d,w) -> { if (fromOverlay) pendingField = null; })
+                .setPositiveButton(HearMeText.t("เปลี่ยน"), (d,w) -> {
                     if (fromOverlay) pendingConfirmed = true;
                     if (InternalAudioService.isCaptureActive()) stopService(new Intent(this, InternalAudioService.class));
                     if (service != null) {
@@ -514,7 +519,7 @@ public class MainActivity extends Activity {
         else if ("target".equals(field)) translationSpinner.setSelection(value);
         getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt(field, value).apply();
         setSettingsOpen(true);
-        status.setText("กดเริ่มเพื่อใช้การตั้งค่าใหม่");
+        status.setText(HearMeText.t("กดเริ่มเพื่อใช้การตั้งค่าใหม่"));
     }
 
     private int dp(float value) {
@@ -699,7 +704,7 @@ public class MainActivity extends Activity {
         }
         if (switchingToMicrophone) {
             if (internalActive) {
-                status.setText("กำลังเปลี่ยนเป็นไมโครโฟน...");
+                status.setText(HearMeText.t("กำลังเปลี่ยนเป็นไมโครโฟน..."));
                 start.setEnabled(false);
                 stop.setEnabled(false);
                 floatingButton.setEnabled(false);
@@ -713,8 +718,8 @@ public class MainActivity extends Activity {
             internalWasActive = false;
             internalStartDeadline = 0;
             shownLanguageConfig = null;
-            status.setText("พร้อมรับเสียงไมโครโฟน");
-            captions.setText("ข้อความจากเสียงพูดจะแสดงที่นี่");
+            status.setText(HearMeText.t("พร้อมรับเสียงไมโครโฟน"));
+            captions.setText(HearMeText.t("ข้อความจากเสียงพูดจะแสดงที่นี่"));
         }
         if (internalActive && !internal) {
             audioSourceSpinner.setSelection(1);
@@ -725,9 +730,9 @@ public class MainActivity extends Activity {
             syncLiveLanguages();
             internalStartDeadline = 0;
             internalWasActive = true;
-            status.setText(InternalAudioService.getCaptureStatus());
+            status.setText(HearMeText.status(InternalAudioService.getCaptureStatus()));
             String text = InternalAudioService.getCaptionText();
-            String visible = text.isEmpty() ? "กำลังรอซับจากเสียงภายในเครื่อง..." : text;
+            String visible = text.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายในเครื่อง...") : text;
             if (!visible.contentEquals(captions.getText())) {
                 captions.setText(visible);
                 if (captions.getParent() instanceof ScrollView) {
@@ -738,15 +743,15 @@ public class MainActivity extends Activity {
         } else if (internal && (internalWasActive || (internalStartDeadline != 0 && now >= internalStartDeadline))) {
             internalWasActive = false;
             internalStartDeadline = 0;
-            status.setText(InternalAudioService.getCaptureStatus());
+            status.setText(HearMeText.status(InternalAudioService.getCaptureStatus()));
             String text = InternalAudioService.getCaptionText();
             if (!text.isEmpty()) captions.setText(text);
         }
         if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
-        start.setText("▶  เริ่ม");
-        stop.setText("■  หยุด");
+        start.setText(HearMeText.t("▶  เริ่ม"));
+        stop.setText(HearMeText.t("■  หยุด"));
         start.setEnabled(idle || (internal && paused));
         stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
         audioSourceSpinner.setEnabled(idle || paused);
@@ -763,7 +768,7 @@ public class MainActivity extends Activity {
                 pendingField = null;
                 pendingConfirmed = false;
                 if (!InternalAudioService.changeLanguageIndex(field,value)) {
-                    Toast.makeText(this,"ภาษานี้ยังไม่รองรับ",Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this,HearMeText.t("ภาษานี้ยังไม่รองรับ"),Toast.LENGTH_SHORT).show();
                 }
                 syncLiveLanguages();
             } else if (paused && "audio_source".equals(pendingField)) {
@@ -819,12 +824,12 @@ public class MainActivity extends Activity {
             .putExtra(FloatingService.EXTRA_SHOW_BOTH, both);
         starting = true;
         refreshButtons();
-        status.setText("กำลังเริ่มรับเสียง...");
+        status.setText(HearMeText.t("กำลังเริ่มรับเสียง..."));
         try {
             startForegroundService(intent);
         } catch (RuntimeException e) {
             starting = false;
-            status.setText("เปิดบริการรับเสียงไม่ได้: " + e.getClass().getSimpleName());
+            status.setText(HearMeText.t("เปิดบริการรับเสียงไม่ได้: ") + e.getClass().getSimpleName());
             refreshButtons();
         }
     }
@@ -833,17 +838,17 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == MIC_REQUEST) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            status.setText(granted ? "อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง" : "กรุณาอนุญาตไมโครโฟนก่อนรับเสียง");
+            status.setText(granted ? HearMeText.t("อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง") : HearMeText.t("กรุณาอนุญาตไมโครโฟนก่อนรับเสียง"));
         } else if (requestCode == INTERNAL_MIC_REQUEST || requestCode == INTERNAL_NOTIFICATION_REQUEST) {
-            status.setText("กรุณากดเริ่มอีกครั้งเพื่อทดสอบเสียงภายในเครื่อง");
+            status.setText(HearMeText.t("กรุณากดเริ่มอีกครั้งเพื่อทดสอบเสียงภายในเครื่อง"));
         } else if (requestCode == NOTIFICATION_REQUEST) {
-            status.setText("กรุณากดเริ่มรับเสียงอีกครั้ง");
+            status.setText(HearMeText.t("กรุณากดเริ่มรับเสียงอีกครั้ง"));
         }
     }
 
     private void requestInternalAudio() {
         if (service == null || starting || service.isListening() || internalRequestPending || InternalAudioService.isCaptureActive()) {
-            status.setText("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ");
+            status.setText(HearMeText.t("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ"));
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -860,7 +865,7 @@ public class MainActivity extends Activity {
         int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
         String sourceCode = LANGUAGES[sourceIndex][0];
         if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
-            status.setText("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น");
+            status.setText(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
         }
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
@@ -870,7 +875,7 @@ public class MainActivity extends Activity {
             startActivityForResult(manager.createScreenCaptureIntent(), INTERNAL_AUDIO_REQUEST);
         } catch (RuntimeException e) {
             internalRequestPending = false;
-            status.setText("เปิดหน้าขออนุญาตจับเสียงไม่ได้");
+            status.setText(HearMeText.t("เปิดหน้าขออนุญาตจับเสียงไม่ได้"));
             refreshButtons();
         }
     }
@@ -880,12 +885,12 @@ public class MainActivity extends Activity {
         if (requestCode != INTERNAL_AUDIO_REQUEST) return;
         internalRequestPending = false;
         if (resultCode != RESULT_OK || data == null) {
-            status.setText("ยกเลิกการทดสอบเสียงภายในเครื่อง");
+            status.setText(HearMeText.t("ยกเลิกการทดสอบเสียงภายในเครื่อง"));
             refreshButtons();
             return;
         }
         if (service == null || starting) {
-            status.setText("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่");
+            status.setText(HearMeText.t("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่"));
             refreshButtons();
             return;
         }
@@ -904,12 +909,12 @@ public class MainActivity extends Activity {
                 .putExtra(InternalAudioService.EXTRA_BOTH, false);
         try {
             internalStartDeadline = android.os.SystemClock.elapsedRealtime() + 5000;
-            status.setText("กำลังเตรียมจับเสียงภายในเครื่อง...");
-            captions.setText("กำลังเตรียม AI ถอดเสียงภายในเครื่อง...");
+            status.setText(HearMeText.t("กำลังเตรียมจับเสียงภายในเครื่อง..."));
+            captions.setText(HearMeText.t("กำลังเตรียม AI ถอดเสียงภายในเครื่อง..."));
             startForegroundService(intent);
         } catch (RuntimeException e) {
             internalStartDeadline = 0;
-            status.setText("เริ่มทดสอบไม่ได้: " + e.getClass().getSimpleName());
+            status.setText(HearMeText.t("เริ่มทดสอบไม่ได้: ") + e.getClass().getSimpleName());
         }
         refreshButtons();
     }
@@ -921,11 +926,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (internalMode()) {
-            if (!InternalAudioService.showFloatingCaption()) status.setText("เปิดซับลอยไม่ได้ กรุณาเริ่มรับเสียงก่อน");
+            if (!InternalAudioService.showFloatingCaption()) status.setText(HearMeText.t("เปิดซับลอยไม่ได้ กรุณาเริ่มรับเสียงก่อน"));
             return;
         }
         if (service == null || !service.showFloatingWindow()) {
-            status.setText("ไม่สามารถเปิดหน้าต่างลอยได้");
+            status.setText(HearMeText.t("ไม่สามารถเปิดหน้าต่างลอยได้"));
         }
     }
 
@@ -955,4 +960,195 @@ public class MainActivity extends Activity {
         // Do not stop the active service during rotation or when leaving the screen.
         super.onDestroy();
     }
+}
+
+// Localize UI messages only. Never translate recognition results here.
+final class HearMeText {
+    private static final java.util.Map<String,String[]> TEXT = new java.util.HashMap<>();
+    static {
+        put("ตัวช่วยสื่อสารสำหรับทุกคน", "Communication for everyone", "すべての人のためのコミュニケーション", "모두를 위한 소통", "为每个人提供沟通帮助");
+        put("ตั้งค่า", "Settings", "設定", "설정", "设置");
+        put("ปิดการตั้งค่า", "Close settings", "設定を閉じる", "설정 닫기", "关闭设置");
+        put("ไมโครโฟน", "Microphone", "マイク", "마이크", "麦克风");
+        put("ภายในเครื่อง", "Device audio", "端末の音声", "기기 오디오", "设备音频");
+        put("แหล่งเสียง", "Audio source", "音声ソース", "오디오 소스", "音频来源");
+        put("ภาษาเสียง", "Spoken language", "音声言語", "음성 언어", "语音语言");
+        put("ภาษาซับ", "Subtitle language", "字幕言語", "자막 언어", "字幕语言");
+        put("แสดงต้นฉบับและคำแปล", "Show original and translation", "原文と翻訳を表示", "원문 및 번역 표시", "显示原文和译文");
+        put("ขนาดตัวอักษร", "Text size", "文字サイズ", "글자 크기", "字体大小");
+        put("ข้อความจากเสียงพูด", "Transcript", "文字起こし", "음성 텍스트", "语音转写");
+        put("ข้อความจากเสียงพูดจะแสดงที่นี่", "Speech appears here", "音声がここに表示されます", "음성 텍스트가 여기에 표시됩니다", "语音文字将在此显示");
+        put("▶  เริ่ม", "▶  Start", "▶  開始", "▶  시작", "▶  开始");
+        put("■  หยุด", "■  Stop", "■  停止", "■  중지", "■  停止");
+        put("เปิดซับหน้าจอลอย", "Floating captions", "フローティング字幕", "플로팅 자막", "悬浮字幕");
+        put("ปิดซับหน้าจอลอย", "Close floating captions", "フローティング字幕を閉じる", "플로팅 자막 닫기", "关闭悬浮字幕");
+        put("ลากเพื่อย้ายตำแหน่งซับ", "Drag to move captions", "ドラッグして字幕を移動", "드래그하여 자막 이동", "拖动以移动字幕");
+        put("ความทึบพื้นหลัง", "Background opacity", "背景の不透明度", "배경 불투명도", "背景不透明度");
+        put("ความทึบพื้นหลัง: ", "Background opacity: ", "背景の不透明度: ", "배경 불투명도: ", "背景不透明度：");
+        put("กำลังรอเสียงพูด...", "Waiting for speech...", "音声を待っています…", "음성을 기다리는 중…", "正在等待语音…");
+        put("กำลังรอซับ...", "Waiting for captions...", "字幕を待っています…", "자막을 기다리는 중…", "正在等待字幕…");
+        put("กำลังรอซับจากเสียงภายในเครื่อง...", "Waiting for device audio captions...", "端末の音声字幕を待っています…", "기기 오디오 자막 대기 중…", "正在等待设备音频字幕…");
+        put("กำลังรอซับจากเสียงภายใน...", "Waiting for device audio captions...", "端末の音声字幕を待っています…", "기기 오디오 자막 대기 중…", "正在等待设备音频字幕…");
+        put("พร้อมรับเสียงภายในเครื่อง", "Ready for device audio", "端末の音声入力の準備完了", "기기 오디오 준비 완료", "设备音频已就绪");
+        put("พร้อมรับเสียงไมโครโฟน", "Microphone ready", "マイクの準備完了", "마이크 준비 완료", "麦克风已就绪");
+        put("พร้อมรับเสียง 🎤", "Ready to listen 🎤", "音声入力の準備完了 🎤", "음성 입력 준비 완료 🎤", "语音输入已就绪 🎤");
+        put("หยุดรับเสียงแล้ว — สิทธิ์ยังอยู่ กดเริ่มได้เลย", "Paused — tap Start to resume", "一時停止中 — 開始で再開", "일시 중지됨 — 시작을 눌러 재개", "已暂停 — 点击开始继续");
+        put("กำลังเปลี่ยนภาษา...", "Changing language...", "言語を変更中…", "언어 변경 중…", "正在切换语言…");
+        put("กำลังเปลี่ยนเป็นไมโครโฟน...", "Switching to microphone...", "マイクに切り替え中…", "마이크로 전환 중…", "正在切换到麦克风…");
+        put("กำลังเริ่มรับเสียง...", "Starting audio capture...", "音声入力を開始中…", "오디오 입력 시작 중…", "正在启动音频采集…");
+        put("ถอดเสียงแล้ว", "Transcribed", "文字起こし完了", "음성 인식 완료", "转写完成");
+        put("ถอดเสียงและแปลแล้ว", "Transcribed and translated", "文字起こしと翻訳完了", "음성 인식 및 번역 완료", "转写和翻译完成");
+        put("AI กำลังถอดเสียง...", "AI is transcribing...", "AI が文字起こし中…", "AI 음성 인식 중…", "AI 正在转写…");
+        put("กำลังแปลข้อความ...", "Translating...", "翻訳中…", "번역 중…", "正在翻译…");
+        put("กำลังดาวน์โหลดโมเดลภาษา — ใช้อินเทอร์เน็ต", "Downloading language model — internet required", "言語モデルをダウンロード中 — 要インターネット", "언어 모델 다운로드 중 — 인터넷 필요", "正在下载语言模型 — 需要网络");
+        put("ยกเลิก", "Cancel", "キャンセル", "취소", "取消");
+        put("เปลี่ยน", "Change", "変更", "변경", "更改");
+        put("เปลี่ยนการตั้งค่า", "Change settings", "設定を変更", "설정 변경", "更改设置");
+        put("ต้องสิ้นสุดการรับเสียงเดิมก่อน หากใช้เสียงภายใน จะต้องอนุญาตอีกครั้งเมื่อเริ่มใหม่", "The current audio session must end first. Device audio requires permission again when restarted.", "現在の音声セッションを終了する必要があります。端末音声の再開時には再度許可が必要です。", "현재 오디오 세션을 먼저 종료해야 합니다. 기기 오디오를 다시 시작할 때 권한이 필요합니다.", "必须先结束当前音频会话。重新启动设备音频时需要再次授权。");
+        put("ภาษานี้ยังไม่รองรับ", "This language is not supported", "この言語には対応していません", "지원하지 않는 언어입니다", "不支持此语言");
+        put("ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว", "Language unsupported or session ended", "未対応の言語、またはセッション終了", "지원하지 않는 언어이거나 세션이 종료되었습니다", "不支持该语言或会话已结束");
+        put("กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา", "Open HearMe to change language", "HearMe を開いて言語を変更", "HearMe를 열어 언어 변경", "打开 HearMe 更改语言");
+        put("สิ้นสุดการใช้งาน", "End session", "セッション終了", "세션 종료", "结束会话");
+        put("HearMe - เสียงภายในเครื่อง", "HearMe - Device audio", "HearMe - 端末の音声", "HearMe - 기기 오디오", "HearMe - 设备音频");
+        put("กำลังเชื่อมต่อระบบรับเสียง...", "Connecting to audio service...", "音声サービスに接続中…", "오디오 서비스 연결 중…", "正在连接音频服务…");
+        put("กดเริ่มเพื่อถอดเสียงภายในเครื่อง", "Tap Start to transcribe device audio", "開始をタップして端末の音声を文字起こし", "시작을 눌러 기기 오디오 인식", "点击开始转写设备音频");
+        put("กำลังรอเสียงพูด", "Waiting for speech", "音声を待っています", "음성 대기 중", "等待语音");
+        put("หยุดรับเสียงภายในเครื่องแล้ว", "Device audio stopped", "端末の音声入力を停止しました", "기기 오디오 중지됨", "设备音频已停止");
+        put("ยังไม่ได้เริ่มรับเสียงภายในเครื่อง", "Device audio not started", "端末音声は未開始", "기기 오디오 시작 전", "设备音频尚未开始");
+        put("หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว", "Paused — language updated", "一時停止中 — 言語を更新しました", "일시 중지됨 — 언어 변경 완료", "已暂停 — 语言已更新");
+        put("กำลังหยุดรับเสียง...", "Pausing audio...", "音声入力を一時停止中…", "오디오 일시 중지 중…", "正在暂停音频…");
+        put("กำลังเริ่มรับเสียงต่อ...", "Resuming audio...", "音声入力を再開中…", "오디오 재개 중…", "正在继续音频…");
+        put("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่", "Session ended. Tap Start again.", "セッションが終了しました。再度開始してください。", "세션이 종료되었습니다. 다시 시작하세요.", "会话已结束，请重新开始。");
+        put("กดเริ่มเพื่อใช้การตั้งค่าใหม่", "Tap Start to apply settings", "開始をタップして設定を適用", "시작을 눌러 설정 적용", "点击开始应用设置");
+        put("สัญญาณเงียบ (0) — ลองเปิดวิดีโอ", "No audio (0) — try playing a video", "無音 (0) — 動画を再生してください", "무음 (0) — 동영상을 재생하세요", "无音频 (0) — 请尝试播放视频");
+        put("กำลังโหลด AI ภาษาใหม่...", "Loading speech model...", "音声モデルを読み込み中…", "음성 모델 로딩 중…", "正在加载语音模型…");
+        put("กำลังตรวจจับเสียงพูด...", "Detecting speech...", "音声を検出中…", "음성 감지 중…", "正在检测语音…");
+        put("กำลังเตรียมจับเสียงภายในเครื่อง...", "Preparing device audio capture...", "端末音声の取得を準備中…", "기기 오디오 캡처 준비 중…", "正在准备采集设备音频…");
+        put("กำลังเตรียม AI ถอดเสียงภายในเครื่อง...", "Preparing speech AI...", "音声認識 AI を準備中…", "음성 인식 AI 준비 중…", "正在准备语音识别 AI…");
+        put("กำลังเตรียมรับเสียงในเครื่อง", "Preparing device audio", "端末の音声を準備中", "기기 오디오 준비 중", "正在准备设备音频");
+        put("⏹ หยุดรับเสียงแล้ว", "⏹ Audio stopped", "⏹ 音声入力停止", "⏹ 오디오 중지됨", "⏹ 音频已停止");
+        put("🎤 กำลังฟังเสียง...", "🎤 Listening...", "🎤 音声入力中…", "🎤 듣는 중…", "🎤 正在监听…");
+        put("กำลังรับเสียงพูด...", "Listening...", "音声入力中…", "듣는 중…", "正在监听…");
+        put("กำลังประมวลผล...", "Processing...", "処理中…", "처리 중…", "正在处理…");
+        put("กำลังแปล…", "Translating…", "翻訳中…", "번역 중…", "正在翻译…");
+        put("กำลังเตรียมภาษา", "Preparing language", "言語を準備中", "언어 준비 중", "正在准备语言");
+        put("กำลังฟังต่อ...", "Continuing to listen...", "音声入力を継続中…", "계속 듣는 중…", "正在继续监听…");
+        put("🎤 กำลังรับซับระหว่างพูด", "🎤 Live captions", "🎤 リアルタイム字幕", "🎤 실시간 자막", "🎤 实时字幕");
+        put("กำลังเปิดไมโครโฟน...", "Opening microphone...", "マイクを起動中…", "마이크 시작 중…", "正在开启麦克风…");
+        put("ขาดการเชื่อมต่อระบบรับเสียง", "Audio service disconnected", "Audio service disconnected", "Audio service disconnected", "Audio service disconnected");
+        put("เชื่อมต่อระบบรับเสียงไม่ได้", "Could not connect to audio service", "Could not connect to audio service", "Could not connect to audio service", "Could not connect to audio service");
+        put("เปิดบริการรับเสียงไม่ได้: ", "Could not open audio service: ", "Could not open audio service: ", "Could not open audio service: ", "Could not open audio service: ");
+        put("อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง", "Permission granted. Tap Start again.", "Permission granted. Tap Start again.", "Permission granted. Tap Start again.", "Permission granted. Tap Start again.");
+        put("กรุณาอนุญาตไมโครโฟนก่อนรับเสียง", "Allow microphone access first.", "Allow microphone access first.", "Allow microphone access first.", "Allow microphone access first.");
+        put("กรุณากดเริ่มอีกครั้งเพื่อทดสอบเสียงภายในเครื่อง", "Tap Start again to test device audio.", "Tap Start again to test device audio.", "Tap Start again to test device audio.", "Tap Start again to test device audio.");
+        put("กรุณากดเริ่มรับเสียงอีกครั้ง", "Tap Start again.", "Tap Start again.", "Tap Start again.", "Tap Start again.");
+        put("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ", "Stop the current session first.", "Stop the current session first.", "Stop the current session first.", "Stop the current session first.");
+        put("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น", "Speech model does not support this language. Select another language.", "Speech model does not support this language. Select another language.", "Speech model does not support this language. Select another language.", "Speech model does not support this language. Select another language.");
+        put("เปิดหน้าขออนุญาตจับเสียงไม่ได้", "Could not open capture permission dialog.", "Could not open capture permission dialog.", "Could not open capture permission dialog.", "Could not open capture permission dialog.");
+        put("ยกเลิกการทดสอบเสียงภายในเครื่อง", "Device audio capture canceled.", "Device audio capture canceled.", "Device audio capture canceled.", "Device audio capture canceled.");
+        put("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่", "Not ready. Tap Start again.", "Not ready. Tap Start again.", "Not ready. Tap Start again.", "Not ready. Tap Start again.");
+        put("เริ่มทดสอบไม่ได้: ", "Could not start: ", "Could not start: ", "Could not start: ", "Could not start: ");
+        put("เปิดซับลอยไม่ได้ กรุณาเริ่มรับเสียงก่อน", "Start audio before opening floating captions.", "Start audio before opening floating captions.", "Start audio before opening floating captions.", "Start audio before opening floating captions.");
+        put("ไม่สามารถเปิดหน้าต่างลอยได้", "Could not open floating captions.", "Could not open floating captions.", "Could not open floating captions.", "Could not open floating captions.");
+        put("กำลังโหลด Whisper AI...", "Loading speech AI...", "Loading speech AI...", "Loading speech AI...", "Loading speech AI...");
+        put("กำลังเตรียมตัวกรองเสียง", "Preparing audio filters", "Preparing audio filters", "Preparing audio filters", "Preparing audio filters");
+        put("GTCRN: เปิด", "GTCRN: On", "GTCRN: On", "GTCRN: On", "GTCRN: On");
+        put("GTCRN: ข้าม (ทดสอบ)", "GTCRN: Bypassed (test)", "GTCRN: Bypassed (test)", "GTCRN: Bypassed (test)", "GTCRN: Bypassed (test)");
+        put("GTCRN: ไม่พร้อม (", "GTCRN: Unavailable (", "GTCRN: Unavailable (", "GTCRN: Unavailable (", "GTCRN: Unavailable (");
+        put("VAD: เปิด", "VAD: On", "VAD: On", "VAD: On", "VAD: On");
+        put("VAD: ไม่พร้อม (", "VAD: Unavailable (", "VAD: Unavailable (", "VAD: Unavailable (", "VAD: Unavailable (");
+        put("ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต", "Language download failed. Change language or check internet.", "Language download failed. Change language or check internet.", "Language download failed. Change language or check internet.", "Language download failed. Change language or check internet.");
+        put("แปลไม่ได้ — ตรวจสอบโมเดลภาษา", "Translation failed. Check language model.", "Translation failed. Check language model.", "Translation failed. Check language model.", "Translation failed. Check language model.");
+        put("เปิด AI ภาษานี้ไม่ได้ — กรุณาเลือกภาษาอื่น", "Cannot load speech model for this language. Select another language.", "Cannot load speech model for this language. Select another language.", "Cannot load speech model for this language. Select another language.", "Cannot load speech model for this language. Select another language.");
+        put("เปิด AI ไม่สำเร็จ: ", "Could not load AI: ", "Could not load AI: ", "Could not load AI: ", "Could not load AI: ");
+        put("ยังไม่พร้อม", "Not ready", "Not ready", "Not ready", "Not ready");
+        put("การอนุญาตจับเสียงสิ้นสุดแล้ว", "Audio capture permission ended", "Audio capture permission ended", "Audio capture permission ended", "Audio capture permission ended");
+        put("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก", "Selected speech or subtitle language is unsupported.", "Selected speech or subtitle language is unsupported.", "Selected speech or subtitle language is unsupported.", "Selected speech or subtitle language is unsupported.");
+        put("ไม่ได้รับอนุญาตให้จับเสียง", "Audio capture permission denied", "Audio capture permission denied", "Audio capture permission denied", "Audio capture permission denied");
+        put("เปิดระบบเสียงภายในเครื่องไม่ได้: ", "Could not open device audio: ", "Could not open device audio: ", "Could not open device audio: ", "Could not open device audio: ");
+        put("ยังไม่ได้ข้อมูลเสียง", "No audio data yet", "No audio data yet", "No audio data yet", "No audio data yet");
+        put("พบสัญญาณเสียง: ", "Audio signal: ", "Audio signal: ", "Audio signal: ", "Audio signal: ");
+        put(" (ระดับ ", " (level ", " (level ", " (level ", " (level ");
+        put("เครื่องประมวลผลไม่ทัน ข้าม ", "Processing fell behind; skipped ", "Processing fell behind; skipped ", "Processing fell behind; skipped ", "Processing fell behind; skipped ");
+        put(" ช่วงเสียง", " audio segments", " audio segments", " audio segments", " audio segments");
+        put("อ่านเสียงไม่ได้: ", "Could not read audio: ", "Could not read audio: ", "Could not read audio: ", "Could not read audio: ");
+        put("เสียง ", "Audio ", "Audio ", "Audio ", "Audio ");
+        put(" วิ ", " s ", " s ", " s ", " s ");
+        put("AI ใช้ ", "AI took ", "AI took ", "AI took ", "AI took ");
+        put(" วิ", " s", " s", " s", " s");
+        put("ไม่มีสิทธิ์ใช้ไมโครโฟน", "Microphone permission missing", "Microphone permission missing", "Microphone permission missing", "Microphone permission missing");
+        put("ไม่พบบริการรู้จำเสียง", "Speech recognition unavailable", "Speech recognition unavailable", "Speech recognition unavailable", "Speech recognition unavailable");
+        put("ภาษาที่เลือกไม่รองรับ", "Selected language unsupported", "Selected language unsupported", "Selected language unsupported", "Selected language unsupported");
+        put("กำลังรับเสียงและสร้างซับ", "Capturing audio and generating captions", "Capturing audio and generating captions", "Capturing audio and generating captions", "Capturing audio and generating captions");
+        put("หยุดรับเสียง", "Stop audio", "Stop audio", "Stop audio", "Stop audio");
+        put("ดาวน์โหลดภาษาไม่สำเร็จ — ยังถอดเสียงได้", "Language download failed — transcription still available", "Language download failed — transcription still available", "Language download failed — transcription still available", "Language download failed — transcription still available");
+        put("เปิดระบบแปลไม่ได้ — ยังถอดเสียงได้", "Translation unavailable — transcription still available", "Translation unavailable — transcription still available", "Translation unavailable — transcription still available", "Translation unavailable — transcription still available");
+        put("บางข้อความแปลไม่สำเร็จ", "Some translations failed", "Some translations failed", "Some translations failed", "Some translations failed");
+        put("เครื่องนี้ยังไม่รองรับภาษาพูดที่เลือก หรือยังไม่มีโมเดลเสียง (รหัส ", "Speech language or model unavailable on this device (code ", "Speech language or model unavailable on this device (code ", "Speech language or model unavailable on this device (code ", "Speech language or model unavailable on this device (code ");
+        put("รับเสียงไม่สำเร็จหลายครั้ง (รหัส ", "Repeated speech recognition errors (code ", "Repeated speech recognition errors (code ", "Repeated speech recognition errors (code ", "Repeated speech recognition errors (code ");
+        put(") กรุณากดเริ่มใหม่", ") Tap Start again", ") Tap Start again", ") Tap Start again", ") Tap Start again");
+        put("กำลังเริ่มฟังใหม่ (รหัส ", "Restarting speech recognition (code ", "Restarting speech recognition (code ", "Restarting speech recognition (code ", "Restarting speech recognition (code ");
+        put("เปิดไมโครโฟนไม่สำเร็จ กรุณากดเริ่มใหม่", "Microphone failed. Tap Start again.", "Microphone failed. Tap Start again.", "Microphone failed. Tap Start again.", "Microphone failed. Tap Start again.");
+        put("กำลังลองเปิดไมโครโฟนใหม่...", "Retrying microphone...", "Retrying microphone...", "Retrying microphone...", "Retrying microphone...");
+        put("ยังไม่มีคำแปล", "No translation yet", "No translation yet", "No translation yet", "No translation yet");
+    }
+    private static void put(String key,String... values) { TEXT.put(key,values); }
+    static java.util.Locale deviceLocale() { return java.util.Locale.getDefault(); }
+    static String uiLanguage() {
+        String lang = deviceLocale().getLanguage();
+        return ("th".equals(lang)||"ja".equals(lang)||"ko".equals(lang)||"zh".equals(lang)) ? lang : "en";
+    }
+    static String t(String text) {
+        if (text == null || "th".equals(uiLanguage())) return text;
+        String[] values = TEXT.get(text);
+        if (values == null) return text;
+        int i = "ja".equals(uiLanguage()) ? 1 : "ko".equals(uiLanguage()) ? 2 : "zh".equals(uiLanguage()) ? 3 : 0;
+        return values[i];
+    }
+    static String languageName(String[] item) {
+        if ("th".equals(uiLanguage())) return item[2];
+        java.util.Locale display = java.util.Locale.forLanguageTag(uiLanguage());
+        java.util.Locale language = java.util.Locale.forLanguageTag(item[1]);
+        String name = language.getDisplayLanguage(display);
+        if (name == null || name.isEmpty() || name.equals(item[0])) name = language.getDisplayLanguage(java.util.Locale.ENGLISH);
+        return name == null || name.isEmpty() ? item[0] : name;
+    }
+    static int defaultLanguageIndex() {
+        String code = deviceLocale().getLanguage();
+        if ("in".equals(code)) code="id";
+        if ("iw".equals(code)) code="he";
+        if ("fil".equals(code)) code="tl";
+        if ("nb".equals(code)||"nn".equals(code)) code="no";
+        // Preserve list order and avoid defaulting to known unsupported internal models.
+        if (!"eo".equals(code) && !"ga".equals(code)) {
+            for(int i=0;i<MainActivity.LANGUAGES.length;i++) if(code.equals(MainActivity.LANGUAGES[i][0])) return i;
+        }
+        return 1; // English fallback.
+    }
+    static String status(String value) {
+        if (value == null || "th".equals(uiLanguage())) return value;
+        String[] lines=value.split("\\n",-1);
+        for(int i=0;i<lines.length;i++) {
+            String s=lines[i];
+            // Only service diagnostics are passed to this method, never subtitles.
+            if(TEXT.containsKey(s)) { lines[i]=t(s); continue; }
+            String translated=s;
+            if(s.startsWith("เสียง ") && s.contains("AI ใช้ ")) {
+                translated=s.replace("เสียง ","Audio ").replace(" วิ"," s").replace("AI ใช้ ","AI took ");
+            } else if(s.startsWith("พบสัญญาณเสียง: ")) {
+                translated=s.replace("พบสัญญาณเสียง: ","Audio signal: ").replace("(ระดับ ","(level ");
+            } else if(s.startsWith("เครื่องประมวลผลไม่ทัน ข้าม ")) {
+                translated=s.replace("เครื่องประมวลผลไม่ทัน ข้าม ","Processing fell behind; skipped ").replace(" ช่วงเสียง"," audio segments");
+            } else {
+                // Longest known prefix first. Error codes and model names remain unchanged.
+                String best="";
+                for(String key:TEXT.keySet()) if((key.endsWith(": ")||key.endsWith("(" )||key.endsWith("รหัส ")) && s.startsWith(key) && key.length()>best.length()) best=key;
+                if(!best.isEmpty()) translated=t(best)+s.substring(best.length());
+                translated=translated.replace("GTCRN: ข้าม (ทดสอบ)","GTCRN: Bypassed (test)").replace("GTCRN: เปิด","GTCRN: On").replace("VAD: เปิด","VAD: On").replace("VAD: ไม่พร้อม (","VAD: Unavailable (").replace("GTCRN: ไม่พร้อม (","GTCRN: Unavailable (").replace(") กรุณากดเริ่มใหม่",") Tap Start again");
+            }
+            lines[i]=translated;
+        }
+        return androidJoin(lines);
+    }
+    private static String androidJoin(String[] lines) { return String.join("\n",lines); }
 }
