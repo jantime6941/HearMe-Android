@@ -1,5 +1,7 @@
 package com.hearme.app;
 
+import android.widget.Toast;
+
 import android.Manifest;
 import android.app.Activity;
 import android.content.ComponentName;
@@ -54,6 +56,8 @@ public class MainActivity extends Activity {
     private int pendingValue;
     private boolean pendingConfirmed;
     private boolean settingsDialogShowing;
+    private InternalAudioService.LanguageConfig shownLanguageConfig;
+    private boolean syncingLanguageViews;
     public static final String EXTRA_SETTING_FIELD = "hearme_setting_field";
     public static final String EXTRA_SETTING_VALUE = "hearme_setting_value";
     private static final String PREF_UI = "hearme_ui";
@@ -281,7 +285,7 @@ public class MainActivity extends Activity {
             }
         });
         editSessionButton = new Button(this);
-        editSessionButton.setText("เปลี่ยนภาษา / แหล่งเสียง");
+        editSessionButton.setText("เปลี่ยนแหล่งเสียง");
         editSessionButton.setAllCaps(false);
         editSessionButton.setTextColor(PURPLE);
         editSessionButton.setBackgroundTintList(null);
@@ -399,6 +403,15 @@ public class MainActivity extends Activity {
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
+        languageSpinner.setOnItemSelectedListener(languageListener("source"));
+        translationSpinner.setOnItemSelectedListener(languageListener("target"));
+        displaySwitch.setOnCheckedChangeListener((v, checked) -> {
+            if (syncingLanguageViews) return;
+            InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
+            if (cfg != null && cfg.both != checked && InternalAudioService.changeLanguages(cfg.source, cfg.target, checked)) {
+                syncLiveLanguages();
+            }
+        });
         floatingButton.setOnClickListener(v -> showFloatingWindow());
 
         setContentView(layout);
@@ -406,6 +419,40 @@ public class MainActivity extends Activity {
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) status.setText("เชื่อมต่อระบบรับเสียงไม่ได้");
+    }
+
+    private android.widget.AdapterView.OnItemSelectedListener languageListener(String field) {
+        return new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (syncingLanguageViews || parent.getSelectedItemPosition() != position) return;
+                InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
+                if (cfg == null || shownLanguageConfig != cfg) return;
+                int index = languageIndex("source".equals(field) ? cfg.source : cfg.target, 0);
+                if (position == index) return;
+                if (!InternalAudioService.changeLanguageIndex(field, position)) {
+                    Toast.makeText(MainActivity.this,"ภาษานี้ยังไม่รองรับ",Toast.LENGTH_SHORT).show();
+                    shownLanguageConfig = null;
+                }
+                syncLiveLanguages();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        };
+    }
+
+    private void syncLiveLanguages() {
+        InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
+        if (cfg == null) { shownLanguageConfig = null; return; }
+        if (cfg == shownLanguageConfig) return;
+        shownLanguageConfig = cfg;
+        int source = languageIndex(cfg.source, 0), target = languageIndex(cfg.target, 0);
+        syncingLanguageViews = true;
+        try {
+            if (languageSpinner.getSelectedItemPosition() != source) languageSpinner.setSelection(source);
+            if (translationSpinner.getSelectedItemPosition() != target) translationSpinner.setSelection(target);
+            if (displaySwitch.isChecked() != cfg.both) displaySwitch.setChecked(cfg.both);
+            getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("source",source)
+                    .putInt("target",target).putBoolean("both",cfg.both).apply();
+        } finally { syncingLanguageViews = false; }
     }
 
     private void setSettingsOpen(boolean open) {
@@ -649,6 +696,7 @@ public class MainActivity extends Activity {
         }
         long now = android.os.SystemClock.elapsedRealtime();
         if (internalActive) {
+            syncLiveLanguages();
             internalStartDeadline = 0;
             internalWasActive = true;
             status.setText(InternalAudioService.getCaptureStatus());
@@ -668,6 +716,7 @@ public class MainActivity extends Activity {
             String text = InternalAudioService.getCaptionText();
             if (!text.isEmpty()) captions.setText(text);
         }
+        if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         boolean paused = internalActive && InternalAudioService.isCapturePaused();
@@ -677,12 +726,22 @@ public class MainActivity extends Activity {
         stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
         audioSourceSpinner.setEnabled(idle);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
-        languageSpinner.setEnabled(idle);
-        translationSpinner.setEnabled(idle);
-        displaySwitch.setEnabled(idle);
+        boolean liveLanguage = internalActive && InternalAudioService.getLanguageConfig() != null;
+        languageSpinner.setEnabled(idle || liveLanguage);
+        translationSpinner.setEnabled(idle || liveLanguage);
+        displaySwitch.setEnabled(idle || liveLanguage);
         if (editSessionButton != null) editSessionButton.setVisibility((internalActive || listening) ? View.VISIBLE : View.GONE);
         if (pendingField != null && connected) {
-            if (idle) applyPendingSetting();
+            if (liveLanguage && ("source".equals(pendingField) || "target".equals(pendingField))) {
+                String field = pendingField;
+                int value = pendingValue;
+                pendingField = null;
+                pendingConfirmed = false;
+                if (!InternalAudioService.changeLanguageIndex(field,value)) {
+                    Toast.makeText(this,"ภาษานี้ยังไม่รองรับ",Toast.LENGTH_SHORT).show();
+                }
+                syncLiveLanguages();
+            } else if (idle) applyPendingSetting();
             else if ((internalActive || listening) && !pendingConfirmed && !settingsDialogShowing) {
                 confirmNewSession(true);
             }
