@@ -21,7 +21,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Step 64: black floating subtitles, compact controls, same public service API. */
+/** HEARME_STEP_66_BLACK_OVERLAY: black subtitles, compact settings, same service API. */
 public class FloatingWindowManager {
     private static final int BLUE = 0xFF169DF1;
     private final Context context;
@@ -73,6 +73,7 @@ public class FloatingWindowManager {
             params.x = savedX;
             params.y = savedY;
             wm.addView(root, params);
+            android.util.Log.i("HearMeOverlay", "HEARME_STEP_66_BLACK_OVERLAY");
             root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
                 if (root != v || params == null) return;
                 int oldHeight = ob - ot, newHeight = b - t;
@@ -162,7 +163,7 @@ public class FloatingWindowManager {
         if (panelBackground == null) return;
         int alpha = Math.round(opacity * 255f / 100f);
         panelBackground.setColor(Color.argb(alpha,0,0,0));
-        panelBackground.setStroke(Math.max(1,dp(1)), Color.argb(Math.round(alpha * .65f),210,210,210));
+        panelBackground.setStroke(1, Color.argb(Math.round(alpha * .55f),210,210,210));
     }
 
     private void buildPanel() {
@@ -202,13 +203,13 @@ public class FloatingWindowManager {
         header.setGravity(Gravity.CENTER_VERTICAL);
         View dragArea = new View(context);
         dragArea.setContentDescription("ลากเพื่อย้ายตำแหน่งซับ");
-        header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(44),1f));
+        header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(48),1f));
         arrow = button("▼", 10, true);
         arrow.setContentDescription("ตั้งค่า");
-        header.addView(arrow,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        Button close = button("×",25,true);
+        header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        Button close = button("×",20,true);
         close.setContentDescription("ปิดซับหน้าจอลอย");
-        header.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));
         addFull(captionPanel,header,0,-2);
         arrow.setOnClickListener(v -> setExpanded(!expanded));
         close.setOnClickListener(v -> hide());
@@ -237,6 +238,8 @@ public class FloatingWindowManager {
         caption = label(latest, fontSize);
         caption.setGravity(Gravity.CENTER);
         caption.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+        caption.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+        caption.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         caption.setLineSpacing(dp(2), 1f);
         caption.setPadding(dp(6),0,dp(6),dp(4));
         caption.setShadowLayer(dp(2),0,0,Color.BLACK);
@@ -306,7 +309,7 @@ public class FloatingWindowManager {
         sizeRow.setGravity(Gravity.CENTER_VERTICAL);
         sizeRow.addView(label("A",14));
         SeekBar font = seekBar(28,fontSize-14,"ขนาดตัวอักษร");
-        sizeRow.addView(font,new LinearLayout.LayoutParams(0,dp(44),1f));
+        sizeRow.addView(font,new LinearLayout.LayoutParams(0,dp(48),1f));
         sizeRow.addView(label("A",26));
         addFull(menuBody,sizeRow,0,-2);
         font.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
