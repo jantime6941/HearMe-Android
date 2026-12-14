@@ -32,7 +32,7 @@ public class FloatingWindowManager {
     private WindowManager.LayoutParams params;
     private GradientDrawable panelBackground;
     private boolean expanded = false, bottomMode = false;
-    private int opacity = 0;
+    private int opacity = 100;
     private int savedX = 0, savedY = 0;
     private String latest = "กำลังรอเสียงพูด...";
 
@@ -61,6 +61,7 @@ public class FloatingWindowManager {
         if (wm == null || !Settings.canDrawOverlays(context)) return false;
         try {
             expanded = false;
+            opacity = 100; // Start with a solid white background on each new overlay.
             buildPanel();
             params = new WindowManager.LayoutParams(panelWidth(),
                     WindowManager.LayoutParams.WRAP_CONTENT,
