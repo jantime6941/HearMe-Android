@@ -59,9 +59,10 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
-    // Step 75: Thai Zipformer uses a shorter capture window; keep Whisper at 2 s
-    // until device measurements establish whether shorter windows are sustainable.
-    private static final int THAI_CHUNK_SIZE = ASR_RATE * 14 / 10;
+    // Step 75.1: prefer a short natural pause over cutting a Thai syllable
+    // at exactly 1.4 seconds. Cap continuous speech at 2.2 seconds.
+    private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
+    private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
@@ -71,7 +72,7 @@ public class InternalAudioService extends Service {
         final int epoch;
         AudioChunk(float[] samples, int epoch) { this.samples = samples; this.epoch = epoch; }
     }
-    private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(2);
+    private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(4);
     private static final class TranslationChunk {
         final String text;
         final int epoch;
@@ -91,6 +92,7 @@ public class InternalAudioService extends Service {
     private Thread decodeThread;
     private volatile String aiStatus = "กำลังโหลด Whisper AI...";
     private volatile int droppedChunks;
+    private final java.util.concurrent.atomic.AtomicInteger emptyRecognitions = new java.util.concurrent.atomic.AtomicInteger();
     private volatile String filterStatus = "กำลังเตรียมตัวกรองเสียง";
     // Immutable configuration, exchanged only on the main thread under captureLock.
     public static final class LanguageConfig {
@@ -130,6 +132,7 @@ public class InternalAudioService extends Service {
                 s.captureEpoch += 2;
                 s.chunks.clear();
                 s.droppedChunks = 0;
+                s.emptyRecognitions.set(0);
             }
         }
         if (targetChanged) {
@@ -184,6 +187,7 @@ public class InternalAudioService extends Service {
             translationStatus = "";
             droppedTranslations.set(0);
             droppedChunks = 0;
+            emptyRecognitions.set(0);
         }
         if (pause) hideOverlay();
         aiStatus = pause ? "กำลังหยุดรับเสียง..." : "กำลังเริ่มรับเสียงต่อ...";
@@ -286,7 +290,13 @@ public class InternalAudioService extends Service {
                     boolean hasSpeech = filters.hasSpeech(cleaned);
                     filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
                     if (!isCurrent(epoch)) continue;
-                    if (!hasSpeech) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                    // The segmenter already requires acoustic activity. A second
+                    // VAD gate can reject short Thai syllables or quiet speech.
+                    // For these cases, let the recognizer decide instead.
+                    if (!hasSpeech && !"th".equals(cfg.source)
+                            && cleaned.length > ASR_RATE * 8 / 10) {
+                        aiStatus = "กำลังรอเสียงพูด"; continue;
+                    }
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
                     String text = engine.transcribe(cleaned, ASR_RATE);
@@ -295,7 +305,10 @@ public class InternalAudioService extends Service {
                     filterStatus += String.format(Locale.US,
                             "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
                             cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
-                    if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                    if (text.isEmpty()) {
+                        emptyRecognitions.incrementAndGet();
+                        aiStatus = "กำลังรอเสียงพูด"; continue;
+                    }
                     // Reuse recognized speech when only the target changed during ASR.
                     final LanguageConfig targetCfg = languageConfig;
                     if (!isCurrent(epoch) || !cfg.source.equals(targetCfg.source)) continue;
@@ -619,21 +632,27 @@ public class InternalAudioService extends Service {
     private static final class SpeechSegmenter {
         private static final int FRAME = ASR_RATE / 50;
         private static final int PRE_ROLL = 15; // 300 ms
-        private static final int START_FRAMES = 3; // 60 ms
-        private static final int END_FRAMES = 12; // 240 ms
-        private static final int MIN_ACTIVE = 12; // 240 ms total activity
+        private static final int START_FRAMES = 2; // 40 ms
+        private static final int END_FRAMES = 16; // 320 ms
+        private static final int SOFT_PAUSE_FRAMES = 6; // 120 ms
+        private static final int MIN_ACTIVE = 5; // 100 ms total activity
+        private static final int MIN_CONTINUATION = 2; // retain short tails after a hard split
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
         private final java.util.function.Consumer<float[]> output;
         private final ArrayDeque<float[]> pre = new ArrayDeque<>();
         private final float[] segment;
+        private final int targetSamples;
+        private boolean continuation;
         private float[] frame = new float[FRAME];
         private int frameAt, segmentAt, consecutive, activeFrames, silentFrames;
         private double energy;
         private boolean started;
 
-        SpeechSegmenter(int maxSamples, java.util.function.Consumer<float[]> output) {
-            if (maxSamples % FRAME != 0 || maxSamples < PRE_ROLL * FRAME + FRAME)
+        SpeechSegmenter(int targetSamples, int maxSamples, java.util.function.Consumer<float[]> output) {
+            if (maxSamples % FRAME != 0 || targetSamples % FRAME != 0
+                    || targetSamples < PRE_ROLL * FRAME + FRAME || targetSamples > maxSamples)
                 throw new IllegalArgumentException("Invalid segment length");
+            this.targetSamples = targetSamples;
             this.segment = new float[maxSamples];
             this.output = output;
         }
@@ -653,6 +672,7 @@ public class InternalAudioService extends Service {
                 consecutive = active ? consecutive + 1 : 0;
                 if (consecutive < START_FRAMES) return;
                 started = true;
+                continuation = false;
                 activeFrames = 0;
                 for (float[] previous : pre) {
                     append(previous);
@@ -671,19 +691,24 @@ public class InternalAudioService extends Service {
             } else {
                 silentFrames++;
             }
-            if (silentFrames >= END_FRAMES || segmentAt == segment.length) {
-                // At the hard limit, keep collecting the next frame without
-                // triggering a new onset gate or reusing already decoded audio.
-                boolean continuous = segmentAt == segment.length && silentFrames < END_FRAMES;
-                int end = continuous ? segmentAt : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
-                if (activeFrames >= MIN_ACTIVE && end > 0) {
+            boolean naturalEnd = silentFrames >= END_FRAMES
+                    || (segmentAt >= targetSamples && silentFrames >= SOFT_PAUSE_FRAMES);
+            if (naturalEnd || segmentAt == segment.length) {
+                boolean continuous = !naturalEnd;
+                int end = continuous ? segmentAt
+                        : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
+                int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
+                if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end));
                 }
+                // No re-decoding/duplication of the previous audio.
+                // A forced split must not require a new speech onset.
                 segmentAt = 0;
                 consecutive = 0;
                 activeFrames = 0;
                 silentFrames = 0;
                 started = continuous;
+                continuation = continuous;
             }
         }
 
@@ -759,9 +784,10 @@ public class InternalAudioService extends Service {
                     recording = true;
                 }
                 if (segmenter == null) {
-                    int maxSamples = "th".equals(languageConfig.source)
-                            ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
-                    segmenter = new SpeechSegmenter(maxSamples, audio -> enqueue(audio, epoch));
+                    boolean thai = "th".equals(languageConfig.source);
+                    int maxSamples = thai ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
+                    int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
+                    segmenter = new SpeechSegmenter(targetSamples, maxSamples, audio -> enqueue(audio, epoch));
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
@@ -792,6 +818,7 @@ public class InternalAudioService extends Service {
                             lastUpdate = SystemClock.elapsedRealtime();
                             captureStatus = aiStatus + "\n" + filterStatus + "\n" + message +
                                     (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง") +
+                                    (emptyRecognitions.get() == 0 ? "" : "\nAI ไม่พบข้อความ " + emptyRecognitions.get() + " ช่วงเสียง") +
                                     (translationStatus.isEmpty() ? "" : "\n" + translationStatus) +
                                     (droppedTranslations.get() == 0 ? "" : "\nแปลไม่ทันหรือไม่สำเร็จ " + droppedTranslations.get() + " ช่วงข้อความ");
                             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
