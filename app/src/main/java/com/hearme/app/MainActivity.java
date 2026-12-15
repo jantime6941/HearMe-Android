@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private Button settingsButton;
     private LinearLayout typingPanel;
     private android.widget.EditText replyInput;
+    private TextView replyMessage;
     private Button keyboardButton;
     private android.speech.tts.TextToSpeech replyTts;
     private boolean replyTtsReady, replyTtsFailed, activityDestroyed;
@@ -298,6 +299,7 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) {
                 mainFontSize = progress + 14;
                 if (captions != null) captions.setTextSize(mainFontSize);
+                if (replyMessage != null) replyMessage.setTextSize(Math.max(24, mainFontSize));
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -400,6 +402,7 @@ public class MainActivity extends Activity {
         if (state != null) {
             replyInput.setText(state.getString("reply_draft", ""));
             lastReply = state.getString("reply_last", "");
+            updateReplyMessage();
             if (state.getBoolean("typing_open", false) && options.getVisibility() != View.VISIBLE)
                 setTypingOpen(true, false);
         }
@@ -757,6 +760,20 @@ public class MainActivity extends Activity {
     private void createTypingPanel(LinearLayout layout) {
         typingPanel = card(Color.WHITE, 0xFFC8BDFF, 20);
         typingPanel.setPadding(dp(8), dp(5), dp(8), dp(6));
+        // Step 76.1: display only the typed reply inline, never a modal dialog.
+        replyMessage = label("", Math.max(24, mainFontSize), INK, true);
+        replyMessage.setBackground(shape(0xFFF0E9FF, 0xFFD5C9FA, 16));
+        replyMessage.setPadding(dp(12), dp(8), dp(12), dp(8));
+        replyMessage.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        replyMessage.setMaxLines(3);
+        replyMessage.setHorizontallyScrolling(false);
+        replyMessage.setVerticalScrollBarEnabled(true);
+        replyMessage.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
+        replyMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        replyMessage.setVisibility(View.GONE);
+        LinearLayout.LayoutParams replyParams = new LinearLayout.LayoutParams(-1, -2);
+        replyParams.bottomMargin = dp(6);
+        typingPanel.addView(replyMessage, replyParams);
         LinearLayout entry = new LinearLayout(this);
         entry.setOrientation(LinearLayout.HORIZONTAL);
         entry.setGravity(Gravity.CENTER_VERTICAL);
@@ -797,18 +814,7 @@ public class MainActivity extends Activity {
             lastReply = text;
             replyInput.setText("");
             hideReplyKeyboard();
-            // Show the user's message separately, without modifying live captions.
-            ScrollView messageScroll = new ScrollView(this);
-            TextView message = label(text, Math.max(28, mainFontSize), INK, true);
-            message.setTextIsSelectable(true);
-            message.setPadding(dp(20), dp(16), dp(20), dp(16));
-            messageScroll.addView(message);
-            new AlertDialog.Builder(this)
-                    .setTitle(HearMeText.t("ข้อความของคุณ"))
-                    .setView(messageScroll)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .setNeutralButton(HearMeText.t("พูด"), (dialog, which) -> speakReply(text))
-                    .show();
+            updateReplyMessage();
         });
         speak.setOnClickListener(v -> {
             String text = replyInput.getText().toString().trim();
@@ -818,9 +824,17 @@ public class MainActivity extends Activity {
         clear.setOnClickListener(v -> {
             replyInput.setText("");
             lastReply = "";
+            updateReplyMessage();
             pendingSpokenReply = null;
             if (replyTts != null) replyTts.stop();
         });
+    }
+
+    private void updateReplyMessage() {
+        if (replyMessage == null) return;
+        replyMessage.setText(lastReply);
+        replyMessage.scrollTo(0, 0);
+        replyMessage.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private Button replyAction(String text, boolean primary) {
