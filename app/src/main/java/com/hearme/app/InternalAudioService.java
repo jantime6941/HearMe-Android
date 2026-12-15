@@ -260,6 +260,8 @@ public class InternalAudioService extends Service {
     }
     private void decodeAudio() {
         WhisperEngine engine = null;
+        WhisperEngine verifier = null;
+        boolean verifierUnavailable = false;
         SpeechFilters filters = null;
         String engineSource = null;
         LanguageConfig failedConfig = null;
@@ -280,6 +282,8 @@ public class InternalAudioService extends Service {
                     if (engine == null || !cfg.source.equals(engineSource)) {
                         aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                         if (engine != null) { engine.close(); engine = null; }
+                        if (verifier != null) { verifier.close(); verifier = null; }
+                        verifierUnavailable = false;
                         engineSource = null;
                         engine = new WhisperEngine(this, cfg.source);
                         engineSource = cfg.source;
@@ -299,6 +303,52 @@ public class InternalAudioService extends Service {
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
                     String text = engine.transcribe(cleaned, ASR_RATE);
+                    // Verify the recurring standalone false greeting against an
+                    // independent model, not a blacklist of legitimate words.
+                    if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
+                        if (verifier == null && !verifierUnavailable) {
+                            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+                            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                            if (am != null) am.getMemoryInfo(memory);
+                            if (am != null && !memory.lowMemory && memory.availMem >= 512L * 1024 * 1024) {
+                                try {
+                                    verifier = new WhisperEngine(this, "th", true);
+                                } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                    verifierUnavailable = true;
+                                    android.util.Log.w("VoxSilaVerify", "Thai verifier unavailable", error);
+                                }
+                            } else {
+                                verifierUnavailable = true;
+                            }
+                        }
+                        if (verifier != null && isCurrent(epoch)) {
+                            try {
+                                float[] verificationAudio = filters.clean(chunk.samples.clone());
+                                String alternative = verifier.transcribe(verificationAudio, ASR_RATE);
+                                if (!isGreetingCandidate(alternative)) {
+                                    // If the second model hears a different phrase, use
+                                    // that reading; if it hears nothing, withhold the greeting.
+                                    text = alternative;
+                                }
+                                filterStatus = filters.status() + " | ตรวจซ้ำคำทักทาย";
+                            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                android.util.Log.w("VoxSilaVerify", "Thai verification failed", error);
+                                verifier.close();
+                                verifier = null;
+                                verifierUnavailable = true;
+                                filterStatus += " | ตรวจซ้ำไม่สำเร็จ";
+                            }
+                        } else {
+                            // Low-memory fallback: re-decode noise-reduced audio if
+                            // available. Do not automatically suppress the real word.
+                            float[] reduced = filters.clean(chunk.samples.clone());
+                            if (filters.hasDenoiser() && isCurrent(epoch)) {
+                                String alternative = engine.transcribe(reduced, ASR_RATE);
+                                if (!isGreetingCandidate(alternative)) text = alternative;
+                            }
+                            filterStatus = filters.status() + " | ตรวจซ้ำแบบประหยัดหน่วยความจำ";
+                        }
+                    }
                     long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
                     if (!isCurrent(epoch)) continue;
                     filterStatus += String.format(Locale.US,
@@ -335,8 +385,15 @@ public class InternalAudioService extends Service {
             main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName()); });
         } finally {
             if (filters != null) filters.close();
+            if (verifier != null) verifier.close();
             if (engine != null) engine.close();
         }
+    }
+
+    private static boolean isGreetingCandidate(String text) {
+        if (text == null) return false;
+        String normalized = text.replaceAll("[\\s\\p{P}]+", "");
+        return normalized.matches("(?:สวัสดี(?:ครับ|ค่ะ|คะ|ฮะ|จ้า|จ้ะ|จ๊ะ|นะครับ|นะคะ)?)+");
     }
 
     // Optional native speech enhancement and speech detection. The Android AAR
@@ -550,6 +607,8 @@ public class InternalAudioService extends Service {
             }
             return false;
         }
+
+        boolean hasDenoiser() { return denoiser != null; }
 
         String status() {
             return (denoiser != null ? "GTCRN: เปิด" : "GTCRN: ไม่พร้อม (" + gtcrnError + ")")
