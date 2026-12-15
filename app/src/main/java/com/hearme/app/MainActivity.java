@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -244,6 +244,12 @@ public class MainActivity extends Activity {
         layout.addView(options, fullRow(12));
         addAppLanguageChoice(options);
         addDivider(options);
+        Button guideButton = new Button(this);
+        guideButton.setAllCaps(false);
+        guideButton.setText(HearMeText.t("วิธีใช้งาน"));
+        guideButton.setOnClickListener(v -> showUsageGuide());
+        options.addView(guideButton, fullRow(0));
+        addDivider(options);
         audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
         languageSpinner = makeSpinner(languageLabels(""));
         translationSpinner = makeSpinner(languageLabels(""));
@@ -427,6 +433,7 @@ public class MainActivity extends Activity {
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) status.setText(HearMeText.t("เชื่อมต่อระบบรับเสียงไม่ได้"));
+        showFirstLaunch();
     }
 
     private android.widget.AdapterView.OnItemSelectedListener languageListener(String field) {
@@ -576,9 +583,59 @@ public class MainActivity extends Activity {
     }
 
     // UI language is independent of speech recognition and translation languages.
-    private static final String[] APP_LANGUAGE_CODES = {"auto", "th", "en", "ja", "ko", "zh"};
+    private static final String[] APP_LANGUAGE_CODES = {"auto", "th", "en", "ja", "ko", "zh", "vi", "id", "ms", "es", "fr", "de", "pt", "ru"};
     private String[] appLanguageLabels() {
-        return new String[]{HearMeText.t("ตามภาษาของเครื่อง"), "ไทย", "English", "日本語", "한국어", "简体中文"};
+        return new String[]{HearMeText.t("ตามภาษาของเครื่อง"), "ไทย", "English", "日本語", "한국어", "简体中文",
+                "Tiếng Việt", "Bahasa Indonesia", "Bahasa Melayu", "Español", "Français", "Deutsch", "Português", "Русский"};
+    }
+
+    private void showFirstLaunch() {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREF_UI, MODE_PRIVATE);
+        if (prefs.getBoolean("onboarding_done_v1", false)) return;
+        if (prefs.getBoolean("onboarding_language_v1", false)) {
+            showUsageGuide();
+            return;
+        }
+        int selected = 0;
+        for (int i = 0; i < APP_LANGUAGE_CODES.length; i++) {
+            if (APP_LANGUAGE_CODES[i].equals(HearMeText.languagePreference())) selected = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("HearMe — Choose language / เลือกภาษา")
+                .setSingleChoiceItems(appLanguageLabels(), selected, (dialog, which) -> {
+                    String next = APP_LANGUAGE_CODES[which];
+                    boolean changed = !next.equals(HearMeText.languagePreference());
+                    HearMeText.setLanguage(this, next);
+                    prefs.edit().putBoolean("onboarding_language_v1", true).apply();
+                    dialog.dismiss();
+                    if (changed) recreate(); else showUsageGuide();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void showUsageGuide() {
+        String[] steps = {
+                "เลือกแหล่งเสียง: ไมโครโฟน หรือเสียงภายในเครื่อง",
+                "เลือกภาษาเสียงและภาษาซับในการตั้งค่า",
+                "กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น",
+                "กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย",
+                "เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง"
+        };
+        StringBuilder message = new StringBuilder();
+        for (int i = 0; i < steps.length; i++) {
+            if (i > 0) message.append("\n\n");
+            message.append(i + 1).append(". ").append(HearMeText.t(steps[i]));
+        }
+        boolean first = !getSharedPreferences(PREF_UI, MODE_PRIVATE).getBoolean("onboarding_done_v1", false);
+        new AlertDialog.Builder(this)
+                .setTitle(HearMeText.t("วิธีใช้งาน"))
+                .setMessage(message.toString())
+                .setPositiveButton(HearMeText.t("เข้าใจแล้ว"), (dialog, which) ->
+                        getSharedPreferences(PREF_UI, MODE_PRIVATE).edit()
+                                .putBoolean("onboarding_done_v1", true).apply())
+                .setCancelable(!first)
+                .show();
     }
 
     private void addAppLanguageChoice(LinearLayout parent) {
@@ -1024,8 +1081,57 @@ public class MainActivity extends Activity {
 // Localize UI messages only. Never translate recognition results here.
 final class HearMeText {
     private static final java.util.Map<String,String[]> TEXT = new java.util.HashMap<>();
+    private static final String[] EXTRA_CODES = {"vi", "id", "ms", "es", "fr", "de", "pt", "ru"};
+    private static final java.util.Map<String,String[]> EXTRA_TEXT = new java.util.HashMap<>();
     private static volatile String appLanguage = "auto";
     static {
+        putExtra("ภาษาแอป", "Ngôn ngữ ứng dụng", "Bahasa aplikasi", "Bahasa aplikasi", "Idioma de la aplicación", "Langue de l’application", "App-Sprache", "Idioma do aplicativo", "Язык приложения");
+        putExtra("ตามภาษาของเครื่อง", "Theo hệ thống", "Ikuti sistem", "Ikut sistem", "Predeterminado del sistema", "Langue du système", "Systemsprache", "Idioma do sistema", "Язык системы");
+        putExtra("ตัวช่วยสื่อสารสำหรับทุกคน", "Giao tiếp cho mọi người", "Komunikasi untuk semua", "Komunikasi untuk semua", "Comunicación para todos", "Communication pour tous", "Kommunikation für alle", "Comunicação para todos", "Общение для всех");
+        putExtra("ตั้งค่า", "Cài đặt", "Pengaturan", "Tetapan", "Ajustes", "Paramètres", "Einstellungen", "Configurações", "Настройки");
+        putExtra("ปิดการตั้งค่า", "Đóng cài đặt", "Tutup pengaturan", "Tutup tetapan", "Cerrar ajustes", "Fermer les paramètres", "Einstellungen schließen", "Fechar configurações", "Закрыть настройки");
+        putExtra("ไมโครโฟน", "Micrô", "Mikrofon", "Mikrofon", "Micrófono", "Microphone", "Mikrofon", "Microfone", "Микрофон");
+        putExtra("ภายในเครื่อง", "Âm thanh thiết bị", "Audio perangkat", "Audio peranti", "Audio del dispositivo", "Audio de l’appareil", "Geräteaudio", "Áudio do dispositivo", "Звук устройства");
+        putExtra("แหล่งเสียง", "Nguồn âm thanh", "Sumber audio", "Sumber audio", "Fuente de audio", "Source audio", "Audioquelle", "Fonte de áudio", "Источник звука");
+        putExtra("ภาษาเสียง", "Ngôn ngữ nói", "Bahasa lisan", "Bahasa pertuturan", "Idioma hablado", "Langue parlée", "Gesprochene Sprache", "Idioma falado", "Язык речи");
+        putExtra("ภาษาซับ", "Ngôn ngữ phụ đề", "Bahasa takarir", "Bahasa sari kata", "Idioma de subtítulos", "Langue des sous-titres", "Untertitelsprache", "Idioma das legendas", "Язык субтитров");
+        putExtra("แสดงต้นฉบับและคำแปล", "Hiện bản gốc và bản dịch", "Tampilkan teks asli dan terjemahan", "Papar teks asal dan terjemahan", "Mostrar original y traducción", "Afficher l’original et la traduction", "Original und Übersetzung anzeigen", "Mostrar original e tradução", "Показать оригинал и перевод");
+        putExtra("ขนาดตัวอักษร", "Cỡ chữ", "Ukuran teks", "Saiz teks", "Tamaño del texto", "Taille du texte", "Textgröße", "Tamanho do texto", "Размер текста");
+        putExtra("ข้อความจากเสียงพูด", "Bản chép lời", "Transkrip", "Transkrip", "Transcripción", "Transcription", "Transkript", "Transcrição", "Расшифровка");
+        putExtra("ข้อความจากเสียงพูดจะแสดงที่นี่", "Lời nói sẽ hiện ở đây", "Ucapan muncul di sini", "Pertuturan dipaparkan di sini", "El texto aparecerá aquí", "Le texte apparaîtra ici", "Gesprochener Text erscheint hier", "A fala aparecerá aqui", "Речь появится здесь");
+        putExtra("▶  เริ่ม", "▶  Bắt đầu", "▶  Mulai", "▶  Mula", "▶  Iniciar", "▶  Démarrer", "▶  Starten", "▶  Iniciar", "▶  Начать");
+        putExtra("■  หยุด", "■  Dừng", "■  Berhenti", "■  Henti", "■  Detener", "■  Arrêter", "■  Stoppen", "■  Parar", "■  Остановить");
+        putExtra("เปิดซับหน้าจอลอย", "Phụ đề nổi", "Takarir mengambang", "Sari kata terapung", "Subtítulos flotantes", "Sous-titres flottants", "Schwebende Untertitel", "Legendas flutuantes", "Плавающие субтитры");
+        putExtra("ปิดซับหน้าจอลอย", "Đóng phụ đề nổi", "Tutup takarir mengambang", "Tutup sari kata terapung", "Cerrar subtítulos flotantes", "Fermer les sous-titres flottants", "Schwebende Untertitel schließen", "Fechar legendas flutuantes", "Закрыть плавающие субтитры");
+        putExtra("ลากเพื่อย้ายตำแหน่งซับ", "Kéo để di chuyển phụ đề", "Seret untuk memindahkan takarir", "Seret untuk mengalihkan sari kata", "Arrastra para mover los subtítulos", "Faites glisser pour déplacer les sous-titres", "Untertitel zum Verschieben ziehen", "Arraste para mover as legendas", "Перетащите для перемещения субтитров");
+        putExtra("ความทึบพื้นหลัง", "Độ mờ nền", "Opasitas latar", "Kelegapan latar", "Opacidad del fondo", "Opacité de l’arrière-plan", "Hintergrunddeckkraft", "Opacidade do fundo", "Непрозрачность фона");
+        putExtra("ยกเลิก", "Hủy", "Batal", "Batal", "Cancelar", "Annuler", "Abbrechen", "Cancelar", "Отмена");
+        putExtra("เปลี่ยน", "Đổi", "Ubah", "Tukar", "Cambiar", "Modifier", "Ändern", "Alterar", "Изменить");
+        putExtra("กำลังรอเสียงพูด...", "Đang chờ lời nói…", "Menunggu ucapan…", "Menunggu pertuturan…", "Esperando voz…", "En attente de parole…", "Warte auf Sprache…", "Aguardando fala…", "Ожидание речи…");
+        putExtra("กำลังรอซับ...", "Đang chờ phụ đề…", "Menunggu takarir…", "Menunggu sari kata…", "Esperando subtítulos…", "En attente de sous-titres…", "Warte auf Untertitel…", "Aguardando legendas…", "Ожидание субтитров…");
+        putExtra("พร้อมรับเสียงไมโครโฟน", "Micrô sẵn sàng", "Mikrofon siap", "Mikrofon sedia", "Micrófono listo", "Microphone prêt", "Mikrofon bereit", "Microfone pronto", "Микрофон готов");
+        putExtra("พร้อมรับเสียงภายในเครื่อง", "Âm thanh thiết bị sẵn sàng", "Audio perangkat siap", "Audio peranti sedia", "Audio del dispositivo listo", "Audio de l’appareil prêt", "Geräteaudio bereit", "Áudio do dispositivo pronto", "Звук устройства готов");
+        putExtra("กำลังแปลข้อความ...", "Đang dịch…", "Menerjemahkan…", "Menterjemah…", "Traduciendo…", "Traduction en cours…", "Wird übersetzt…", "Traduzindo…", "Перевод…");
+        putExtra("กำลังเชื่อมต่อระบบรับเสียง...", "Đang kết nối dịch vụ âm thanh…", "Menghubungkan layanan audio…", "Menyambung perkhidmatan audio…", "Conectando con el servicio de audio…", "Connexion au service audio…", "Verbindung zum Audiodienst…", "Conectando ao serviço de áudio…", "Подключение к аудиослужбе…");
+        putExtra("กำลังเริ่มรับเสียง...", "Đang bắt đầu thu âm…", "Memulai perekaman audio…", "Memulakan tangkapan audio…", "Iniciando captura de audio…", "Démarrage de la capture audio…", "Audioaufnahme startet…", "Iniciando captura de áudio…", "Запуск захвата звука…");
+        putExtra("หยุดรับเสียง", "Dừng thu âm", "Hentikan audio", "Hentikan audio", "Detener audio", "Arrêter l’audio", "Audio stoppen", "Parar áudio", "Остановить звук");
+        putExtra("สิ้นสุดการใช้งาน", "Kết thúc phiên", "Akhiri sesi", "Tamatkan sesi", "Finalizar sesión", "Terminer la session", "Sitzung beenden", "Encerrar sessão", "Завершить сеанс");
+        putExtra("ภาษานี้ยังไม่รองรับ", "Ngôn ngữ này chưa được hỗ trợ", "Bahasa ini tidak didukung", "Bahasa ini tidak disokong", "Idioma no compatible", "Langue non prise en charge", "Sprache nicht unterstützt", "Idioma não compatível", "Язык не поддерживается");
+        putExtra("กรุณารอให้ระบบพร้อมก่อน", "Vui lòng chờ hệ thống sẵn sàng", "Tunggu hingga sistem siap", "Tunggu sehingga sistem sedia", "Espera a que el sistema esté listo", "Attendez que le système soit prêt", "Bitte warten, bis das System bereit ist", "Aguarde o sistema ficar pronto", "Дождитесь готовности системы");
+        put("วิธีใช้งาน", "How to use", "使い方", "사용 방법", "使用指南");
+        putExtra("วิธีใช้งาน", "Cách sử dụng", "Cara menggunakan", "Cara penggunaan", "Cómo usar", "Mode d’emploi", "Anleitung", "Como usar", "Как пользоваться");
+        put("เข้าใจแล้ว", "Got it", "わかりました", "알겠습니다", "知道了");
+        putExtra("เข้าใจแล้ว", "Đã hiểu", "Mengerti", "Faham", "Entendido", "Compris", "Verstanden", "Entendi", "Понятно");
+        put("เลือกแหล่งเสียง: ไมโครโฟน หรือเสียงภายในเครื่อง", "Choose an audio source: microphone or device audio.", "音声ソースを選択：マイクまたは端末音声。", "음원 선택: 마이크 또는 기기 오디오.", "选择音频来源：麦克风或设备音频。");
+        putExtra("เลือกแหล่งเสียง: ไมโครโฟน หรือเสียงภายในเครื่อง", "Chọn nguồn âm thanh: micrô hoặc âm thanh thiết bị.", "Pilih sumber audio: mikrofon atau audio perangkat.", "Pilih sumber audio: mikrofon atau audio peranti.", "Elige la fuente de audio: micrófono o audio del dispositivo.", "Choisissez la source audio : microphone ou audio de l’appareil.", "Audioquelle wählen: Mikrofon oder Geräteaudio.", "Escolha a fonte de áudio: microfone ou áudio do dispositivo.", "Выберите источник: микрофон или звук устройства.");
+        put("เลือกภาษาเสียงและภาษาซับในการตั้งค่า", "Choose spoken and subtitle languages in Settings.", "設定で音声言語と字幕言語を選びます。", "설정에서 음성 및 자막 언어를 선택하세요.", "在设置中选择语音和字幕语言。");
+        putExtra("เลือกภาษาเสียงและภาษาซับในการตั้งค่า", "Chọn ngôn ngữ nói và phụ đề trong Cài đặt.", "Pilih bahasa lisan dan takarir di Pengaturan.", "Pilih bahasa pertuturan dan sari kata dalam Tetapan.", "Elige el idioma hablado y de subtítulos en Ajustes.", "Choisissez les langues parlée et des sous-titres dans les paramètres.", "Gesprochene Sprache und Untertitelsprache in den Einstellungen wählen.", "Escolha os idiomas da fala e das legendas nas configurações.", "Выберите язык речи и субтитров в настройках.");
+        put("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Tap Start and grant the required permissions.", "開始を押し、必要な権限を許可します。", "시작을 누르고 필요한 권한을 허용하세요.", "点击开始并授予所需权限。");
+        putExtra("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Nhấn Bắt đầu và cấp quyền cần thiết.", "Ketuk Mulai dan berikan izin yang diperlukan.", "Tekan Mula dan berikan kebenaran yang diperlukan.", "Pulsa Iniciar y concede los permisos necesarios.", "Appuyez sur Démarrer et accordez les autorisations nécessaires.", "Starten antippen und erforderliche Berechtigungen erteilen.", "Toque em Iniciar e conceda as permissões necessárias.", "Нажмите «Начать» и предоставьте необходимые разрешения.");
+        put("กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย", "Tap Stop to stop listening, or open floating captions while listening.", "停止で聞き取りを停止、または聞き取り中にフローティング字幕を開きます。", "중지로 듣기를 멈추거나 듣는 중에 플로팅 자막을 여세요.", "点击停止结束监听，或在监听时打开悬浮字幕。");
+        putExtra("กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย", "Nhấn Dừng để ngừng nghe hoặc mở phụ đề nổi khi đang nghe.", "Ketuk Berhenti untuk berhenti mendengarkan, atau buka takarir mengambang saat mendengarkan.", "Tekan Henti untuk berhenti mendengar atau buka sari kata terapung semasa mendengar.", "Pulsa Detener para dejar de escuchar o abre subtítulos flotantes mientras escuchas.", "Appuyez sur Arrêter pour cesser l’écoute ou ouvrez les sous-titres flottants pendant l’écoute.", "Stoppen beendet das Zuhören; schwebende Untertitel können während des Zuhörens geöffnet werden.", "Toque em Parar para interromper a escuta ou abra legendas flutuantes durante a escuta.", "Нажмите «Остановить» или откройте плавающие субтитры во время прослушивания.");
+        put("เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง", "Device audio works only with apps that allow audio capture.", "端末音声は音声キャプチャを許可するアプリのみ対応します。", "기기 오디오는 오디오 캡처를 허용하는 앱에서만 작동합니다.", "设备音频仅适用于允许音频捕获的应用。");
+        putExtra("เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง", "Âm thanh thiết bị chỉ hoạt động với ứng dụng cho phép thu âm thanh.", "Audio perangkat hanya berfungsi pada aplikasi yang mengizinkan perekaman audio.", "Audio peranti hanya berfungsi dengan aplikasi yang membenarkan tangkapan audio.", "El audio del dispositivo solo funciona con aplicaciones que permiten capturarlo.", "L’audio de l’appareil fonctionne uniquement avec les applications qui autorisent sa capture.", "Geräteaudio funktioniert nur mit Apps, die Audioaufnahme erlauben.", "O áudio do dispositivo funciona apenas com aplicativos que permitem captura de áudio.", "Звук устройства доступен только в приложениях, разрешающих захват звука.");
         put("ภาษาแอป", "App language", "アプリの言語", "앱 언어", "应用语言");
         put("ตามภาษาของเครื่อง", "System default", "システムの言語", "시스템 언어", "跟随系统");
         put("กรุณารอให้ระบบพร้อมก่อน", "Please wait until the audio system is ready.", "音声システムの準備が完了するまでお待ちください。", "오디오 시스템이 준비될 때까지 기다려 주세요.", "请等待音频系统就绪。");
@@ -1156,10 +1262,15 @@ final class HearMeText {
         put("ยังไม่มีคำแปล", "No translation yet", "No translation yet", "No translation yet", "No translation yet");
     }
     private static void put(String key,String... values) { TEXT.put(key,values); }
+    private static void putExtra(String key,String... values) { EXTRA_TEXT.put(key,values); }
+    private static int extraIndex(String code) {
+        for (int i=0;i<EXTRA_CODES.length;i++) if(EXTRA_CODES[i].equals(code)) return i;
+        return -1;
+    }
     static java.util.Locale deviceLocale() { return java.util.Locale.getDefault(); }
     static String normalizePreference(String code) {
         return "th".equals(code) || "en".equals(code) || "ja".equals(code) ||
-                "ko".equals(code) || "zh".equals(code) ? code : "auto";
+                "ko".equals(code) || "zh".equals(code) || extraIndex(code) >= 0 ? code : "auto";
     }
     static void initLanguage(Context context) {
         appLanguage = normalizePreference(context.getSharedPreferences("hearme_ui", Context.MODE_PRIVATE)
@@ -1173,13 +1284,19 @@ final class HearMeText {
     static String languagePreference() { return appLanguage; }
     static String uiLanguage() {
         String lang = "auto".equals(appLanguage) ? deviceLocale().getLanguage() : appLanguage;
-        return ("th".equals(lang)||"ja".equals(lang)||"ko".equals(lang)||"zh".equals(lang)) ? lang : "en";
+        if ("in".equals(lang)) lang = "id";
+        return ("th".equals(lang)||"ja".equals(lang)||"ko".equals(lang)||"zh".equals(lang)||extraIndex(lang)>=0) ? lang : "en";
     }
     static String t(String text) {
-        if (text == null || "th".equals(uiLanguage())) return text;
+        String lang = uiLanguage();
+        if (text == null || "th".equals(lang)) return text;
+        int extra = extraIndex(lang);
+        String[] localized = EXTRA_TEXT.get(text);
+        if (extra >= 0 && localized != null) return localized[extra];
+        // English fallback for diagnostics not yet localized in the extra languages.
         String[] values = TEXT.get(text);
         if (values == null) return text;
-        int i = "ja".equals(uiLanguage()) ? 1 : "ko".equals(uiLanguage()) ? 2 : "zh".equals(uiLanguage()) ? 3 : 0;
+        int i = "ja".equals(lang) ? 1 : "ko".equals(lang) ? 2 : "zh".equals(lang) ? 3 : 0;
         return values[i];
     }
     static String languageName(String[] item) {
