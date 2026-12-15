@@ -169,7 +169,6 @@ public class FloatingService extends Service {
     private void startCapture() {
         generation++;
         partialId++;
-        ConversationStore.discardPartial();
         entries.clear();
         restoredText = "";
         partial = partialTranslation = "";
@@ -262,7 +261,6 @@ public class FloatingService extends Service {
 
     private void addEntry(String text, String existingTranslation, boolean provisional) {
         if (text == null || text.trim().isEmpty()) return;
-        ConversationStore.microphoneFinal(text.trim(), translationCode(source), target);
         Entry entry = new Entry(text.trim());
         entry.translation = existingTranslation;
         entry.provisional = provisional;
@@ -273,7 +271,6 @@ public class FloatingService extends Service {
 
     private void clearPartial() {
         partial = partialTranslation = "";
-        ConversationStore.discardPartial();
         partialId++;
     }
 
@@ -336,7 +333,6 @@ public class FloatingService extends Service {
                 String text = firstResult(results);
                 if (text.isEmpty() || text.equals(partial)) return;
                 partial = text;
-                ConversationStore.partial(text, translationCode(source), target);
                 partialTranslation = "";
                 partialId++;
                 setStatus("🎤 กำลังรับซับระหว่างพูด");
