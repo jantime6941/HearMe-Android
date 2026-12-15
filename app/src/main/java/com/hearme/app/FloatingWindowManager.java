@@ -23,7 +23,7 @@ import android.widget.Toast;
 
 /** HEARME_STEP_66_BLACK_OVERLAY: black subtitles, compact settings, same service API. */
 public class FloatingWindowManager {
-    private static final int BLUE = 0xFF169DF1;
+    private static final int BLUE = 0xFF8D7BF7;
     private final Context context;
     private final WindowManager wm;
     private LinearLayout root, captionPanel, controls, menuBody;
@@ -134,7 +134,7 @@ public class FloatingWindowManager {
         b.setMinHeight(0); b.setMinimumHeight(0);
         b.setPadding(dp(icon ? 0 : 8), dp(4), dp(icon ? 0 : 8), dp(4));
         b.setBackgroundTintList(null); b.setStateListAnimator(null);
-        b.setBackground(icon ? null : shape(0xFF242424, 18, 0xFF666666));
+        b.setBackground(icon ? null : shape(0xFF302451, 18, 0xFF7766A3));
         b.setElevation(0);
         if (icon) b.setShadowLayer(dp(2), 0, 0, Color.BLACK);
         return b;
@@ -146,7 +146,7 @@ public class FloatingWindowManager {
     }
     private void divider(LinearLayout parent) {
         View line = new View(context);
-        line.setBackgroundColor(0xFF404040);
+        line.setBackgroundColor(0xFF45395E);
         parent.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1,dp(1))));
     }
     private SeekBar seekBar(int max, int progress, String description) {
@@ -174,7 +174,7 @@ public class FloatingWindowManager {
         // Menu is separate from the caption background. It stays legible at 0% subtitle opacity.
         controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setBackground(shape(0xFF101010, 16, 0xFF858585));
+        controls.setBackground(shape(0xFF19142B, 16, 0xFF7766A3));
         controls.setPadding(dp(10),dp(5),dp(10),dp(5));
         settingsScroll = new ScrollView(context) {
             @Override protected void onMeasure(int w, int h) {
