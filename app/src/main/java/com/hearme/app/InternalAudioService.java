@@ -83,7 +83,7 @@ public class InternalAudioService extends Service {
     private final ArrayBlockingQueue<TranslationChunk> translations = new ArrayBlockingQueue<>(6);
     private Thread translationThread;
     private volatile String translationStatus = "";
-    private volatile int droppedTranslations;
+    private final java.util.concurrent.atomic.AtomicInteger droppedTranslations = new java.util.concurrent.atomic.AtomicInteger();
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
     private static InternalAudioService activeInstance; // main-thread only
@@ -123,7 +123,7 @@ public class InternalAudioService extends Service {
             s.languageConfig = new LanguageConfig(source, target, false);
             s.translations.clear();
             s.translationStatus = "";
-            s.droppedTranslations = 0;
+            s.droppedTranslations.set(0);
             // Only a SOURCE change requires a new speech segment/ASR epoch.
             // A target-only change preserves audio capture, queued speech and the ASR engine.
             if (!old.source.equals(source)) {
@@ -182,7 +182,7 @@ public class InternalAudioService extends Service {
             chunks.clear();
             translations.clear();
             translationStatus = "";
-            droppedTranslations = 0;
+            droppedTranslations.set(0);
             droppedChunks = 0;
         }
         if (pause) hideOverlay();
@@ -306,8 +306,7 @@ public class InternalAudioService extends Service {
                         enqueueTranslation(text, epoch, targetCfg);
                     }
                     aiStatus = "ถอดเสียงแล้ว";
-                } catch (InterruptedException e) { throw e; }
-                catch (Exception | LinkageError e) {
+                } catch (Exception | LinkageError e) {
                     android.util.Log.e("HearMeWhisper", "Language engine failed", e);
                     if (!isCurrentLanguage(epoch, cfg)) continue;
                     failedConfig = cfg;
@@ -336,7 +335,7 @@ public class InternalAudioService extends Service {
             if (!isCurrentLanguage(epoch, cfg)) return;
             TranslationChunk item = new TranslationChunk(text, epoch, cfg);
             if (!translations.offer(item)) {
-                if (translations.poll() != null) droppedTranslations++;
+                if (translations.poll() != null) droppedTranslations.incrementAndGet();
                 translations.offer(item);
             }
         }
@@ -370,13 +369,13 @@ public class InternalAudioService extends Service {
                         }
                         if (!isCurrentLanguage(item.epoch, item.config)) continue;
                         if (!modelDownload.isComplete()) {
-                            droppedTranslations++;
+                            droppedTranslations.incrementAndGet();
                             continue;
                         }
                     }
                     if (modelDownload != null && !modelDownload.isSuccessful()) {
                         translationStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
-                        droppedTranslations++;
+                        droppedTranslations.incrementAndGet();
                         continue;
                     }
                     translationStatus = "กำลังแปลข้อความ...";
@@ -393,12 +392,12 @@ public class InternalAudioService extends Service {
                         publishCaption(translated, item.epoch, item.config);
                         translationStatus = "";
                     } else {
-                        droppedTranslations++;
+                        droppedTranslations.incrementAndGet();
                     }
                 } catch (InterruptedException e) { throw e; }
                 catch (Exception e) {
                     if (isCurrentLanguage(item.epoch, item.config)) {
-                        droppedTranslations++;
+                        droppedTranslations.incrementAndGet();
                         translationStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
                     }
                 }
@@ -794,7 +793,7 @@ public class InternalAudioService extends Service {
                             captureStatus = aiStatus + "\n" + filterStatus + "\n" + message +
                                     (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง") +
                                     (translationStatus.isEmpty() ? "" : "\n" + translationStatus) +
-                                    (droppedTranslations == 0 ? "" : "\nแปลไม่ทันหรือไม่สำเร็จ " + droppedTranslations + " ช่วงข้อความ");
+                                    (droppedTranslations.get() == 0 ? "" : "\nแปลไม่ทันหรือไม่สำเร็จ " + droppedTranslations.get() + " ช่วงข้อความ");
                             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
                         }
                     });
