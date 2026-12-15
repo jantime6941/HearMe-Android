@@ -290,14 +290,20 @@ public class InternalAudioService extends Service {
                     }
                     if (!isCurrent(epoch)) continue;
                     aiStatus = "กำลังตรวจจับเสียงพูด...";
-                    float[] cleaned = chunk.samples;
+                    // Step 80: enhance the audio before both VAD and ASR.
+                    // GTCRN is speech enhancement, not a perfect music/voice separator.
+                    // If it is unavailable, clean() falls back to original audio.
+                    long filterStart = SystemClock.elapsedRealtime();
+                    float[] cleaned = filters.clean(chunk.samples);
                     boolean hasSpeech = filters.hasSpeech(cleaned);
-                    filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
+                    long filterMs = SystemClock.elapsedRealtime() - filterStart;
+                    filterStatus = filters.status();
                     if (!isCurrent(epoch)) continue;
                     // Step 75.2: never bypass speech validation solely because
                     // the language is Thai or the segment is short. Noise-only
                     // input can produce plausible but invented words in ASR.
                     if (!hasSpeech) {
+                        filterStatus += String.format(Locale.US, "\nกรอง+VAD %.2f วิ | ไม่พบเสียงพูด", filterMs / 1000.0);
                         aiStatus = "กำลังรอเสียงพูด"; continue;
                     }
                     aiStatus = "AI กำลังถอดเสียง...";
@@ -323,8 +329,9 @@ public class InternalAudioService extends Service {
                         }
                         if (verifier != null && isCurrent(epoch)) {
                             try {
-                                float[] verificationAudio = filters.clean(chunk.samples.clone());
-                                String alternative = verifier.transcribe(verificationAudio, ASR_RATE);
+                                // Reuse the enhanced samples rather than running the
+                                // denoiser twice on the same speech segment.
+                                String alternative = verifier.transcribe(cleaned, ASR_RATE);
                                 if (!isGreetingCandidate(alternative)) {
                                     // If the second model hears a different phrase, use
                                     // that reading; if it hears nothing, withhold the greeting.
@@ -339,21 +346,16 @@ public class InternalAudioService extends Service {
                                 filterStatus += " | ตรวจซ้ำไม่สำเร็จ";
                             }
                         } else {
-                            // Low-memory fallback: re-decode noise-reduced audio if
-                            // available. Do not automatically suppress the real word.
-                            float[] reduced = filters.clean(chunk.samples.clone());
-                            if (filters.hasDenoiser() && isCurrent(epoch)) {
-                                String alternative = engine.transcribe(reduced, ASR_RATE);
-                                if (!isGreetingCandidate(alternative)) text = alternative;
-                            }
-                            filterStatus = filters.status() + " | ตรวจซ้ำแบบประหยัดหน่วยความจำ";
+                            // The primary result already uses enhanced audio.
+                            // Do not decode identical samples twice, or blacklist greetings.
+                            filterStatus = filters.status() + " | ไม่พร้อมตรวจซ้ำด้วย AI ตัวที่สอง";
                         }
                     }
                     long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
                     if (!isCurrent(epoch)) continue;
                     filterStatus += String.format(Locale.US,
-                            "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
-                            cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
+                            "\nเสียง %.1f วิ | กรอง+VAD %.2f วิ | AI ใช้ %.1f วิ",
+                            cleaned.length / (double) ASR_RATE, filterMs / 1000.0, decodeMs / 1000.0);
                     if (text.isEmpty()) {
                         emptyRecognitions.incrementAndGet();
                         aiStatus = "กำลังรอเสียงพูด"; continue;
