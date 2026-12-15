@@ -481,7 +481,7 @@ public class InternalAudioService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, HearMeText.t("HearMe - เสียงภายในเครื่อง"),
+                new NotificationChannel(CHANNEL, HearMeText.t("VoxSila - เสียงภายในเครื่อง"),
                         NotificationManager.IMPORTANCE_LOW));
     }
 
@@ -543,7 +543,7 @@ public class InternalAudioService extends Service {
                 new Intent(this, InternalAudioService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setContentTitle(HearMeText.t("HearMe - เสียงภายในเครื่อง"))
+                .setContentTitle(HearMeText.t("VoxSila - เสียงภายในเครื่อง"))
                 .setContentText(HearMeText.status(message))
                 .setStyle(new Notification.BigTextStyle().bigText(HearMeText.status(message)))
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
