@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// VOXSILA_STEP_74: new visual identity and icon-only controls. HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// VOXSILA_STEP_74_1: centered ribbon logo and reference-inspired main screen. VOXSILA_STEP_74: new visual identity and icon-only controls. HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     private Switch displaySwitch;
     private LinearLayout options;
     private Button settingsButton;
+    private View brandLogo, brandUnderline;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -165,7 +166,7 @@ public class MainActivity extends Activity {
         starting = false;
         savedText = text;
         String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
-            : HearMeText.t("ข้อความจากเสียงพูดจะแสดงที่นี่")) : text;
+            : "") : text;
         if (!internalMode() || listening) {
             if (!visible.contentEquals(captions.getText())) captions.setText(visible);
             status.setText(HearMeText.status(message));
@@ -210,32 +211,45 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        View logo = new WaveLogo(this);
-        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(logo, new LinearLayout.LayoutParams(dp(54), dp(54)));
-        LinearLayout heading = new LinearLayout(this);
-        heading.setOrientation(LinearLayout.VERTICAL);
-        heading.setPadding(dp(10), 0, 0, 0);
-        TextView title = label("VoxSila", 28, INK, true);
-        title.setText(android.text.Html.fromHtml("Vox<font color='#7139E8'>Sila</font>", android.text.Html.FROM_HTML_MODE_LEGACY));
-        heading.addView(title);
-        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+        // Center the logo/wordmark independently of the settings button.
+        android.widget.FrameLayout header = new android.widget.FrameLayout(this);
+        LinearLayout branding = new LinearLayout(this);
+        branding.setOrientation(LinearLayout.VERTICAL);
+        branding.setGravity(Gravity.CENTER_HORIZONTAL);
+        android.widget.ImageView mark = new android.widget.ImageView(this);
+        mark.setImageResource(R.drawable.voxsila_icon);
+        mark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        brandLogo = mark;
+        int logoSize = Math.max(56, Math.min(88, getResources().getConfiguration().screenHeightDp / 8));
+        branding.addView(mark, new LinearLayout.LayoutParams(dp(logoSize), dp(logoSize)));
+        TextView title = label("VoxSila", 32, 0xFF261270, true);
+        title.setGravity(Gravity.CENTER);
+        title.setIncludeFontPadding(false);
+        title.setLetterSpacing(-0.035f);
+        branding.addView(title, new LinearLayout.LayoutParams(-2, -2));
+        brandUnderline = new BrandUnderline(this);
+        branding.addView(brandUnderline, new LinearLayout.LayoutParams(dp(90), dp(10)));
+        header.addView(branding, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
         settingsButton = new Button(this);
         settingsButton.setText("⚙︎");
-        settingsButton.setTextSize(25);
+        settingsButton.setTextSize(26);
         settingsButton.setTextColor(PURPLE);
         settingsButton.setAllCaps(false);
         settingsButton.setPadding(0,0,0,0);
         settingsButton.setMinWidth(0);
         settingsButton.setMinimumWidth(0);
+        settingsButton.setMinHeight(0);
+        settingsButton.setMinimumHeight(0);
         settingsButton.setBackgroundTintList(null);
-        settingsButton.setBackground(shape(Color.WHITE, 0xFFD5C9FA, 24));
-        settingsButton.setElevation(dp(3));
+        settingsButton.setBackground(shape(0xFFFCFAFF, 0xFFD5C9FA, 26));
+        settingsButton.setElevation(dp(4));
         settingsButton.setContentDescription(HearMeText.t("ตั้งค่า"));
-        header.addView(settingsButton, new LinearLayout.LayoutParams(dp(48),dp(48)));
+        android.widget.FrameLayout.LayoutParams gearParams = new android.widget.FrameLayout.LayoutParams(
+                dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
+        gearParams.topMargin = dp(8);
+        header.addView(settingsButton, gearParams);
         layout.addView(header, fullRow(0));
 
         options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
@@ -319,20 +333,29 @@ public class MainActivity extends Activity {
         status.setGravity(Gravity.CENTER_VERTICAL);
         status.setPadding(dp(14), dp(10), dp(14), dp(10));
         status.setMinHeight(dp(48));
-        status.setBackground(shape(0xFFDDFBF4, 0xFFA5EADD, 18));
+        status.setBackground(shape(0xFFD8FAF0, 0xFF80E4CE, 24));
         layout.addView(status, fullRow(10));
 
-        LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFD4C6FF, 24);
+        LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFC8BDFF, 24);
         LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
         transcriptParams.topMargin = dp(10);
         layout.addView(transcriptCard, transcriptParams);
+        LinearLayout transcriptHeader = new LinearLayout(this);
+        transcriptHeader.setOrientation(LinearLayout.HORIZONTAL);
+        transcriptHeader.setGravity(Gravity.CENTER_VERTICAL);
+        transcriptHeader.setBackground(shape(0xFFEAE1FF, 0xFFEAE1FF, 18));
+        transcriptHeader.setPadding(dp(10), dp(7), dp(10), dp(7));
+        View wave = new WaveGlyph(this);
+        wave.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams waveParams = new LinearLayout.LayoutParams(dp(30), dp(30));
+        waveParams.setMarginEnd(dp(9));
+        transcriptHeader.addView(wave, waveParams);
         TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
-        transcriptHeading.setBackground(shape(0xFFEDE5FF, 0xFFEDE5FF, 14));
-        transcriptHeading.setPadding(dp(12), dp(8), dp(12), dp(8));
-        transcriptCard.addView(transcriptHeading, fullRow(0));
+        transcriptHeader.addView(transcriptHeading, new LinearLayout.LayoutParams(0,-2,1f));
+        transcriptCard.addView(transcriptHeader, fullRow(0));
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
-        captions = label(savedText.isEmpty() ? HearMeText.t("ข้อความจากเสียงพูดจะแสดงที่นี่") : savedText, mainFontSize, INK, false);
+        captions = label(savedText, mainFontSize, INK, false);
         captions.setLineSpacing(dp(4), 1.08f);
         captions.setPadding(dp(8), dp(10), dp(8), dp(10));
         scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
@@ -350,8 +373,9 @@ public class MainActivity extends Activity {
 
         int availableDp = Math.max(144, (int)(getResources().getDisplayMetrics().widthPixels /
                 getResources().getDisplayMetrics().density) - 28);
-        int side = Math.max(48, Math.min(66, (availableDp - 24) / 4));
-        int center = Math.min(86, side + 18);
+        int side = Math.max(48, Math.min(74, (availableDp - 24) / 4));
+        int center = Math.min(94, side + 20);
+        center = Math.min(center, Math.max(48, (availableDp - 8) / 3));
         floatingButton = new IconControl(this, 0);
         styleIconControl(floatingButton, HearMeText.t("เปิดซับหน้าจอลอย"), side, 0);
         start = new IconControl(this, 1);
@@ -456,6 +480,8 @@ public class MainActivity extends Activity {
 
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (brandLogo != null) brandLogo.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (brandUnderline != null) brandUnderline.setVisibility(open ? View.GONE : View.VISIBLE);
         if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
@@ -717,24 +743,24 @@ public class MainActivity extends Activity {
     private GradientDrawable controlCircle(int[] colors, int border) {
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         d.setShape(GradientDrawable.OVAL);
-        d.setStroke(dp(2), border);
+        d.setStroke(dp(3), border);
         return d;
     }
 
     private void styleIconControl(Button button, String description, int size, int kind) {
         int[][] states = { new int[]{-android.R.attr.state_enabled}, new int[]{} };
-        int[] active = kind == 1 ? new int[]{0xFFA447EF, 0xFF4D36D7, 0xFF087FCB}
-                : kind == 0 ? new int[]{0xFF733CE7, 0xFF2859D5, 0xFF0686BE}
-                : new int[]{0xFF8254E8, 0xFF5137B8};
+        int[] active = kind == 1 ? new int[]{0xFFC45BFA, 0xFF5324E7, 0xFF009CDC}
+                : kind == 0 ? new int[]{0xFF8F51F3, 0xFF2C3DE1, 0xFF00B5D9}
+                : new int[]{0xFFB187F7, 0xFF6542D4};
         android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
-        bg.addState(states[0], controlCircle(new int[]{0xFFF0EBFA, 0xFFD9D9EE}, 0xFFFFFFFF));
+        bg.addState(states[0], controlCircle(new int[]{0xFFE8D8FA, 0xFFBEB1E9}, 0xFFFFFFFF));
         bg.addState(states[1], controlCircle(active, 0xFFFFFFFF));
         button.setBackgroundTintList(null);
         button.setBackground(new android.graphics.drawable.RippleDrawable(
                 ColorStateList.valueOf(0x35FFFFFF), bg,
                 controlCircle(new int[]{Color.WHITE, Color.WHITE}, Color.WHITE)));
         button.setStateListAnimator(null);
-        button.setElevation(dp(4));
+        button.setElevation(dp(6));
         button.setText("");
         button.setAllCaps(false);
         button.setPadding(0,0,0,0);
@@ -834,40 +860,60 @@ public class MainActivity extends Activity {
                     new int[]{0xFFEDE5FF, 0xFFFCFAFF, 0xFFE1F5FF}, null, Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
-            float top = dp(115), bottom = dp(90);
-            paint.setColor(0xFFE0D2FF);
+            float top = dp(150), bottom = dp(132);
+            paint.setShader(new LinearGradient(0,0,w*.5f,top,
+                    new int[]{0xFFD2B6FA,0xFFE0DCFF,0xFFD2F3FC},null,Shader.TileMode.CLAMP));
             path.reset(); path.moveTo(0, 0); path.lineTo(w * .53f, 0);
             path.cubicTo(w * .35f, top * .1f, w * .15f, top, 0, top * .65f);
             path.close(); canvas.drawPath(path, paint);
+            paint.setShader(null);
             paint.setShader(new LinearGradient(0, h - bottom, w, h,
-                    new int[]{0xFFD1B4F9, 0xFFB8C9FF, 0xFF9DEBFA}, null, Shader.TileMode.CLAMP));
+                    new int[]{0xFFC69BF9, 0xFFB4C8FF, 0xFF81EAF9}, null, Shader.TileMode.CLAMP));
             path.reset(); path.moveTo(0, h); path.lineTo(0, h - bottom);
             path.cubicTo(w * .25f, h - bottom * .2f, w * .65f, h - bottom * 1.4f, w, h - bottom * .6f);
             path.lineTo(w, h); path.close(); canvas.drawPath(path, paint);
+            paint.setShader(new LinearGradient(0,h,w,h-bottom,
+                    new int[]{0xFF9D4CF2,0xFF5078F0,0xFF08CBEF},null,Shader.TileMode.CLAMP));
+            path.reset(); path.moveTo(0,h); path.lineTo(0,h-bottom*.28f);
+            path.cubicTo(w*.32f,h-bottom*.02f,w*.62f,h+bottom*.04f,w,h-bottom*.55f);
+            path.lineTo(w,h); path.close(); canvas.drawPath(path,paint);
             paint.setShader(null);
         }
     }
 
-    private final class WaveLogo extends View {
+    private final class BrandUnderline extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private final float[] heights = {12, 23, 34, 22, 12};
-        WaveLogo(Context context) { super(context); }
-        @Override protected void onDraw(Canvas c) {
-            super.onDraw(c);
-            c.save(); c.scale(getWidth() / 66f, getHeight() / 66f);
-            paint.setColor(0xFFDDC8FF);
-            c.drawRoundRect(new RectF(12, 13, 64, 57), 18, 18, paint);
-            paint.setShader(new LinearGradient(5, 5, 57, 56, 0xFF06B9EC, 0xFF7537E6, Shader.TileMode.CLAMP));
-            c.drawRoundRect(new RectF(2, 3, 56, 53), 18, 18, paint);
-            path.reset(); path.moveTo(15, 48); path.lineTo(12, 61); path.lineTo(30, 51); path.close();
-            c.drawPath(path, paint);
-            paint.setShader(null); paint.setColor(Color.WHITE);
-            for (int i = 0; i < heights.length; i++) {
-                float x = 11 + i * 8, hh = heights[i] / 2;
-                c.drawRoundRect(new RectF(x, 28 - hh, x + 4, 28 + hh), 2, 2, paint);
+        BrandUnderline(Context context) { super(context); }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            paint.setShader(new LinearGradient(0, 0, w, 0,
+                    new int[]{0xFF9C28F4, 0xFF365BE7, 0xFF00D8E8}, null, Shader.TileMode.CLAMP));
+            Path p = new Path();
+            p.moveTo(0,h); p.cubicTo(w*.28f, -h*.4f, w*.63f, h*.65f, w, 0);
+            p.cubicTo(w*.72f, h*1.45f, w*.34f, h*.3f, 0,h);
+            p.close();
+            canvas.drawPath(p,paint);
+        }
+    }
+
+    private final class WaveGlyph extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float[] heights = {10,21,29,21,10};
+        WaveGlyph(Context context) { super(context); }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float side = Math.min(getWidth(),getHeight());
+            canvas.save();
+            canvas.translate((getWidth()-side)/2f,(getHeight()-side)/2f);
+            canvas.scale(side/32f,side/32f);
+            paint.setColor(0xFF8627EF);
+            for (int i=0;i<heights.length;i++) {
+                float x=2+i*6, hh=heights[i]/2;
+                canvas.drawRoundRect(new RectF(x,16-hh,x+4,16+hh),2,2,paint);
             }
-            c.restore();
+            canvas.restore();
         }
     }
 
@@ -901,7 +947,7 @@ public class MainActivity extends Activity {
             internalStartDeadline = 0;
             shownLanguageConfig = null;
             status.setText(HearMeText.t("พร้อมรับเสียงไมโครโฟน"));
-            captions.setText(HearMeText.t("ข้อความจากเสียงพูดจะแสดงที่นี่"));
+            captions.setText("");
         }
         if (internalActive && !internal) {
             audioSourceSpinner.setSelection(1);
