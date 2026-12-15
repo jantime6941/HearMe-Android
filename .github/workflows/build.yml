@@ -75,6 +75,7 @@ jobs:
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           test -x "$AAPT"
           "$AAPT" dump badging "$APK" > /tmp/voxsila-badging.txt
+          grep -E "^package: name='com[.]voxsila[.]app' " /tmp/voxsila-badging.txt
           grep -Fx "application-label:'VoxSila'" /tmp/voxsila-badging.txt
           grep -E '^application-label' /tmp/voxsila-badging.txt
           if grep -E '^application-label' /tmp/voxsila-badging.txt | grep -F 'HearMe'; then
