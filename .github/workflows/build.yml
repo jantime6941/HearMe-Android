@@ -55,6 +55,17 @@ jobs:
           test -s app/src/main/assets/speech_filters/gtcrn_simple.onnx
           test -s app/src/main/assets/speech_filters/silero_vad.onnx
 
+      - name: Download Audio Tagging Model
+        run: |
+          MODEL=sherpa-onnx-zipformer-small-audio-tagging-2024-04-15
+          curl -fL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models/$MODEL.tar.bz2" -o /tmp/audio-tagging.tar.bz2
+          tar -xjf /tmp/audio-tagging.tar.bz2 -C /tmp
+          mkdir -p app/src/main/assets/audio_tagging
+          cp "/tmp/$MODEL/model.int8.onnx" app/src/main/assets/audio_tagging/
+          cp "/tmp/$MODEL/class_labels_indices.csv" app/src/main/assets/audio_tagging/
+          test -s app/src/main/assets/audio_tagging/model.int8.onnx
+          test -s app/src/main/assets/audio_tagging/class_labels_indices.csv
+
       - name: Check Sherpa Speech Filter API
         run: |
           unzip -p app/libs/sherpa-onnx.aar classes.jar > /tmp/hearme-sherpa-classes.jar
