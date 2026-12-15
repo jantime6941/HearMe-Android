@@ -75,7 +75,7 @@ public class FloatingService extends Service {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,
-            "HearMe - รับเสียง", NotificationManager.IMPORTANCE_LOW));
+            "VoxSila - รับเสียง", NotificationManager.IMPORTANCE_LOW));
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
@@ -153,7 +153,7 @@ public class FloatingService extends Service {
         PendingIntent stopAction = PendingIntent.getService(this, 1, stop,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-            .setContentTitle("HearMe")
+            .setContentTitle("VoxSila")
             .setContentText("กำลังรับเสียงและสร้างซับ")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openApp)
@@ -422,7 +422,7 @@ public class FloatingService extends Service {
             int index = restoredText.lastIndexOf("\n\n");
             return index < 0 ? restoredText : restoredText.substring(index + 2);
         }
-        return listening ? "กำลังรอเสียงพูด..." : "HearMe - ซับหน้าจอลอย";
+        return listening ? "กำลังรอเสียงพูด..." : "VoxSila - ซับหน้าจอลอย";
     }
 
     private void setStatus(String text) { status = text; publish(); }
