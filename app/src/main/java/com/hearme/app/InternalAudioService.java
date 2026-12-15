@@ -362,11 +362,6 @@ public class InternalAudioService extends Service {
                     final LanguageConfig targetCfg = languageConfig;
                     if (!isCurrent(epoch) || !cfg.source.equals(targetCfg.source)) continue;
                     if (!isCurrentLanguage(epoch, targetCfg)) continue;
-                    final String original = text;
-                    main.post(() -> {
-                        if (isCurrentLanguage(epoch, targetCfg) && activeInstance == this)
-                            ConversationStore.speech(original, targetCfg.source, targetCfg.target);
-                    });
                     if (targetCfg.source.equals(targetCfg.target)) {
                         publishCaption(text, epoch, targetCfg);
                     } else {
