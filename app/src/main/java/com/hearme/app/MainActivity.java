@@ -53,12 +53,13 @@ public class MainActivity extends Activity {
     private Button settingsButton;
     private LinearLayout typingPanel;
     private android.widget.EditText replyInput;
-    private TextView replyMessage;
-    private Button keyboardButton;
-    private android.speech.tts.TextToSpeech replyTts;
-    private boolean replyTtsReady, replyTtsFailed, activityDestroyed;
-    private String lastReply = "";
-    private String pendingSpokenReply;
+    private LinearLayout conversationRows;
+    private ScrollView conversationScroll;
+    private Switch conversationTranslation;
+    private Button swapLanguages;
+    private long displayedConversationRevision = -1;
+    private int displayedConversationFont = -1;
+    private boolean displayedTranslations;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -78,7 +79,7 @@ public class MainActivity extends Activity {
     private final Runnable internalUiTask = new Runnable() {
         @Override public void run() {
             refreshButtons();
-            uiHandler.postDelayed(this, InternalAudioService.isCaptureActive() ? 100 : 500);
+            uiHandler.postDelayed(this, 100);
         }
     };
 
@@ -266,10 +267,7 @@ public class MainActivity extends Activity {
         translationSpinner = makeSpinner(languageLabels(""));
         addChoice(options, HearMeText.t("แหล่งเสียง"), audioSourceSpinner);
         addDivider(options);
-        addChoice(options, HearMeText.t("ภาษาเสียง"), languageSpinner);
-        addDivider(options);
-        addChoice(options, HearMeText.t("ภาษาซับ"), translationSpinner);
-        addDivider(options);
+        // The same existing language spinners now live below the composer.
         displaySwitch = new Switch(this);
         displaySwitch.setText(HearMeText.t("แสดงต้นฉบับและคำแปล"));
         displaySwitch.setTextColor(INK);
@@ -280,8 +278,7 @@ public class MainActivity extends Activity {
         displaySwitch.setTrackTintList(new ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{PURPLE, 0xFFC6C0DC}));
-        options.addView(displaySwitch, fullRow(0));
-        addDivider(options);
+        // Preserve the legacy overlay setting internally; conversation has its own switch.
         mainFontSize = Math.max(14, Math.min(42, getSharedPreferences(PREF_UI, MODE_PRIVATE).getInt("main_font", 22)));
         LinearLayout sizeRow = new LinearLayout(this);
         sizeRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -299,7 +296,7 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) {
                 mainFontSize = progress + 14;
                 if (captions != null) captions.setTextSize(mainFontSize);
-                if (replyMessage != null) replyMessage.setTextSize(Math.max(24, mainFontSize));
+                renderConversation();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -360,16 +357,31 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams waveParams = new LinearLayout.LayoutParams(dp(30), dp(30));
         waveParams.setMarginEnd(dp(9));
         transcriptHeader.addView(wave, waveParams);
-        TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
+        TextView transcriptHeading = label(HearMeText.t("การสนทนา"), 17, INK, true);
         transcriptHeader.addView(transcriptHeading, new LinearLayout.LayoutParams(0,-2,1f));
+        conversationTranslation = new Switch(this);
+        conversationTranslation.setContentDescription(HearMeText.t("แสดงต้นฉบับและคำแปล"));
+        conversationTranslation.setChecked(getSharedPreferences(PREF_UI, MODE_PRIVATE).getBoolean("conversation_translation", true));
+        conversationTranslation.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        conversationTranslation.setTrackTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{PURPLE,0xFFC6C0DC}));
+        transcriptHeader.addView(conversationTranslation, new LinearLayout.LayoutParams(-2,dp(44)));
         transcriptCard.addView(transcriptHeader, fullRow(0));
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setFillViewport(true);
-        captions = label(compactTranscript(savedText), mainFontSize, INK, false);
-        captions.setLineSpacing(dp(1), 1.0f);
-        captions.setPadding(dp(8), dp(10), dp(8), dp(10));
-        scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
-        transcriptCard.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        conversationScroll = new ScrollView(this);
+        conversationScroll.setFillViewport(true);
+        conversationRows = new LinearLayout(this);
+        conversationRows.setOrientation(LinearLayout.VERTICAL);
+        conversationRows.setPadding(dp(3),dp(5),dp(3),dp(5));
+        conversationScroll.addView(conversationRows, new ScrollView.LayoutParams(-1,-2));
+        transcriptCard.addView(conversationScroll, new LinearLayout.LayoutParams(-1,0,1f));
+        // Legacy snapshots are retained only for the existing overlay/service logic.
+        captions = label("", mainFontSize, INK, false);
+        conversationTranslation.setOnCheckedChangeListener((v, checked) -> {
+            getSharedPreferences(PREF_UI,MODE_PRIVATE).edit().putBoolean("conversation_translation",checked).apply();
+            if (checked) ConversationStore.retryFailed();
+            renderConversation();
+        });
 
         // Four icon-only controls, including a real keyboard toggle.
         LinearLayout buttonRow = new LinearLayout(this);
@@ -394,18 +406,10 @@ public class MainActivity extends Activity {
         addControl(buttonRow, floatingButton, side);
         addControl(buttonRow, start, center);
         addControl(buttonRow, stop, side);
-        keyboardButton = new IconControl(this, 3);
-        styleIconControl(keyboardButton, HearMeText.t("แป้นพิมพ์"), side, 3);
-        addControl(buttonRow, keyboardButton, side);
         createTypingPanel(layout);
-        keyboardButton.setOnClickListener(v -> setTypingOpen(typingPanel.getVisibility() != View.VISIBLE, true));
-        if (state != null) {
-            replyInput.setText(state.getString("reply_draft", ""));
-            lastReply = state.getString("reply_last", "");
-            updateReplyMessage();
-            if (state.getBoolean("typing_open", false) && options.getVisibility() != View.VISIBLE)
-                setTypingOpen(true, false);
-        }
+        createConversationLanguages(layout);
+        if (state != null) replyInput.setText(state.getString("reply_draft", ""));
+        renderConversation();
         start.setOnClickListener(v -> {
             setSettingsOpen(false);
             if (internalMode()) {
@@ -471,7 +475,11 @@ public class MainActivity extends Activity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 if (syncingLanguageViews || parent.getSelectedItemPosition() != position) return;
                 InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
-                if (cfg == null || shownLanguageConfig != cfg) return;
+                if (cfg == null) {
+                    if (service == null || !service.isListening()) getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt(field,position).apply();
+                    return;
+                }
+                if (shownLanguageConfig != cfg) return;
                 int index = languageIndex("source".equals(field) ? cfg.source : cfg.target, 0);
                 if (position == index) return;
                 if (!InternalAudioService.changeLanguageIndex(field, position)) {
@@ -506,7 +514,7 @@ public class MainActivity extends Activity {
 
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (open && typingPanel != null) setTypingOpen(false, false);
+        if (open && replyInput != null) hideReplyKeyboard();
         if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
@@ -759,25 +767,11 @@ public class MainActivity extends Activity {
 
     private void createTypingPanel(LinearLayout layout) {
         typingPanel = card(Color.WHITE, 0xFFC8BDFF, 20);
-        typingPanel.setPadding(dp(8), dp(5), dp(8), dp(6));
-        // Step 76.1: display only the typed reply inline, never a modal dialog.
-        replyMessage = label("", Math.max(24, mainFontSize), INK, true);
-        replyMessage.setBackground(shape(0xFFF0E9FF, 0xFFD5C9FA, 16));
-        replyMessage.setPadding(dp(12), dp(8), dp(12), dp(8));
-        replyMessage.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        replyMessage.setMaxLines(3);
-        replyMessage.setHorizontallyScrolling(false);
-        replyMessage.setVerticalScrollBarEnabled(true);
-        replyMessage.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        replyMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        replyMessage.setVisibility(View.GONE);
-        LinearLayout.LayoutParams replyParams = new LinearLayout.LayoutParams(-1, -2);
-        replyParams.bottomMargin = dp(6);
-        typingPanel.addView(replyMessage, replyParams);
+        typingPanel.setPadding(dp(4),dp(3),dp(4),dp(3));
         LinearLayout entry = new LinearLayout(this);
         entry.setOrientation(LinearLayout.HORIZONTAL);
         entry.setGravity(Gravity.CENTER_VERTICAL);
-        entry.setBackground(shape(Color.WHITE, 0xFFAD83F5, 20));
+        entry.setBackground(shape(Color.WHITE,0xFFAD83F5,20));
         replyInput = new android.widget.EditText(this);
         replyInput.setTextColor(INK);
         replyInput.setHintTextColor(0xFF77718E);
@@ -785,56 +779,104 @@ public class MainActivity extends Activity {
         replyInput.setHint(HearMeText.t("พิมพ์ข้อความที่นี่"));
         replyInput.setContentDescription(HearMeText.t("พิมพ์ข้อความที่นี่"));
         replyInput.setBackgroundColor(Color.TRANSPARENT);
-        replyInput.setPadding(dp(12), dp(6), dp(5), dp(6));
+        replyInput.setPadding(dp(12),dp(6),dp(5),dp(6));
         replyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         replyInput.setMinLines(1);
         replyInput.setMaxLines(3);
         replyInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
-        entry.addView(replyInput, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button send = replyAction(HearMeText.t("ส่ง"), true);
+        entry.addView(replyInput,new LinearLayout.LayoutParams(0,-2,1f));
+        Button send = replyAction("➤", true);
         send.setContentDescription(HearMeText.t("ส่ง"));
-        entry.addView(send, new LinearLayout.LayoutParams(-2, dp(48)));
-        typingPanel.addView(entry, fullRow(0));
-
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button speak = replyAction(HearMeText.t("พูด"), false);
-        Button clear = replyAction(HearMeText.t("ล้างข้อความ"), false);
-        actions.addView(speak, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        clearParams.setMarginStart(dp(6));
-        actions.addView(clear, clearParams);
-        typingPanel.addView(actions, fullRow(4));
-        typingPanel.setVisibility(View.GONE);
-        layout.addView(typingPanel, fullRow(2));
-
+        send.setTextSize(23);
+        entry.addView(send,new LinearLayout.LayoutParams(dp(50),dp(48)));
+        typingPanel.addView(entry,fullRow(0));
+        layout.addView(typingPanel,fullRow(2));
         send.setOnClickListener(v -> {
-            String text = replyInput.getText().toString().trim();
+            String text=replyInput.getText().toString().trim();
             if (text.isEmpty()) return;
-            lastReply = text;
+            String speech=LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0];
+            String reading=LANGUAGES[safeIndex(translationSpinner.getSelectedItemPosition())][0];
+            // Reply goes from the reader's language back to the speaker's.
+            String from=reading,to=speech;
+            // For the Thai/English pair, either script can be typed directly.
+            if (("th".equals(speech) && "en".equals(reading)) || ("en".equals(speech) && "th".equals(reading))) {
+                if (text.matches("(?s).*[ก-๙].*")) { from="th";to="en"; }
+                else if (text.matches("(?s).*[A-Za-z].*")) { from="en";to="th"; }
+            }
+            ConversationStore.typed(text,from,to);
             replyInput.setText("");
-            hideReplyKeyboard();
-            updateReplyMessage();
-        });
-        speak.setOnClickListener(v -> {
-            String text = replyInput.getText().toString().trim();
-            if (text.isEmpty()) text = lastReply;
-            if (!text.isEmpty()) speakReply(text);
-        });
-        clear.setOnClickListener(v -> {
-            replyInput.setText("");
-            lastReply = "";
-            updateReplyMessage();
-            pendingSpokenReply = null;
-            if (replyTts != null) replyTts.stop();
+            renderConversation();
         });
     }
 
-    private void updateReplyMessage() {
-        if (replyMessage == null) return;
-        replyMessage.setText(lastReply);
-        replyMessage.scrollTo(0, 0);
-        replyMessage.setVisibility(lastReply.isEmpty() ? View.GONE : View.VISIBLE);
+    private void createConversationLanguages(LinearLayout layout) {
+        LinearLayout row=card(0xFFFCFAFF,0xFFC8BDFF,20);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(5),dp(2),dp(5),dp(2));
+        languageSpinner.setContentDescription(HearMeText.t("ภาษาเสียง"));
+        translationSpinner.setContentDescription(HearMeText.t("ภาษาซับ"));
+        row.addView(languageSpinner,new LinearLayout.LayoutParams(0,dp(48),1f));
+        swapLanguages=replyAction("⇄",false);
+        swapLanguages.setTextSize(24);
+        swapLanguages.setContentDescription(HearMeText.t("สลับภาษา"));
+        row.addView(swapLanguages,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        row.addView(translationSpinner,new LinearLayout.LayoutParams(0,dp(48),1f));
+        layout.addView(row,fullRow(5));
+        swapLanguages.setOnClickListener(v -> {
+            int from=safeIndex(languageSpinner.getSelectedItemPosition());
+            int to=safeIndex(translationSpinner.getSelectedItemPosition());
+            if (from==to) return;
+            InternalAudioService.LanguageConfig cfg=InternalAudioService.getLanguageConfig();
+            if (cfg!=null) {
+                if (InternalAudioService.changeLanguages(LANGUAGES[to][0],LANGUAGES[from][0],false)) syncLiveLanguages();
+                else showStatusMessage(HearMeText.t("ภาษานี้ยังไม่รองรับ"));
+            } else {
+                languageSpinner.setSelection(to); translationSpinner.setSelection(from);
+                getSharedPreferences("world_languages",MODE_PRIVATE).edit().putInt("source",to).putInt("target",from).apply();
+            }
+        });
+    }
+
+    private void renderConversation() {
+        if (conversationRows==null || conversationTranslation==null) return;
+        boolean show=conversationTranslation.isChecked();
+        long rev=ConversationStore.revision();
+        if (displayedConversationRevision==rev && displayedConversationFont==mainFontSize && displayedTranslations==show) return;
+        displayedConversationRevision=rev;
+        displayedConversationFont=mainFontSize;
+        displayedTranslations=show;
+        boolean bottom=conversationRows.getHeight()-conversationScroll.getHeight()-conversationScroll.getScrollY()<dp(100);
+        int oldY=conversationScroll.getScrollY();
+        conversationRows.removeAllViews();
+        for (ConversationStore.Message item:ConversationStore.snapshot()) {
+            LinearLayout bubble=new LinearLayout(this);
+            bubble.setOrientation(LinearLayout.VERTICAL);
+            bubble.setBackground(shape(item.typed?0xFFDDF1FC:0xFFF0E9FF,item.typed?0xFFDDF1FC:0xFFF0E9FF,16));
+            bubble.setPadding(dp(11),dp(7),dp(11),dp(8));
+            TextView original=label(item.original,mainFontSize,INK,false);
+            original.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+            original.setLineSpacing(dp(1),1f);
+            bubble.addView(original,fullRow(0));
+            if (show && item.translation!=null && !item.translation.isEmpty()) {
+                TextView translated=label(item.translation,Math.max(14,mainFontSize-3),0xFF4D466D,false);
+                translated.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+                translated.setLineSpacing(dp(1),1f);
+                bubble.addView(translated,fullRow(3));
+            } else if (show && !item.state.isEmpty()) {
+                String note="pending".equals(item.state) ? "กำลังแปล…"
+                        : "download".equals(item.state) ? "ดาวน์โหลดภาษาไม่ได้ — เชื่อมต่อเน็ตแล้วเปิดแปลใหม่"
+                        : "unsupported".equals(item.state) ? "ภาษานี้ยังไม่รองรับ"
+                        : "ยังไม่มีคำแปล";
+                TextView detail=label(HearMeText.t(note),12,0xFF675D86,false);
+                bubble.addView(detail,fullRow(3));
+            }
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+            params.bottomMargin=dp(6);
+            conversationRows.addView(bubble,params);
+        }
+        // Never steal focus from the keyboard as new speech arrives.
+        conversationScroll.post(() -> conversationScroll.scrollTo(0,bottom?conversationRows.getHeight():oldY));
     }
 
     private Button replyAction(String text, boolean primary) {
@@ -859,76 +901,6 @@ public class MainActivity extends Activity {
         android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
         if (ime != null) ime.hideSoftInputFromWindow(replyInput.getWindowToken(), 0);
         replyInput.clearFocus();
-    }
-
-    private void setTypingOpen(boolean open, boolean showKeyboard) {
-        if (typingPanel == null) return;
-        if (open && options.getVisibility() == View.VISIBLE) setSettingsOpen(false);
-        typingPanel.setVisibility(open ? View.VISIBLE : View.GONE);
-        keyboardButton.setSelected(open);
-        keyboardButton.setAlpha(open ? 0.78f : 1f);
-        keyboardButton.setContentDescription(HearMeText.t(open ? "ปิดแป้นพิมพ์" : "แป้นพิมพ์"));
-        if (!open) hideReplyKeyboard();
-        else if (showKeyboard) {
-            replyInput.requestFocus();
-            replyInput.post(() -> {
-                if (typingPanel.getVisibility() != View.VISIBLE || !replyInput.hasFocus()) return;
-                android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
-                if (ime != null) ime.showSoftInput(replyInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-            });
-        }
-    }
-
-    private void speakReply(String text) {
-        if (text.trim().isEmpty()) return;
-        if (service != null && service.isListening()) {
-            // Avoid feeding the synthesized reply back into the live microphone.
-            showStatusMessage(HearMeText.t("กรุณาหยุดไมโครโฟนก่อนให้แอปพูด"));
-            return;
-        }
-        if (replyTtsFailed) {
-            showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
-            return;
-        }
-        if (replyTts == null) {
-            pendingSpokenReply = text;
-            replyTts = new android.speech.tts.TextToSpeech(this, result -> uiHandler.post(() -> {
-                if (activityDestroyed) return;
-                replyTtsReady = result == android.speech.tts.TextToSpeech.SUCCESS;
-                replyTtsFailed = !replyTtsReady;
-                String pending = pendingSpokenReply;
-                pendingSpokenReply = null;
-                if (replyTtsReady && pending != null) speakReply(pending);
-                else if (replyTtsFailed && pending != null) showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
-            }));
-            return;
-        }
-        if (!replyTtsReady) { pendingSpokenReply = text; return; }
-        // Use the selected speech language and a locally installed voice only.
-        java.util.Locale locale = java.util.Locale.forLanguageTag(LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][1]);
-        try {
-            java.util.Set<android.speech.tts.Voice> voices = replyTts.getVoices();
-            android.speech.tts.Voice chosen = null;
-            if (voices != null) for (android.speech.tts.Voice voice : voices) {
-                if (voice.isNetworkConnectionRequired()
-                        || (voice.getFeatures() != null && voice.getFeatures().contains(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
-                        || !voice.getLocale().getLanguage().equals(locale.getLanguage())) continue;
-                if (chosen == null || voice.getLocale().equals(locale)) chosen = voice;
-                if (voice.getLocale().equals(locale)) break;
-            }
-            if (chosen == null || replyTts.setVoice(chosen) != android.speech.tts.TextToSpeech.SUCCESS) {
-                showStatusMessage(HearMeText.t("กรุณาติดตั้งเสียงอ่านภาษานี้ในโทรศัพท์"));
-                return;
-            }
-            replyTts.setAudioAttributes(new android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
-            if (replyTts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null,
-                    "voxsila-reply-" + android.os.SystemClock.elapsedRealtime()) == android.speech.tts.TextToSpeech.ERROR)
-                showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
-        } catch (RuntimeException error) {
-            showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
-        }
     }
 
     private void addControl(LinearLayout row, Button button, int size) {
@@ -1112,6 +1084,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshButtons() {
+        renderConversation();
         boolean connected = service != null;
         boolean listening = connected && service.isListening();
         boolean internalActive = InternalAudioService.isCaptureActive();
@@ -1134,6 +1107,7 @@ public class MainActivity extends Activity {
                 languageSpinner.setEnabled(false);
                 translationSpinner.setEnabled(false);
                 displaySwitch.setEnabled(false);
+                if (swapLanguages != null) swapLanguages.setEnabled(false);
                 return;
             }
             switchingToMicrophone = false;
@@ -1179,6 +1153,7 @@ public class MainActivity extends Activity {
         boolean liveLanguage = internalActive && InternalAudioService.getLanguageConfig() != null;
         languageSpinner.setEnabled(idle || liveLanguage);
         translationSpinner.setEnabled(idle || liveLanguage);
+        if (swapLanguages != null) swapLanguages.setEnabled(idle || liveLanguage);
         displaySwitch.setVisibility(internal ? View.GONE : View.VISIBLE);
         displaySwitch.setEnabled(!internal && idle);
         if (pendingField != null && connected) {
@@ -1360,8 +1335,6 @@ public class MainActivity extends Activity {
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
         if (replyInput != null) outState.putString("reply_draft", replyInput.getText().toString());
-        outState.putString("reply_last", lastReply);
-        outState.putBoolean("typing_open", typingPanel != null && typingPanel.getVisibility() == View.VISIBLE);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
         outState.putBoolean("switching_to_mic", switchingToMicrophone);
         outState.putBoolean("internal_pending", internalRequestPending);
@@ -1377,8 +1350,6 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        activityDestroyed = true;
-        if (replyTts != null) { replyTts.stop(); replyTts.shutdown(); replyTts = null; }
         if (service != null) service.clearListener(listener);
         if (bound) { unbindService(connection); bound = false; }
         service = null;
@@ -1411,6 +1382,9 @@ final class HearMeText {
         putExtra("พูด", "Đọc to", "Bacakan", "Baca kuat", "Leer", "Lire", "Vorlesen", "Ler", "Озвучить", "Leggi", "Seslendir", "Voorlezen", "Odczytaj", "Озвучити", "قراءة", "पढ़ें", "পড়ে শোনান", "Basahin", "Läs upp", "படித்துக் காட்டு", "پڑھیں");
         putExtra("ล้างข้อความ", "Xóa tin nhắn", "Hapus pesan", "Padam mesej", "Borrar", "Effacer", "Löschen", "Limpar", "Очистить", "Cancella", "Temizle", "Wissen", "Wyczyść", "Очистити", "مسح الرسالة", "मिटाएँ", "মুছুন", "Burahin", "Rensa", "அழி", "صاف کریں");
         putExtra("ข้อความของคุณ", "Tin nhắn của bạn", "Pesan Anda", "Mesej anda", "Tu mensaje", "Votre message", "Deine Nachricht", "Sua mensagem", "Ваше сообщение", "Il tuo messaggio", "Mesajınız", "Je bericht", "Twoja wiadomość", "Ваше повідомлення", "رسالتك", "आपका संदेश", "আপনার বার্তা", "Iyong mensahe", "Ditt meddelande", "உங்கள் செய்தி", "آپ کا پیغام");
+        put("การสนทนา", "Conversation", "会話", "대화", "对话");
+        put("สลับภาษา", "Swap languages", "言語を切り替える", "언어 바꾸기", "交换语言");
+        put("ดาวน์โหลดภาษาไม่ได้ — เชื่อมต่อเน็ตแล้วเปิดแปลใหม่", "Language download failed — connect and enable translation again", "言語のダウンロードに失敗しました", "언어 다운로드 실패", "语言下载失败");
         putExtra("ภาษาแอป", "Ngôn ngữ ứng dụng", "Bahasa aplikasi", "Bahasa aplikasi", "Idioma de la aplicación", "Langue de l’application", "App-Sprache", "Idioma do aplicativo", "Язык приложения", "Lingua dell’app", "Uygulama dili", "App-taal", "Język aplikacji", "Мова застосунку", "لغة التطبيق", "ऐप की भाषा", "অ্যাপের ভাষা", "Wika ng app", "Appspråk", "செயலி மொழி", "ایپ کی زبان");
         putExtra("ตามภาษาของเครื่อง", "Theo hệ thống", "Ikuti sistem", "Ikut sistem", "Predeterminado del sistema", "Langue du système", "Systemsprache", "Idioma do sistema", "Язык системы", "Lingua di sistema", "Sistem dili", "Systeemtaal", "Język systemu", "Мова системи", "لغة النظام", "सिस्टम की भाषा", "সিস্টেমের ভাষা", "Wika ng system", "Systemspråk", "சாதன மொழி", "سسٹم کی زبان");
         putExtra("ตัวช่วยสื่อสารสำหรับทุกคน", "Giao tiếp cho mọi người", "Komunikasi untuk semua", "Komunikasi untuk semua", "Comunicación para todos", "Communication pour tous", "Kommunikation für alle", "Comunicação para todos", "Общение для всех", "Comunicazione per tutti", "Herkes için iletişim", "Communicatie voor iedereen", "Komunikacja dla wszystkich", "Спілкування для всіх", "التواصل للجميع", "सभी के लिए संवाद", "সবার জন্য যোগাযোগ", "Komunikasyon para sa lahat", "Kommunikation för alla", "அனைவருக்கும் தொடர்பு", "سب کے لیے رابطہ");
