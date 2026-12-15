@@ -162,11 +162,17 @@ public class MainActivity extends Activity {
     private Button start, stop, floatingButton;
     private String savedText = "";
 
+    // Compact only the displayed transcript; keep original microphone history
+    // separators for restoring the last bilingual caption in the floating window.
+    private static String compactTranscript(String text) {
+        return text.replaceAll("\\n{2,}", "\n");
+    }
+
     private final FloatingService.Listener listener = (text, message, listening) -> {
         starting = false;
         savedText = text;
         String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
-            : "") : text;
+            : "") : compactTranscript(text);
         if (!internalMode() || listening) {
             if (!visible.contentEquals(captions.getText())) {
                 captions.setText(visible);
@@ -361,8 +367,8 @@ public class MainActivity extends Activity {
         transcriptCard.addView(transcriptHeader, fullRow(0));
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
-        captions = label(savedText, mainFontSize, INK, false);
-        captions.setLineSpacing(dp(4), 1.08f);
+        captions = label(compactTranscript(savedText), mainFontSize, INK, false);
+        captions.setLineSpacing(dp(1), 1.0f);
         captions.setPadding(dp(8), dp(10), dp(8), dp(10));
         scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
         transcriptCard.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
