@@ -312,7 +312,7 @@ public class FloatingWindowManager {
             context.startActivity(intent);
             hide();
         } catch (RuntimeException e) {
-            Toast.makeText(context,HearMeText.t("กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา"),Toast.LENGTH_SHORT).show();
+            Toast.makeText(context,HearMeText.t("กรุณาเปิด VoxSila เพื่อเปลี่ยนภาษา"),Toast.LENGTH_SHORT).show();
         }
     }
     private void buildSettings() {
