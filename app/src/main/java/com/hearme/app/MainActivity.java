@@ -144,9 +144,23 @@ public class MainActivity extends Activity {
     private String[] languageLabels(String prefix) {
         String[] labels = new String[LANGUAGES.length];
         for (int i = 0; i < labels.length; i++) {
-            labels[i] = prefix + HearMeText.languageName(LANGUAGES[i]);
+            labels[i] = prefix + withLanguageFlag(LANGUAGES[i][1], HearMeText.languageName(LANGUAGES[i]));
         }
         return labels;
+    }
+
+    // Step 79: display-only flag from the existing recognition locale.
+    // Languages without a country (e.g. Esperanto) use a globe.
+    private static String withLanguageFlag(String locale, String name) {
+        String region = java.util.Locale.forLanguageTag(locale).getCountry();
+        String flag = "🌐";
+        if (region.length() == 2 && region.charAt(0) >= 'A' && region.charAt(0) <= 'Z'
+                && region.charAt(1) >= 'A' && region.charAt(1) <= 'Z') {
+            flag = new String(Character.toChars(0x1F1E6 + region.charAt(0) - 'A'))
+                    + new String(Character.toChars(0x1F1E6 + region.charAt(1) - 'A'));
+        }
+        // Keep the flag at the start even for Arabic, Hebrew and Urdu.
+        return "\u200E" + flag + "\u00A0 " + name;
     }
 
     private int languageIndex(String code, int column) {
@@ -618,9 +632,22 @@ public class MainActivity extends Activity {
     // UI language is independent of speech recognition and translation languages.
     private static final String[] APP_LANGUAGE_CODES = {"auto", "th", "en", "ja", "ko", "zh", "vi", "id", "ms", "es", "fr", "de", "pt", "ru", "it", "tr", "nl", "pl", "uk", "ar", "hi", "bn", "tl", "sv", "ta", "ur"};
     private String[] appLanguageLabels() {
-        return new String[]{HearMeText.t("ตามภาษาของเครื่อง"), "ไทย", "English", "日本語", "한국어", "简体中文",
+        String[] labels = new String[]{HearMeText.t("ตามภาษาของเครื่อง"), "ไทย", "English", "日本語", "한국어", "简体中文",
                 "Tiếng Việt", "Bahasa Indonesia", "Bahasa Melayu", "Español", "Français", "Deutsch", "Português", "Русский",
                 "Italiano", "Türkçe", "Nederlands", "Polski", "Українська", "العربية", "हिन्दी", "বাংলা", "Filipino", "Svenska", "தமிழ்", "اردو"};
+        for (int i = 0; i < labels.length; i++) {
+            String locale = "";
+            if (i > 0) {
+                for (String[] item : LANGUAGES) {
+                    if (item[0].equals(APP_LANGUAGE_CODES[i])) {
+                        locale = item[1];
+                        break;
+                    }
+                }
+            }
+            labels[i] = withLanguageFlag(locale, labels[i]);
+        }
+        return labels;
     }
 
     // Keep the list's visual alignment consistent even for Arabic and Urdu.
