@@ -59,7 +59,10 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
-    private static final int CHUNK_SIZE = ASR_RATE * 2;
+    // Step 75: Thai Zipformer uses a shorter capture window; keep Whisper at 2 s
+    // until device measurements establish whether shorter windows are sustainable.
+    private static final int THAI_CHUNK_SIZE = ASR_RATE * 14 / 10;
+    private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
     private volatile int captureEpoch;
@@ -560,18 +563,21 @@ public class InternalAudioService extends Service {
         private static final int FRAME = ASR_RATE / 50;
         private static final int PRE_ROLL = 15; // 300 ms
         private static final int START_FRAMES = 3; // 60 ms
-        private static final int END_FRAMES = 15; // 300 ms
+        private static final int END_FRAMES = 12; // 240 ms
         private static final int MIN_ACTIVE = 12; // 240 ms total activity
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
         private final java.util.function.Consumer<float[]> output;
         private final ArrayDeque<float[]> pre = new ArrayDeque<>();
-        private final float[] segment = new float[CHUNK_SIZE];
+        private final float[] segment;
         private float[] frame = new float[FRAME];
         private int frameAt, segmentAt, consecutive, activeFrames, silentFrames;
         private double energy;
         private boolean started;
 
-        SpeechSegmenter(java.util.function.Consumer<float[]> output) {
+        SpeechSegmenter(int maxSamples, java.util.function.Consumer<float[]> output) {
+            if (maxSamples % FRAME != 0 || maxSamples < PRE_ROLL * FRAME + FRAME)
+                throw new IllegalArgumentException("Invalid segment length");
+            this.segment = new float[maxSamples];
             this.output = output;
         }
 
@@ -609,8 +615,10 @@ public class InternalAudioService extends Service {
                 silentFrames++;
             }
             if (silentFrames >= END_FRAMES || segmentAt == segment.length) {
-                // Keep a short tail so the last syllable is not clipped.
-                int end = segmentAt - Math.max(0, silentFrames - 10) * FRAME;
+                // At the hard limit, keep collecting the next frame without
+                // triggering a new onset gate or reusing already decoded audio.
+                boolean continuous = segmentAt == segment.length && silentFrames < END_FRAMES;
+                int end = continuous ? segmentAt : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
                 if (activeFrames >= MIN_ACTIVE && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end));
                 }
@@ -618,7 +626,7 @@ public class InternalAudioService extends Service {
                 consecutive = 0;
                 activeFrames = 0;
                 silentFrames = 0;
-                started = false;
+                started = continuous;
             }
         }
 
@@ -693,7 +701,11 @@ public class InternalAudioService extends Service {
                         throw new IllegalStateException("Recording did not start");
                     recording = true;
                 }
-                if (segmenter == null) segmenter = new SpeechSegmenter(audio -> enqueue(audio, epoch));
+                if (segmenter == null) {
+                    int maxSamples = "th".equals(languageConfig.source)
+                            ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
+                    segmenter = new SpeechSegmenter(maxSamples, audio -> enqueue(audio, epoch));
+                }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
                 if (!isCurrent(epoch)) continue;
