@@ -37,6 +37,9 @@ public class FloatingService extends Service {
     private static final String CHANNEL = "hearme_microphone";
     private static final int NOTIFICATION_ID = 1001;
     private static final int MAX_ENTRIES = 200;
+    // Step 75: reduce the app-imposed gap between recognizer sessions.
+    private static final long NEXT_SPEECH_DELAY_MS = 50;
+    private static final long NORMAL_RETRY_DELAY_MS = 150;
 
     public interface Listener {
         void onUpdate(String text, String status, boolean listening);
@@ -311,7 +314,7 @@ public class FloatingService extends Service {
                 }
                 if (!normal) resetRecognizer();
                 setStatus("กำลังเริ่มฟังใหม่ (รหัส " + error + ")");
-                scheduleRestart(normal ? 500 : Math.min(5000, 1000L * consecutiveErrors));
+                scheduleRestart(normal ? NORMAL_RETRY_DELAY_MS : Math.min(5000, 1000L * consecutiveErrors));
             }
             @Override public void onResults(Bundle results) {
                 if (!valid()) return;
@@ -323,7 +326,7 @@ public class FloatingService extends Service {
                 addEntry(text, text.equals(partial) ? partialTranslation : "", provisional);
                 clearPartial();
                 setStatus("กำลังฟังต่อ...");
-                scheduleRestart(300);
+                scheduleRestart(NEXT_SPEECH_DELAY_MS);
             }
             @Override public void onPartialResults(Bundle results) {
                 if (!valid()) return;
@@ -332,8 +335,8 @@ public class FloatingService extends Service {
                 partial = text;
                 partialTranslation = "";
                 partialId++;
-                translatePartial();
                 setStatus("🎤 กำลังรับซับระหว่างพูด");
+                translatePartial();
             }
             @Override public void onEvent(int eventType, Bundle params) {}
         });
