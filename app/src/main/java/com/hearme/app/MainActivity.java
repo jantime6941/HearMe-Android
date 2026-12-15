@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private android.speech.tts.TextToSpeech replyTts;
     private boolean replyTtsReady, replyTtsFailed, activityDestroyed;
     private String lastReply = "";
+    private String pendingSpokenReply;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -817,6 +818,7 @@ public class MainActivity extends Activity {
         clear.setOnClickListener(v -> {
             replyInput.setText("");
             lastReply = "";
+            pendingSpokenReply = null;
             if (replyTts != null) replyTts.stop();
         });
     }
@@ -850,6 +852,7 @@ public class MainActivity extends Activity {
         if (open && options.getVisibility() == View.VISIBLE) setSettingsOpen(false);
         typingPanel.setVisibility(open ? View.VISIBLE : View.GONE);
         keyboardButton.setSelected(open);
+        keyboardButton.setAlpha(open ? 0.78f : 1f);
         keyboardButton.setContentDescription(HearMeText.t(open ? "ปิดแป้นพิมพ์" : "แป้นพิมพ์"));
         if (!open) hideReplyKeyboard();
         else if (showKeyboard) {
@@ -874,16 +877,19 @@ public class MainActivity extends Activity {
             return;
         }
         if (replyTts == null) {
+            pendingSpokenReply = text;
             replyTts = new android.speech.tts.TextToSpeech(this, result -> uiHandler.post(() -> {
                 if (activityDestroyed) return;
                 replyTtsReady = result == android.speech.tts.TextToSpeech.SUCCESS;
                 replyTtsFailed = !replyTtsReady;
-                if (replyTtsReady) speakReply(text);
-                else showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
+                String pending = pendingSpokenReply;
+                pendingSpokenReply = null;
+                if (replyTtsReady && pending != null) speakReply(pending);
+                else if (replyTtsFailed && pending != null) showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
             }));
             return;
         }
-        if (!replyTtsReady) return;
+        if (!replyTtsReady) { pendingSpokenReply = text; return; }
         // Use the selected speech language and a locally installed voice only.
         java.util.Locale locale = java.util.Locale.forLanguageTag(LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][1]);
         try {
@@ -891,7 +897,7 @@ public class MainActivity extends Activity {
             android.speech.tts.Voice chosen = null;
             if (voices != null) for (android.speech.tts.Voice voice : voices) {
                 if (voice.isNetworkConnectionRequired()
-                        || voice.getFeatures().contains(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                        || (voice.getFeatures() != null && voice.getFeatures().contains(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
                         || !voice.getLocale().getLanguage().equals(locale.getLanguage())) continue;
                 if (chosen == null || voice.getLocale().equals(locale)) chosen = voice;
                 if (voice.getLocale().equals(locale)) break;
@@ -1384,6 +1390,13 @@ final class HearMeText {
         put("กรุณาหยุดไมโครโฟนก่อนให้แอปพูด", "Stop the microphone before speaking.", "読み上げる前にマイクを停止してください。", "읽기 전에 마이크를 중지하세요.", "朗读前请停止麦克风。");
         put("ระบบอ่านออกเสียงไม่พร้อม", "Text-to-speech is unavailable.", "読み上げ機能を利用できません。", "음성 읽기를 사용할 수 없습니다.", "语音朗读不可用。");
         put("กรุณาติดตั้งเสียงอ่านภาษานี้ในโทรศัพท์", "Install an offline voice for this language on your phone.", "この言語のオフライン音声をインストールしてください。", "이 언어의 오프라인 음성을 설치하세요.", "请在手机上安装该语言的离线语音。");
+        putExtra("แป้นพิมพ์", "Bàn phím", "Papan ketik", "Papan kekunci", "Teclado", "Clavier", "Tastatur", "Teclado", "Клавиатура", "Tastiera", "Klavye", "Toetsenbord", "Klawiatura", "Клавіатура", "لوحة المفاتيح", "कीबोर्ड", "কিবোর্ড", "Keyboard", "Tangentbord", "விசைப்பலகை", "کی بورڈ");
+        putExtra("ปิดแป้นพิมพ์", "Đóng bàn phím", "Tutup papan ketik", "Tutup papan kekunci", "Cerrar teclado", "Fermer le clavier", "Tastatur schließen", "Fechar teclado", "Закрыть клавиатуру", "Chiudi tastiera", "Klavyeyi kapat", "Toetsenbord sluiten", "Zamknij klawiaturę", "Закрити клавіатуру", "إغلاق لوحة المفاتيح", "कीबोर्ड बंद करें", "কিবোর্ড বন্ধ করুন", "Isara ang keyboard", "Stäng tangentbordet", "விசைப்பலகையை மூடு", "کی بورڈ بند کریں");
+        putExtra("พิมพ์ข้อความที่นี่", "Nhập tin nhắn", "Ketik pesan", "Taip mesej", "Escribe un mensaje", "Écrire un message", "Nachricht eingeben", "Digite uma mensagem", "Введите сообщение", "Scrivi un messaggio", "Mesaj yaz", "Typ een bericht", "Wpisz wiadomość", "Введіть повідомлення", "اكتب رسالة", "संदेश लिखें", "বার্তা লিখুন", "Mag-type ng mensahe", "Skriv ett meddelande", "செய்தியை உள்ளிடவும்", "پیغام لکھیں");
+        putExtra("ส่ง", "Gửi", "Kirim", "Hantar", "Enviar", "Envoyer", "Senden", "Enviar", "Отправить", "Invia", "Gönder", "Versturen", "Wyślij", "Надіслати", "إرسال", "भेजें", "পাঠান", "Ipadala", "Skicka", "அனுப்பு", "بھیجیں");
+        putExtra("พูด", "Đọc to", "Bacakan", "Baca kuat", "Leer", "Lire", "Vorlesen", "Ler", "Озвучить", "Leggi", "Seslendir", "Voorlezen", "Odczytaj", "Озвучити", "قراءة", "पढ़ें", "পড়ে শোনান", "Basahin", "Läs upp", "படித்துக் காட்டு", "پڑھیں");
+        putExtra("ล้างข้อความ", "Xóa tin nhắn", "Hapus pesan", "Padam mesej", "Borrar", "Effacer", "Löschen", "Limpar", "Очистить", "Cancella", "Temizle", "Wissen", "Wyczyść", "Очистити", "مسح الرسالة", "मिटाएँ", "মুছুন", "Burahin", "Rensa", "அழி", "صاف کریں");
+        putExtra("ข้อความของคุณ", "Tin nhắn của bạn", "Pesan Anda", "Mesej anda", "Tu mensaje", "Votre message", "Deine Nachricht", "Sua mensagem", "Ваше сообщение", "Il tuo messaggio", "Mesajınız", "Je bericht", "Twoja wiadomość", "Ваше повідомлення", "رسالتك", "आपका संदेश", "আপনার বার্তা", "Iyong mensahe", "Ditt meddelande", "உங்கள் செய்தி", "آپ کا پیغام");
         putExtra("ภาษาแอป", "Ngôn ngữ ứng dụng", "Bahasa aplikasi", "Bahasa aplikasi", "Idioma de la aplicación", "Langue de l’application", "App-Sprache", "Idioma do aplicativo", "Язык приложения", "Lingua dell’app", "Uygulama dili", "App-taal", "Język aplikacji", "Мова застосунку", "لغة التطبيق", "ऐप की भाषा", "অ্যাপের ভাষা", "Wika ng app", "Appspråk", "செயலி மொழி", "ایپ کی زبان");
         putExtra("ตามภาษาของเครื่อง", "Theo hệ thống", "Ikuti sistem", "Ikut sistem", "Predeterminado del sistema", "Langue du système", "Systemsprache", "Idioma do sistema", "Язык системы", "Lingua di sistema", "Sistem dili", "Systeemtaal", "Język systemu", "Мова системи", "لغة النظام", "सिस्टम की भाषा", "সিস্টেমের ভাষা", "Wika ng system", "Systemspråk", "சாதன மொழி", "سسٹم کی زبان");
         putExtra("ตัวช่วยสื่อสารสำหรับทุกคน", "Giao tiếp cho mọi người", "Komunikasi untuk semua", "Komunikasi untuk semua", "Comunicación para todos", "Communication pour tous", "Kommunikation für alle", "Comunicação para todos", "Общение для всех", "Comunicazione per tutti", "Herkes için iletişim", "Communicatie voor iedereen", "Komunikacja dla wszystkich", "Спілкування для всіх", "التواصل للجميع", "सभी के लिए संवाद", "সবার জন্য যোগাযোগ", "Komunikasyon para sa lahat", "Kommunikation för alla", "அனைவருக்கும் தொடர்பு", "سب کے لیے رابطہ");
