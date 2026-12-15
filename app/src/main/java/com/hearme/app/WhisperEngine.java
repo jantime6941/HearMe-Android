@@ -8,11 +8,17 @@ public class WhisperEngine {
     private OfflineRecognizer recognizer;
 
     public WhisperEngine(Context context, String language) {
+        this(context, language, false);
+    }
+
+    // Step 75.3: the existing multilingual Whisper Small assets can serve
+    // as a second opinion for suspicious standalone Thai recognition results.
+    public WhisperEngine(Context context, String language, boolean forceWhisper) {
 
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
-        if ("th".equals(language)) {
+        if ("th".equals(language) && !forceWhisper) {
 
             OfflineTransducerModelConfig thai =
                     new OfflineTransducerModelConfig();
