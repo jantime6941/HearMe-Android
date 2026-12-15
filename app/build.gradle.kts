@@ -7,7 +7,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.hearme.app"
+        applicationId = "com.voxsila.app"
         minSdk = 29
         targetSdk = 35
         versionCode = 2
