@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -243,12 +243,6 @@ public class MainActivity extends Activity {
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
         layout.addView(options, fullRow(12));
         addAppLanguageChoice(options);
-        addDivider(options);
-        Button guideButton = new Button(this);
-        guideButton.setAllCaps(false);
-        guideButton.setText(HearMeText.t("วิธีใช้งาน"));
-        guideButton.setOnClickListener(v -> showUsageGuide());
-        options.addView(guideButton, fullRow(0));
         addDivider(options);
         audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
         languageSpinner = makeSpinner(languageLabels(""));
