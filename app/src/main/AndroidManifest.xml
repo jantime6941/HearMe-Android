@@ -13,8 +13,9 @@
     </intent>
 </queries>
     <application
-        android:label="HearMe"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:label="VoxSila"
+        android:icon="@drawable/voxsila_icon"
+        android:theme="@style/VoxSilaTheme">
 
         <activity
             android:name=".MainActivity"
