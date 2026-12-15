@@ -263,11 +263,13 @@ public class InternalAudioService extends Service {
         WhisperEngine verifier = null;
         boolean verifierUnavailable = false;
         SpeechFilters filters = null;
+        MusicGate musicGate = null;
         String engineSource = null;
         LanguageConfig failedConfig = null;
         try {
             filters = new SpeechFilters(this);
-            filterStatus = filters.status();
+            musicGate = new MusicGate(this);
+            filterStatus = filters.status() + " | " + musicGate.status;
             while (running) {
                 AudioChunk chunk = chunks.poll(250, TimeUnit.MILLISECONDS);
                 if (chunk == null) continue;
@@ -305,6 +307,18 @@ public class InternalAudioService extends Service {
                     if (!hasSpeech) {
                         filterStatus += String.format(Locale.US, "\nกรอง+VAD %.2f วิ | ไม่พบเสียงพูด", filterMs / 1000.0);
                         aiStatus = "กำลังรอเสียงพูด"; continue;
+                    }
+                    // Classify the ORIGINAL mixture; denoising can conceal music cues.
+                    // Only skip high-confidence music/singing with little speech evidence.
+                    // Never reject a segment merely because music is present.
+                    long taggingStart = SystemClock.elapsedRealtime();
+                    boolean musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
+                    filterStatus += " | " + musicGate.status;
+                    filterStatus += String.format(Locale.US, " (%.2f วิ)", (SystemClock.elapsedRealtime()-taggingStart)/1000.0);
+                    if (!isCurrent(epoch)) continue;
+                    if (musicOnly) {
+                        aiStatus = "ข้ามช่วงที่น่าจะเป็นเพลง";
+                        continue;
                     }
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
@@ -386,6 +400,7 @@ public class InternalAudioService extends Service {
             android.util.Log.e("HearMeWhisper", "Audio worker failed", e);
             main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName()); });
         } finally {
+            if (musicGate != null) musicGate.close();
             if (filters != null) filters.close();
             if (verifier != null) verifier.close();
             if (engine != null) engine.close();
@@ -481,6 +496,100 @@ public class InternalAudioService extends Service {
     }
 
     // All ASR and speech-filter inference stays off the UI thread.
+    // Offline AudioSet tagging. A classifier is NOT source separation:
+    // overlapping dialogue and singing are kept rather than discarded.
+    // The thresholds below are conservative starting values for device testing.
+    private static final class MusicGate {
+        private static final String PKG = "com.k2fsa.sherpa.onnx.";
+        private Object tagger;
+        private java.lang.reflect.Method createStream, compute, accept, streamRelease, getName, getProb;
+        String status = "ตรวจเพลง: ไม่พร้อม";
+        MusicGate(Context context) {
+            try {
+                String modelPath = "audio_tagging/model.int8.onnx";
+                String labelsPath = "audio_tagging/class_labels_indices.csv";
+                try (java.io.InputStream ignored = context.getAssets().open(modelPath);
+                     java.io.InputStream ignoredLabels = context.getAssets().open(labelsPath)) {}
+                Object zip = SpeechFilters.newConfig("OfflineZipformerAudioTaggingModelConfig");
+                SpeechFilters.set(zip,"setModel",String.class,modelPath);
+                Object model = SpeechFilters.newConfig("AudioTaggingModelConfig");
+                SpeechFilters.set(model,"setZipformer",zip.getClass(),zip);
+                SpeechFilters.set(model,"setNumThreads",int.class,1);
+                SpeechFilters.set(model,"setProvider",String.class,"cpu");
+                Object config = SpeechFilters.newConfig("AudioTaggingConfig");
+                SpeechFilters.set(config,"setModel",model.getClass(),model);
+                SpeechFilters.set(config,"setLabels",String.class,labelsPath);
+                SpeechFilters.set(config,"setTopK",int.class,527);
+                Class<?> type = Class.forName(PKG+"AudioTagging");
+                Class<?> stream = Class.forName(PKG+"OfflineStream");
+                Class<?> event = Class.forName(PKG+"AudioEvent");
+                createStream = type.getMethod("createStream");
+                compute = type.getMethod("compute",stream,int.class);
+                accept = stream.getMethod("acceptWaveform",float[].class,int.class);
+                streamRelease = stream.getMethod("release");
+                getName = event.getMethod("getName");
+                getProb = event.getMethod("getProb");
+                tagger = type.getConstructor(android.content.res.AssetManager.class,config.getClass())
+                        .newInstance(context.getAssets(),config);
+                status = "ตรวจเพลง: เปิด";
+            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                android.util.Log.w("VoxSilaMusic","Audio tagging unavailable",error);
+                close();
+                status = "ตรวจเพลง: ไม่พร้อม";
+            }
+        }
+
+        boolean isLikelyMusicOnly(float[] samples) {
+            // Preserve short utterances; the model has not been validated for them.
+            if (tagger==null || samples.length < ASR_RATE) return false;
+            Object stream=null;
+            try {
+                stream=createStream.invoke(tagger);
+                accept.invoke(stream,samples,ASR_RATE);
+                Object[] events=(Object[])compute.invoke(tagger,stream,527);
+                float speech=0f, singing=0f, music=0f;
+                boolean sawSpeech=false, sawSinging=false, sawMusic=false;
+                for (Object event:events) {
+                    String name=((String)getName.invoke(event)).toLowerCase(java.util.Locale.ROOT).trim();
+                    float p=((Number)getProb.invoke(event)).floatValue();
+                    if (!Float.isFinite(p) || p<0f || p>1f) return false;
+                    if (name.equals("speech")) sawSpeech=true;
+                    if (name.equals("singing")) sawSinging=true;
+                    if (name.equals("music")) sawMusic=true;
+                    if (name.equals("speech") || name.contains("speech") ||
+                            name.contains("conversation") || name.contains("narration") ||
+                            name.contains("whispering") || name.contains("babbling") ||
+                            name.contains("talking")) speech=Math.max(speech,p);
+                    if (name.contains("singing") || name.contains("chant") ||
+                            name.equals("choir") || name.equals("yodeling") ||
+                            name.equals("rapping")) singing=Math.max(singing,p);
+                    if (name.equals("music")) music=Math.max(music,p);
+                }
+                // If labels/API differ, fail open instead of silencing dialogue.
+                if (!sawSpeech || !sawSinging || !sawMusic) return false;
+                boolean skip = (singing>=0.80f && speech<0.12f) ||
+                               (music>=0.92f && speech<0.08f);
+                status=String.format(Locale.US,"ตรวจเพลง: พูด %.2f / ร้อง %.2f / เพลง %.2f%s",
+                        speech,singing,music,skip?" (ข้าม)":"");
+                return skip;
+            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                android.util.Log.w("VoxSilaMusic","Audio tagging failed; preserving audio",error);
+                close();
+                status="ตรวจเพลง: ไม่พร้อม";
+                return false;
+            } finally {
+                if (stream!=null) {
+                    try { streamRelease.invoke(stream); }
+                    catch (Exception | LinkageError ignored) {}
+                }
+            }
+        }
+        void close() {
+            SpeechFilters.release(tagger);
+            tagger=null;
+        }
+    }
+
     private static final class SpeechFilters {
         private static final String PKG = "com.k2fsa.sherpa.onnx.";
         private Object denoiser, vad;
