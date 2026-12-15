@@ -1,4 +1,4 @@
-name: Build HearMe APK
+name: Build VoxSila APK
 
 on:
   push:
@@ -66,8 +66,26 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
 
-      - name: Upload APK
+      - name: Verify VoxSila app label and name APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -x "$AAPT"
+          "$AAPT" dump badging "$APK" > /tmp/voxsila-badging.txt
+          grep -Fx "application-label:'VoxSila'" /tmp/voxsila-badging.txt
+          grep -E '^application-label' /tmp/voxsila-badging.txt
+          if grep -E '^application-label' /tmp/voxsila-badging.txt | grep -F 'HearMe'; then
+            echo "Unexpected old application label"
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK" dist/VoxSila.apk
+      - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: HearMe-Android
-          path: app/build/outputs/apk/debug/*.apk
+          name: VoxSila-Android
+          path: dist/VoxSila.apk
+          if-no-files-found: error
