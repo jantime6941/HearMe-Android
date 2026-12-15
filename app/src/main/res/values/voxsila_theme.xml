@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="VoxSilaTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#6935E4</item>
+        <item name="android:windowBackground">#F5F0FF</item>
+        <item name="android:statusBarColor">#F0E9FF</item>
+        <item name="android:navigationBarColor">#E4EEFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
