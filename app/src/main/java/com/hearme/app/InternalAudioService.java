@@ -234,7 +234,7 @@ public class InternalAudioService extends Service {
             if (!isCurrentLanguage(epoch, cfg) || activeInstance != this) return;
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
-            captionText = android.text.TextUtils.join("\n\n", history);
+            captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
                 try { floatingManager.updateCaption(text); }
                 catch (RuntimeException e) { hideOverlay(); }
@@ -290,11 +290,10 @@ public class InternalAudioService extends Service {
                     boolean hasSpeech = filters.hasSpeech(cleaned);
                     filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
                     if (!isCurrent(epoch)) continue;
-                    // The segmenter already requires acoustic activity. A second
-                    // VAD gate can reject short Thai syllables or quiet speech.
-                    // For these cases, let the recognizer decide instead.
-                    if (!hasSpeech && !"th".equals(cfg.source)
-                            && cleaned.length > ASR_RATE * 8 / 10) {
+                    // Step 75.2: never bypass speech validation solely because
+                    // the language is Thai or the segment is short. Noise-only
+                    // input can produce plausible but invented words in ASR.
+                    if (!hasSpeech) {
                         aiStatus = "กำลังรอเสียงพูด"; continue;
                     }
                     aiStatus = "AI กำลังถอดเสียง...";
@@ -430,6 +429,7 @@ public class InternalAudioService extends Service {
         private java.lang.reflect.Method denoiseRun, vadCompute, vadReset;
         private static final int VAD_WINDOW = 512;
         private static final float VAD_THRESHOLD = 0.45f;
+        private static final float VAD_STRONG = 0.75f;
 
         SpeechFilters(Context context) {
             try {
@@ -504,29 +504,51 @@ public class InternalAudioService extends Service {
             }
         }
 
+        // Require sustained speech evidence, not an isolated noise spike.
+        // Two consecutive high-confidence windows also admit short real words.
         boolean hasSpeech(float[] input) {
-            if (vad == null) return true; // keep existing energy segmenter as fallback
+            if (input == null || input.length == 0) return false;
+            if (vad == null) return hasSustainedEnergy(input);
             try {
                 vadReset.invoke(vad);
                 float[] window = new float[VAD_WINDOW];
-                int speechWindows = 0;
+                int speechWindows = 0, strongWindows = 0;
                 for (int offset = 0; offset < input.length; offset += VAD_WINDOW) {
                     java.util.Arrays.fill(window, 0f);
                     System.arraycopy(input, offset, window, 0,
                             Math.min(VAD_WINDOW, input.length - offset));
                     float probability = ((Number) vadCompute.invoke(vad, (Object) window)).floatValue();
                     if (!Float.isFinite(probability)) throw new IllegalStateException("Invalid VAD result");
-                    // At least ~96 ms of detected speech; keep the complete audio
-                    // segment rather than clipping low-energy consonants.
-                    if (probability >= VAD_THRESHOLD && ++speechWindows >= 3) return true;
+                    speechWindows = probability >= VAD_THRESHOLD ? speechWindows + 1 : 0;
+                    strongWindows = probability >= VAD_STRONG ? strongWindows + 1 : 0;
+                    if (speechWindows >= 3 || strongWindows >= 2) return true;
                 }
                 return false;
             } catch (Exception | LinkageError e) {
                 vadError = reason(e);
-                android.util.Log.w("HearMeFilters", "VAD failed; using energy gate", e);
+                android.util.Log.w("HearMeFilters", "VAD failed; using sustained energy fallback", e);
                 release(vad); vad = null;
-                return true;
+                return hasSustainedEnergy(input);
             }
+        }
+
+        // Conservative fallback only when Silero is unavailable, not a speech classifier.
+        private static boolean hasSustainedEnergy(float[] input) {
+            final int frame = ASR_RATE / 50;
+            int active = 0;
+            double peak = 0;
+            for (int offset = 0; offset + frame <= input.length; offset += frame) {
+                double sum = 0;
+                for (int i = offset; i < offset + frame; i++) {
+                    double v = input[i];
+                    sum += v * v;
+                }
+                double rms = Math.sqrt(sum / frame);
+                active = rms >= 0.003 ? active + 1 : 0;
+                peak = active == 0 ? 0 : Math.max(peak, rms);
+                if (active >= 8 && peak >= 0.006) return true;
+            }
+            return false;
         }
 
         String status() {
