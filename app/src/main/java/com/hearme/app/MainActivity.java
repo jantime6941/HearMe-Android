@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// VOXSILA_STEP_74: new visual identity and icon-only controls. HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -62,8 +62,8 @@ public class MainActivity extends Activity {
     public static final String EXTRA_SETTING_FIELD = "hearme_setting_field";
     public static final String EXTRA_SETTING_VALUE = "hearme_setting_value";
     private static final String PREF_UI = "hearme_ui";
-    private static final int INK = 0xFF192452;
-    private static final int PURPLE = 0xFF6738D4;
+    private static final int INK = 0xFF19184D;
+    private static final int PURPLE = 0xFF6935E4;
     private boolean internalRequestPending, internalWasActive;
     private long internalStartDeadline;
     private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -201,8 +201,8 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         HearMeText.initLanguage(this);
         // Native views, no external UI libraries or image assets.
-        getWindow().setStatusBarColor(0xFFF6F8FF);
-        getWindow().setNavigationBarColor(0xFFF6F8FF);
+        getWindow().setStatusBarColor(0xFFF0E9FF);
+        getWindow().setNavigationBarColor(0xFFE4EEFF);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
@@ -219,11 +219,9 @@ public class MainActivity extends Activity {
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.VERTICAL);
         heading.setPadding(dp(10), 0, 0, 0);
-        TextView title = label("HearMe", 28, INK, true);
-        title.setText(android.text.Html.fromHtml("Hear<font color='#6738D4'>Me</font>", android.text.Html.FROM_HTML_MODE_LEGACY));
+        TextView title = label("VoxSila", 28, INK, true);
+        title.setText(android.text.Html.fromHtml("Vox<font color='#7139E8'>Sila</font>", android.text.Html.FROM_HTML_MODE_LEGACY));
         heading.addView(title);
-        TextView tagline = label(HearMeText.t("ตัวช่วยสื่อสารสำหรับทุกคน"), 12, INK, false);
-        heading.addView(tagline);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
         settingsButton = new Button(this);
         settingsButton.setText("⚙︎");
@@ -234,12 +232,13 @@ public class MainActivity extends Activity {
         settingsButton.setMinWidth(0);
         settingsButton.setMinimumWidth(0);
         settingsButton.setBackgroundTintList(null);
-        settingsButton.setBackground(shape(Color.WHITE, 0xFFDCD5F8, 24));
+        settingsButton.setBackground(shape(Color.WHITE, 0xFFD5C9FA, 24));
+        settingsButton.setElevation(dp(3));
         settingsButton.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(settingsButton, new LinearLayout.LayoutParams(dp(48),dp(48)));
         layout.addView(header, fullRow(0));
 
-        options = card(0xFFFFFFFF, 0xFFE0E5F6, 22);
+        options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
         layout.addView(options, fullRow(12));
         addAppLanguageChoice(options);
@@ -262,7 +261,7 @@ public class MainActivity extends Activity {
         displaySwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
         displaySwitch.setTrackTintList(new ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{PURPLE, 0xFFB7BED3}));
+                new int[]{PURPLE, 0xFFC6C0DC}));
         options.addView(displaySwitch, fullRow(0));
         addDivider(options);
         mainFontSize = Math.max(14, Math.min(42, getSharedPreferences(PREF_UI, MODE_PRIVATE).getInt("main_font", 22)));
@@ -320,15 +319,15 @@ public class MainActivity extends Activity {
         status.setGravity(Gravity.CENTER_VERTICAL);
         status.setPadding(dp(14), dp(10), dp(14), dp(10));
         status.setMinHeight(dp(48));
-        status.setBackground(shape(0xFFE3FAF1, 0xFFC7EDDF, 18));
+        status.setBackground(shape(0xFFDDFBF4, 0xFFA5EADD, 18));
         layout.addView(status, fullRow(10));
 
-        LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFDCD5F8, 22);
+        LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFD4C6FF, 24);
         LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
         transcriptParams.topMargin = dp(10);
         layout.addView(transcriptCard, transcriptParams);
         TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
-        transcriptHeading.setBackground(shape(0xFFF5F2FF, 0xFFF5F2FF, 12));
+        transcriptHeading.setBackground(shape(0xFFEDE5FF, 0xFFEDE5FF, 14));
         transcriptHeading.setPadding(dp(12), dp(8), dp(12), dp(8));
         transcriptCard.addView(transcriptHeading, fullRow(0));
         ScrollView scrollView = new ScrollView(this);
@@ -339,37 +338,29 @@ public class MainActivity extends Activity {
         scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
         transcriptCard.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // Step 60.1: visual styling only; keep all existing click listeners.
+        // Three icon-only controls, with accessible names and existing click handlers.
         LinearLayout buttonRow = new LinearLayout(this);
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        buttonRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
         rowParams.topMargin = dp(12);
+        rowParams.bottomMargin = dp(6);
         layout.addView(buttonRow, rowParams);
 
-        start = new Button(this);
-        start.setText(HearMeText.t("▶  เริ่ม"));
-        styleActionButton(start, 0xFF1268CF, 0xFF7430CB, Color.WHITE, 0xFF5969DE);
-        LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        startParams.setMarginEnd(dp(6));
-        buttonRow.addView(start, startParams);
-
-        stop = new Button(this);
-        stop.setText(HearMeText.t("■  หยุด"));
-        styleActionButton(stop, 0xFFE8EFFF, 0xFFEBE4FF, INK, 0xFFBFCDF5);
-        LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        stopParams.setMarginStart(dp(6));
-        buttonRow.addView(stop, stopParams);
-
-        floatingButton = new Button(this);
-        floatingButton.setText(HearMeText.t("เปิดซับหน้าจอลอย"));
-        styleActionButton(floatingButton, 0xFFFFF5AD, 0xFFFFDB58, INK, 0xFFE9C750);
-        LinearLayout.LayoutParams floatingParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        floatingParams.topMargin = dp(10);
-        layout.addView(floatingButton, floatingParams);
+        int availableDp = Math.max(144, (int)(getResources().getDisplayMetrics().widthPixels /
+                getResources().getDisplayMetrics().density) - 28);
+        int side = Math.max(48, Math.min(66, (availableDp - 24) / 4));
+        int center = Math.min(86, side + 18);
+        floatingButton = new IconControl(this, 0);
+        styleIconControl(floatingButton, HearMeText.t("เปิดซับหน้าจอลอย"), side, 0);
+        start = new IconControl(this, 1);
+        styleIconControl(start, HearMeText.t("▶  เริ่ม"), center, 1);
+        stop = new IconControl(this, 2);
+        styleIconControl(stop, HearMeText.t("■  หยุด"), side, 2);
+        addControl(buttonRow, floatingButton, side);
+        addControl(buttonRow, start, center);
+        addControl(buttonRow, stop, side);
         start.setOnClickListener(v -> {
             setSettingsOpen(false);
             if (internalMode()) {
@@ -572,7 +563,7 @@ public class MainActivity extends Activity {
 
     private void addDivider(LinearLayout parent) {
         View line = new View(this);
-        line.setBackgroundColor(0xFFE7EAF4);
+        line.setBackgroundColor(0xFFE5DDF7);
         parent.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
     }
 
@@ -596,6 +587,7 @@ public class MainActivity extends Activity {
                     text.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
                     text.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
                     text.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+                    text.setTextColor(INK);
                 }
                 return view;
             }
@@ -614,7 +606,7 @@ public class MainActivity extends Activity {
             if (APP_LANGUAGE_CODES[i].equals(HearMeText.languagePreference())) selected = i;
         }
         AlertDialog.Builder languageDialog = new AlertDialog.Builder(this);
-        languageDialog.setTitle("HearMe — Choose language / เลือกภาษา")
+        languageDialog.setTitle("VoxSila — Choose language / เลือกภาษา")
                 .setSingleChoiceItems(appLanguageAdapter(languageDialog.getContext()), selected, (dialog, which) -> {
                     String next = APP_LANGUAGE_CODES[which];
                     boolean changed = !next.equals(HearMeText.languagePreference());
@@ -714,26 +706,85 @@ public class MainActivity extends Activity {
         parent.addView(row, fullRow(0));
     }
 
-    private void styleActionButton(Button button, int left, int right, int textColor, int stroke) {
-        int[][] states = new int[][] {new int[]{-android.R.attr.state_enabled}, new int[]{}};
+    private void addControl(LinearLayout row, Button button, int size) {
+        android.widget.FrameLayout slot = new android.widget.FrameLayout(this);
+        row.addView(slot, new LinearLayout.LayoutParams(0, -2, 1f));
+        android.widget.FrameLayout.LayoutParams p =
+                new android.widget.FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER);
+        slot.addView(button, p);
+    }
+
+    private GradientDrawable controlCircle(int[] colors, int border) {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+        d.setShape(GradientDrawable.OVAL);
+        d.setStroke(dp(2), border);
+        return d;
+    }
+
+    private void styleIconControl(Button button, String description, int size, int kind) {
+        int[][] states = { new int[]{-android.R.attr.state_enabled}, new int[]{} };
+        int[] active = kind == 1 ? new int[]{0xFFA447EF, 0xFF4D36D7, 0xFF087FCB}
+                : kind == 0 ? new int[]{0xFF733CE7, 0xFF2859D5, 0xFF0686BE}
+                : new int[]{0xFF8254E8, 0xFF5137B8};
         android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
-        bg.addState(states[0], shape(0xFFEEF1F8, 0xFFD8DFEF, 28));
-        bg.addState(states[1], gradient(left, right, stroke));
+        bg.addState(states[0], controlCircle(new int[]{0xFFF0EBFA, 0xFFD9D9EE}, 0xFFFFFFFF));
+        bg.addState(states[1], controlCircle(active, 0xFFFFFFFF));
         button.setBackgroundTintList(null);
         button.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(0x24000000), bg, shape(Color.WHITE, Color.WHITE, 28)));
+                ColorStateList.valueOf(0x35FFFFFF), bg,
+                controlCircle(new int[]{Color.WHITE, Color.WHITE}, Color.WHITE)));
         button.setStateListAnimator(null);
-        button.setElevation(dp(2));
-        button.setTextColor(new ColorStateList(states, new int[]{0xFF626A80, textColor}));
-        button.setTextSize(18);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setElevation(dp(4));
+        button.setText("");
         button.setAllCaps(false);
-        button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(52));
-        button.setMinimumHeight(dp(52));
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setPadding(dp(10), dp(9), dp(10), dp(9));
+        button.setPadding(0,0,0,0);
+        button.setMinHeight(0); button.setMinimumHeight(0);
+        button.setMinWidth(0); button.setMinimumWidth(0);
+        button.setContentDescription(description);
+        button.setTooltipText(description);
+    }
+
+    private final class IconControl extends Button {
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int kind;
+        IconControl(Context context, int kind) { super(context); this.kind = kind; }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float side = Math.min(getWidth(), getHeight());
+            if (side <= 0) return;
+            c.save();
+            c.translate((getWidth()-side)/2f, (getHeight()-side)/2f);
+            c.scale(side/100f, side/100f);
+            ink.setColor(isEnabled() ? Color.WHITE : 0xFF8582A7);
+            ink.setStyle(Paint.Style.FILL);
+            if (kind == 1) {
+                Path p = new Path();
+                p.moveTo(39,29); p.lineTo(72,50); p.lineTo(39,71); p.close();
+                c.drawPath(p,ink);
+            } else if (kind == 2) {
+                c.drawRoundRect(new RectF(34,34,66,66),5,5,ink);
+            } else {
+                ink.setStyle(Paint.Style.STROKE);
+                ink.setStrokeWidth(4.5f);
+                ink.setStrokeJoin(Paint.Join.ROUND);
+                Path bubble = new Path();
+                bubble.addRoundRect(new RectF(20,25,80,67),10,10,Path.Direction.CW);
+                c.drawPath(bubble,ink);
+                Path tail = new Path();
+                tail.moveTo(32,66); tail.lineTo(32,76); tail.lineTo(45,66);
+                c.drawPath(tail,ink);
+                ink.setStyle(Paint.Style.FILL);
+                ink.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
+                ink.setTextAlign(Paint.Align.CENTER);
+                ink.setTextSize(26);
+                c.drawText("CC",50,55,ink);
+            }
+            c.restore();
+        }
+        @Override protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            invalidate();
+        }
     }
 
     private Spinner makeSpinner(String[] items) {
@@ -762,7 +813,7 @@ public class MainActivity extends Activity {
         spinner.setAdapter(adapter);
         spinner.setMinimumHeight(dp(44));
         spinner.setBackgroundTintList(ColorStateList.valueOf(PURPLE));
-        spinner.setPopupBackgroundDrawable(shape(Color.WHITE, 0xFFD8DFEF, 12));
+        spinner.setPopupBackgroundDrawable(shape(Color.WHITE, 0xFFD5C9FA, 12));
         return spinner;
     }
 
@@ -780,18 +831,20 @@ public class MainActivity extends Activity {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
             paint.setShader(new LinearGradient(0, 0, w, h,
-                    new int[]{0xFFF1F6FF, Color.WHITE, 0xFFF9F5FF}, null, Shader.TileMode.CLAMP));
+                    new int[]{0xFFEDE5FF, 0xFFFCFAFF, 0xFFE1F5FF}, null, Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
             float top = dp(115), bottom = dp(90);
-            paint.setColor(0xFFDDEFFF);
+            paint.setColor(0xFFE0D2FF);
             path.reset(); path.moveTo(0, 0); path.lineTo(w * .53f, 0);
             path.cubicTo(w * .35f, top * .1f, w * .15f, top, 0, top * .65f);
             path.close(); canvas.drawPath(path, paint);
-            paint.setColor(0xFFECE0FF);
+            paint.setShader(new LinearGradient(0, h - bottom, w, h,
+                    new int[]{0xFFD1B4F9, 0xFFB8C9FF, 0xFF9DEBFA}, null, Shader.TileMode.CLAMP));
             path.reset(); path.moveTo(0, h); path.lineTo(0, h - bottom);
             path.cubicTo(w * .25f, h - bottom * .2f, w * .65f, h - bottom * 1.4f, w, h - bottom * .6f);
             path.lineTo(w, h); path.close(); canvas.drawPath(path, paint);
+            paint.setShader(null);
         }
     }
 
@@ -805,7 +858,7 @@ public class MainActivity extends Activity {
             c.save(); c.scale(getWidth() / 66f, getHeight() / 66f);
             paint.setColor(0xFFDDC8FF);
             c.drawRoundRect(new RectF(12, 13, 64, 57), 18, 18, paint);
-            paint.setShader(new LinearGradient(5, 5, 57, 56, 0xFF18B6EA, 0xFF6934DB, Shader.TileMode.CLAMP));
+            paint.setShader(new LinearGradient(5, 5, 57, 56, 0xFF06B9EC, 0xFF7537E6, Shader.TileMode.CLAMP));
             c.drawRoundRect(new RectF(2, 3, 56, 53), 18, 18, paint);
             path.reset(); path.moveTo(15, 48); path.lineTo(12, 61); path.lineTo(30, 51); path.close();
             c.drawPath(path, paint);
@@ -879,8 +932,6 @@ public class MainActivity extends Activity {
         if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
-        start.setText(HearMeText.t("▶  เริ่ม"));
-        stop.setText(HearMeText.t("■  หยุด"));
         start.setEnabled(idle || (internal && paused));
         stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
         audioSourceSpinner.setEnabled(idle || paused);
