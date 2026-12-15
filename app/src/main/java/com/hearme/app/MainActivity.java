@@ -1354,7 +1354,8 @@ final class HearMeText {
     }
     static String t(String text) {
         String lang = uiLanguage();
-        if (text == null || "th".equals(lang)) return text;
+        if (text == null) return null;
+        if ("th".equals(lang)) return text.replace("HearMe", "VoxSila");
         int extra = extraIndex(lang);
         String[] localized = EXTRA_TEXT.get(text);
         if (extra >= 0 && localized != null) return localized[extra];
@@ -1362,7 +1363,7 @@ final class HearMeText {
         String[] values = TEXT.get(text);
         if (values == null) return text;
         int i = "ja".equals(lang) ? 1 : "ko".equals(lang) ? 2 : "zh".equals(lang) ? 3 : 0;
-        return values[i];
+        return values[i].replace("HearMe", "VoxSila");
     }
     static String languageName(String[] item) {
         if ("th".equals(uiLanguage())) return item[2];
