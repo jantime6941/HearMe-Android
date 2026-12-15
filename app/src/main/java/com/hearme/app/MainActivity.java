@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -584,6 +584,24 @@ public class MainActivity extends Activity {
                 "Italiano", "Türkçe", "Nederlands", "Polski", "Українська", "العربية", "हिन्दी", "বাংলা", "Filipino", "Svenska", "தமிழ்", "اردو"};
     }
 
+    // Keep the list's visual alignment consistent even for Arabic and Urdu.
+    // FIRST_STRONG preserves each language's natural reading direction.
+    private ArrayAdapter<String> appLanguageAdapter(Context dialogContext) {
+        return new ArrayAdapter<String>(dialogContext, android.R.layout.select_dialog_singlechoice, appLanguageLabels()) {
+            @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                View view = super.getView(position, convertView, parent);
+                if (view instanceof TextView) {
+                    TextView text = (TextView) view;
+                    text.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                    text.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+                    text.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                    text.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+                }
+                return view;
+            }
+        };
+    }
+
     private void showFirstLaunch() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREF_UI, MODE_PRIVATE);
         if (prefs.getBoolean("onboarding_done_v1", false)) return;
@@ -595,9 +613,9 @@ public class MainActivity extends Activity {
         for (int i = 0; i < APP_LANGUAGE_CODES.length; i++) {
             if (APP_LANGUAGE_CODES[i].equals(HearMeText.languagePreference())) selected = i;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("HearMe — Choose language / เลือกภาษา")
-                .setSingleChoiceItems(appLanguageLabels(), selected, (dialog, which) -> {
+        AlertDialog.Builder languageDialog = new AlertDialog.Builder(this);
+        languageDialog.setTitle("HearMe — Choose language / เลือกภาษา")
+                .setSingleChoiceItems(appLanguageAdapter(languageDialog.getContext()), selected, (dialog, which) -> {
                     String next = APP_LANGUAGE_CODES[which];
                     boolean changed = !next.equals(HearMeText.languagePreference());
                     HearMeText.setLanguage(this, next);
@@ -668,9 +686,9 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, HearMeText.t("กรุณารอให้ระบบพร้อมก่อน"), Toast.LENGTH_SHORT).show();
                 return;
             }
-            new AlertDialog.Builder(this)
-                    .setTitle(HearMeText.t("ภาษาแอป"))
-                    .setSingleChoiceItems(appLanguageLabels(), checked, (dialog, which) -> {
+            AlertDialog.Builder languageDialog = new AlertDialog.Builder(this);
+            languageDialog.setTitle(HearMeText.t("ภาษาแอป"))
+                    .setSingleChoiceItems(appLanguageAdapter(languageDialog.getContext()), checked, (dialog, which) -> {
                         dialog.dismiss();
                         String next = APP_LANGUAGE_CODES[which];
                         if (next.equals(HearMeText.languagePreference())) return;
