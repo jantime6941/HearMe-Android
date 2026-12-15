@@ -51,7 +51,12 @@ public class MainActivity extends Activity {
     private Switch displaySwitch;
     private LinearLayout options;
     private Button settingsButton;
-    private View brandLogo, brandCompactTitle;
+    private LinearLayout typingPanel;
+    private android.widget.EditText replyInput;
+    private Button keyboardButton;
+    private android.speech.tts.TextToSpeech replyTts;
+    private boolean replyTtsReady, replyTtsFailed, activityDestroyed;
+    private String lastReply = "";
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -223,26 +228,11 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        // Center the logo/wordmark independently of the settings button.
+        // Step 76: no branding in the reading area; the launcher icon remains.
+        layout.setFocusableInTouchMode(true);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         android.widget.FrameLayout header = new android.widget.FrameLayout(this);
-        LinearLayout branding = new LinearLayout(this);
-        branding.setOrientation(LinearLayout.VERTICAL);
-        branding.setGravity(Gravity.CENTER_HORIZONTAL);
-        android.widget.ImageView mark = new android.widget.ImageView(this);
-        // Actual original artwork, including the original wordmark and underline.
-        mark.setImageResource(R.drawable.voxsila_brand_source);
-        mark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        mark.setContentDescription(getString(R.string.app_name));
-        brandLogo = mark;
-        int logoHeight = Math.max(100, Math.min(138, getResources().getConfiguration().screenHeightDp / 5));
-        branding.addView(mark, new LinearLayout.LayoutParams(dp(logoHeight), dp(logoHeight)));
-        TextView title = label(getString(R.string.app_name), 30, 0xFF261270, true);
-        title.setGravity(Gravity.CENTER);
-        title.setIncludeFontPadding(false);
-        title.setVisibility(View.GONE);
-        brandCompactTitle = title;
-        branding.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        header.addView(branding, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         settingsButton = new Button(this);
         settingsButton.setText("⚙︎");
@@ -260,7 +250,7 @@ public class MainActivity extends Activity {
         settingsButton.setContentDescription(HearMeText.t("ตั้งค่า"));
         android.widget.FrameLayout.LayoutParams gearParams = new android.widget.FrameLayout.LayoutParams(
                 dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
-        gearParams.topMargin = dp(8);
+        gearParams.topMargin = 0;
         header.addView(settingsButton, gearParams);
         layout.addView(header, fullRow(0));
 
@@ -378,7 +368,7 @@ public class MainActivity extends Activity {
         scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
         transcriptCard.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // Three icon-only controls, with accessible names and existing click handlers.
+        // Four icon-only controls, including a real keyboard toggle.
         LinearLayout buttonRow = new LinearLayout(this);
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         buttonRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -390,9 +380,8 @@ public class MainActivity extends Activity {
 
         int availableDp = Math.max(144, (int)(getResources().getDisplayMetrics().widthPixels /
                 getResources().getDisplayMetrics().density) - 28);
-        int side = Math.max(48, Math.min(74, (availableDp - 24) / 4));
-        int center = Math.min(94, side + 20);
-        center = Math.min(center, Math.max(48, (availableDp - 8) / 3));
+        int side = Math.max(40, Math.min(64, availableDp / 4 - 12));
+        int center = Math.max(48, Math.min(78, availableDp / 4 - 2));
         floatingButton = new IconControl(this, 0);
         styleIconControl(floatingButton, HearMeText.t("เปิดซับหน้าจอลอย"), side, 0);
         start = new IconControl(this, 1);
@@ -402,6 +391,17 @@ public class MainActivity extends Activity {
         addControl(buttonRow, floatingButton, side);
         addControl(buttonRow, start, center);
         addControl(buttonRow, stop, side);
+        keyboardButton = new IconControl(this, 3);
+        styleIconControl(keyboardButton, HearMeText.t("แป้นพิมพ์"), side, 3);
+        addControl(buttonRow, keyboardButton, side);
+        createTypingPanel(layout);
+        keyboardButton.setOnClickListener(v -> setTypingOpen(typingPanel.getVisibility() != View.VISIBLE, true));
+        if (state != null) {
+            replyInput.setText(state.getString("reply_draft", ""));
+            lastReply = state.getString("reply_last", "");
+            if (state.getBoolean("typing_open", false) && options.getVisibility() != View.VISIBLE)
+                setTypingOpen(true, false);
+        }
         start.setOnClickListener(v -> {
             setSettingsOpen(false);
             if (internalMode()) {
@@ -502,8 +502,7 @@ public class MainActivity extends Activity {
 
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (brandLogo != null) brandLogo.setVisibility(open ? View.GONE : View.VISIBLE);
-        if (brandCompactTitle != null) brandCompactTitle.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (open && typingPanel != null) setTypingOpen(false, false);
         if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
@@ -754,6 +753,164 @@ public class MainActivity extends Activity {
         parent.addView(row, fullRow(0));
     }
 
+    private void createTypingPanel(LinearLayout layout) {
+        typingPanel = card(Color.WHITE, 0xFFC8BDFF, 20);
+        typingPanel.setPadding(dp(8), dp(5), dp(8), dp(6));
+        LinearLayout entry = new LinearLayout(this);
+        entry.setOrientation(LinearLayout.HORIZONTAL);
+        entry.setGravity(Gravity.CENTER_VERTICAL);
+        entry.setBackground(shape(Color.WHITE, 0xFFAD83F5, 20));
+        replyInput = new android.widget.EditText(this);
+        replyInput.setTextColor(INK);
+        replyInput.setHintTextColor(0xFF77718E);
+        replyInput.setTextSize(18);
+        replyInput.setHint(HearMeText.t("พิมพ์ข้อความที่นี่"));
+        replyInput.setContentDescription(HearMeText.t("พิมพ์ข้อความที่นี่"));
+        replyInput.setBackgroundColor(Color.TRANSPARENT);
+        replyInput.setPadding(dp(12), dp(6), dp(5), dp(6));
+        replyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        replyInput.setMinLines(1);
+        replyInput.setMaxLines(3);
+        replyInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+        entry.addView(replyInput, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button send = replyAction(HearMeText.t("ส่ง"), true);
+        send.setContentDescription(HearMeText.t("ส่ง"));
+        entry.addView(send, new LinearLayout.LayoutParams(-2, dp(48)));
+        typingPanel.addView(entry, fullRow(0));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button speak = replyAction(HearMeText.t("พูด"), false);
+        Button clear = replyAction(HearMeText.t("ล้างข้อความ"), false);
+        actions.addView(speak, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        clearParams.setMarginStart(dp(6));
+        actions.addView(clear, clearParams);
+        typingPanel.addView(actions, fullRow(4));
+        typingPanel.setVisibility(View.GONE);
+        layout.addView(typingPanel, fullRow(2));
+
+        send.setOnClickListener(v -> {
+            String text = replyInput.getText().toString().trim();
+            if (text.isEmpty()) return;
+            lastReply = text;
+            replyInput.setText("");
+            hideReplyKeyboard();
+            // Show the user's message separately, without modifying live captions.
+            ScrollView messageScroll = new ScrollView(this);
+            TextView message = label(text, Math.max(28, mainFontSize), INK, true);
+            message.setTextIsSelectable(true);
+            message.setPadding(dp(20), dp(16), dp(20), dp(16));
+            messageScroll.addView(message);
+            new AlertDialog.Builder(this)
+                    .setTitle(HearMeText.t("ข้อความของคุณ"))
+                    .setView(messageScroll)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .setNeutralButton(HearMeText.t("พูด"), (dialog, which) -> speakReply(text))
+                    .show();
+        });
+        speak.setOnClickListener(v -> {
+            String text = replyInput.getText().toString().trim();
+            if (text.isEmpty()) text = lastReply;
+            if (!text.isEmpty()) speakReply(text);
+        });
+        clear.setOnClickListener(v -> {
+            replyInput.setText("");
+            lastReply = "";
+            if (replyTts != null) replyTts.stop();
+        });
+    }
+
+    private Button replyAction(String text, boolean primary) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setTextColor(primary ? Color.WHITE : 0xFF5131B5);
+        button.setMinWidth(0); button.setMinimumWidth(0);
+        button.setMinHeight(0); button.setMinimumHeight(0);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setBackgroundTintList(null);
+        button.setStateListAnimator(null);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x337B3FE4),
+                shape(primary ? PURPLE : 0xFFEDE5FF, primary ? PURPLE : 0xFFD5C9FA, 18), null));
+        return button;
+    }
+
+    private void hideReplyKeyboard() {
+        if (replyInput == null) return;
+        android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (ime != null) ime.hideSoftInputFromWindow(replyInput.getWindowToken(), 0);
+        replyInput.clearFocus();
+    }
+
+    private void setTypingOpen(boolean open, boolean showKeyboard) {
+        if (typingPanel == null) return;
+        if (open && options.getVisibility() == View.VISIBLE) setSettingsOpen(false);
+        typingPanel.setVisibility(open ? View.VISIBLE : View.GONE);
+        keyboardButton.setSelected(open);
+        keyboardButton.setContentDescription(HearMeText.t(open ? "ปิดแป้นพิมพ์" : "แป้นพิมพ์"));
+        if (!open) hideReplyKeyboard();
+        else if (showKeyboard) {
+            replyInput.requestFocus();
+            replyInput.post(() -> {
+                if (typingPanel.getVisibility() != View.VISIBLE || !replyInput.hasFocus()) return;
+                android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if (ime != null) ime.showSoftInput(replyInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
+    }
+
+    private void speakReply(String text) {
+        if (text.trim().isEmpty()) return;
+        if (service != null && service.isListening()) {
+            // Avoid feeding the synthesized reply back into the live microphone.
+            showStatusMessage(HearMeText.t("กรุณาหยุดไมโครโฟนก่อนให้แอปพูด"));
+            return;
+        }
+        if (replyTtsFailed) {
+            showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
+            return;
+        }
+        if (replyTts == null) {
+            replyTts = new android.speech.tts.TextToSpeech(this, result -> uiHandler.post(() -> {
+                if (activityDestroyed) return;
+                replyTtsReady = result == android.speech.tts.TextToSpeech.SUCCESS;
+                replyTtsFailed = !replyTtsReady;
+                if (replyTtsReady) speakReply(text);
+                else showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
+            }));
+            return;
+        }
+        if (!replyTtsReady) return;
+        // Use the selected speech language and a locally installed voice only.
+        java.util.Locale locale = java.util.Locale.forLanguageTag(LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][1]);
+        try {
+            java.util.Set<android.speech.tts.Voice> voices = replyTts.getVoices();
+            android.speech.tts.Voice chosen = null;
+            if (voices != null) for (android.speech.tts.Voice voice : voices) {
+                if (voice.isNetworkConnectionRequired()
+                        || voice.getFeatures().contains(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                        || !voice.getLocale().getLanguage().equals(locale.getLanguage())) continue;
+                if (chosen == null || voice.getLocale().equals(locale)) chosen = voice;
+                if (voice.getLocale().equals(locale)) break;
+            }
+            if (chosen == null || replyTts.setVoice(chosen) != android.speech.tts.TextToSpeech.SUCCESS) {
+                showStatusMessage(HearMeText.t("กรุณาติดตั้งเสียงอ่านภาษานี้ในโทรศัพท์"));
+                return;
+            }
+            replyTts.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            if (replyTts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null,
+                    "voxsila-reply-" + android.os.SystemClock.elapsedRealtime()) == android.speech.tts.TextToSpeech.ERROR)
+                showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
+        } catch (RuntimeException error) {
+            showStatusMessage(HearMeText.t("ระบบอ่านออกเสียงไม่พร้อม"));
+        }
+    }
+
     private void addControl(LinearLayout row, Button button, int size) {
         android.widget.FrameLayout slot = new android.widget.FrameLayout(this);
         row.addView(slot, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -811,6 +968,18 @@ public class MainActivity extends Activity {
                 c.drawPath(p,ink);
             } else if (kind == 2) {
                 c.drawRoundRect(new RectF(34,34,66,66),5,5,ink);
+            } else if (kind == 3) {
+                ink.setStyle(Paint.Style.STROKE);
+                ink.setStrokeWidth(4.5f);
+                c.drawRoundRect(new RectF(19,27,81,73),8,8,ink);
+                ink.setStyle(Paint.Style.FILL);
+                for (int row=0; row<2; row++) {
+                    for (int col=0; col<5; col++) {
+                        float x=29+col*10, y=37+row*10;
+                        c.drawRoundRect(new RectF(x,y,x+5,y+5),1.4f,1.4f,ink);
+                    }
+                }
+                c.drawRoundRect(new RectF(34,58,66,63),2,2,ink);
             } else {
                 ink.setStyle(Paint.Style.STROKE);
                 ink.setStrokeWidth(4.5f);
@@ -1170,6 +1339,9 @@ public class MainActivity extends Activity {
         // Limit the saved UI snapshot to avoid oversized Android state transactions.
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
+        if (replyInput != null) outState.putString("reply_draft", replyInput.getText().toString());
+        outState.putString("reply_last", lastReply);
+        outState.putBoolean("typing_open", typingPanel != null && typingPanel.getVisibility() == View.VISIBLE);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
         outState.putBoolean("switching_to_mic", switchingToMicrophone);
         outState.putBoolean("internal_pending", internalRequestPending);
@@ -1185,6 +1357,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        activityDestroyed = true;
+        if (replyTts != null) { replyTts.stop(); replyTts.shutdown(); replyTts = null; }
         if (service != null) service.clearListener(listener);
         if (bound) { unbindService(connection); bound = false; }
         service = null;
@@ -1200,6 +1374,16 @@ final class HearMeText {
     private static final java.util.Map<String,String[]> EXTRA_TEXT = new java.util.HashMap<>();
     private static volatile String appLanguage = "auto";
     static {
+        put("แป้นพิมพ์", "Keyboard", "キーボード", "키보드", "键盘");
+        put("ปิดแป้นพิมพ์", "Close keyboard", "キーボードを閉じる", "키보드 닫기", "关闭键盘");
+        put("พิมพ์ข้อความที่นี่", "Type a message", "メッセージを入力", "메시지 입력", "输入消息");
+        put("ส่ง", "Send", "送信", "보내기", "发送");
+        put("พูด", "Speak", "読み上げ", "읽어주기", "朗读");
+        put("ล้างข้อความ", "Clear message", "消去", "지우기", "清除消息");
+        put("ข้อความของคุณ", "Your message", "あなたのメッセージ", "내 메시지", "你的消息");
+        put("กรุณาหยุดไมโครโฟนก่อนให้แอปพูด", "Stop the microphone before speaking.", "読み上げる前にマイクを停止してください。", "읽기 전에 마이크를 중지하세요.", "朗读前请停止麦克风。");
+        put("ระบบอ่านออกเสียงไม่พร้อม", "Text-to-speech is unavailable.", "読み上げ機能を利用できません。", "음성 읽기를 사용할 수 없습니다.", "语音朗读不可用。");
+        put("กรุณาติดตั้งเสียงอ่านภาษานี้ในโทรศัพท์", "Install an offline voice for this language on your phone.", "この言語のオフライン音声をインストールしてください。", "이 언어의 오프라인 음성을 설치하세요.", "请在手机上安装该语言的离线语音。");
         putExtra("ภาษาแอป", "Ngôn ngữ ứng dụng", "Bahasa aplikasi", "Bahasa aplikasi", "Idioma de la aplicación", "Langue de l’application", "App-Sprache", "Idioma do aplicativo", "Язык приложения", "Lingua dell’app", "Uygulama dili", "App-taal", "Język aplikacji", "Мова застосунку", "لغة التطبيق", "ऐप की भाषा", "অ্যাপের ভাষা", "Wika ng app", "Appspråk", "செயலி மொழி", "ایپ کی زبان");
         putExtra("ตามภาษาของเครื่อง", "Theo hệ thống", "Ikuti sistem", "Ikut sistem", "Predeterminado del sistema", "Langue du système", "Systemsprache", "Idioma do sistema", "Язык системы", "Lingua di sistema", "Sistem dili", "Systeemtaal", "Język systemu", "Мова системи", "لغة النظام", "सिस्टम की भाषा", "সিস্টেমের ভাষা", "Wika ng system", "Systemspråk", "சாதன மொழி", "سسٹم کی زبان");
         putExtra("ตัวช่วยสื่อสารสำหรับทุกคน", "Giao tiếp cho mọi người", "Komunikasi untuk semua", "Komunikasi untuk semua", "Comunicación para todos", "Communication pour tous", "Kommunikation für alle", "Comunicação para todos", "Общение для всех", "Comunicazione per tutti", "Herkes için iletişim", "Communicatie voor iedereen", "Komunikacja dla wszystkich", "Спілкування для всіх", "التواصل للجميع", "सभी के लिए संवाद", "সবার জন্য যোগাযোগ", "Komunikasyon para sa lahat", "Kommunikation för alla", "அனைவருக்கும் தொடர்பு", "سب کے لیے رابطہ");
