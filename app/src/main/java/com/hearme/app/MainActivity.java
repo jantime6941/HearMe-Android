@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
         @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
             starting = false;
-            status.setText(HearMeText.t("ขาดการเชื่อมต่อระบบรับเสียง"));
+            showStatusMessage(HearMeText.t("ขาดการเชื่อมต่อระบบรับเสียง"));
             refreshButtons();
         }
     };
@@ -342,11 +342,16 @@ public class MainActivity extends Activity {
         }
 
         status = label(HearMeText.t("กำลังเชื่อมต่อระบบรับเสียง..."), 14, 0xFF145A47, true);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        status.setPadding(dp(14), dp(10), dp(14), dp(10));
-        status.setMinHeight(dp(48));
-        status.setBackground(shape(0xFFD8FAF0, 0xFF80E4CE, 24));
-        layout.addView(status, fullRow(10));
+        // Step 75.3: keep diagnostics out of the reading area. Long-press
+        // Settings to inspect the current status without stopping capture.
+        settingsButton.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setTitle(getString(R.string.app_name))
+                    .setMessage(status.getText())
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return true;
+        });
 
         LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFC8BDFF, 24);
         LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
@@ -453,7 +458,7 @@ public class MainActivity extends Activity {
         if (state == null) readSettingIntent(getIntent());
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
-        if (!bound) status.setText(HearMeText.t("เชื่อมต่อระบบรับเสียงไม่ได้"));
+        if (!bound) showStatusMessage(HearMeText.t("เชื่อมต่อระบบรับเสียงไม่ได้"));
         showFirstLaunch();
     }
 
@@ -488,6 +493,11 @@ public class MainActivity extends Activity {
             getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("source",source)
                     .putInt("target",target).apply();
         } finally { syncingLanguageViews = false; }
+    }
+
+    private void showStatusMessage(CharSequence message) {
+        status.setText(message);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private void setSettingsOpen(boolean open) {
@@ -1050,7 +1060,7 @@ public class MainActivity extends Activity {
             startForegroundService(intent);
         } catch (RuntimeException e) {
             starting = false;
-            status.setText(HearMeText.t("เปิดบริการรับเสียงไม่ได้: ") + e.getClass().getSimpleName());
+            showStatusMessage(HearMeText.t("เปิดบริการรับเสียงไม่ได้: ") + e.getClass().getSimpleName());
             refreshButtons();
         }
     }
@@ -1059,17 +1069,17 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == MIC_REQUEST) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            status.setText(granted ? HearMeText.t("อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง") : HearMeText.t("กรุณาอนุญาตไมโครโฟนก่อนรับเสียง"));
+            showStatusMessage(granted ? HearMeText.t("อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง") : HearMeText.t("กรุณาอนุญาตไมโครโฟนก่อนรับเสียง"));
         } else if (requestCode == INTERNAL_MIC_REQUEST || requestCode == INTERNAL_NOTIFICATION_REQUEST) {
-            status.setText(HearMeText.t("กรุณากดเริ่มอีกครั้งเพื่อทดสอบเสียงภายในเครื่อง"));
+            showStatusMessage(HearMeText.t("กรุณากดเริ่มอีกครั้งเพื่อทดสอบเสียงภายในเครื่อง"));
         } else if (requestCode == NOTIFICATION_REQUEST) {
-            status.setText(HearMeText.t("กรุณากดเริ่มรับเสียงอีกครั้ง"));
+            showStatusMessage(HearMeText.t("กรุณากดเริ่มรับเสียงอีกครั้ง"));
         }
     }
 
     private void requestInternalAudio() {
         if (service == null || starting || service.isListening() || internalRequestPending || InternalAudioService.isCaptureActive()) {
-            status.setText(HearMeText.t("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ"));
+            showStatusMessage(HearMeText.t("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ"));
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -1086,7 +1096,7 @@ public class MainActivity extends Activity {
         int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
         String sourceCode = LANGUAGES[sourceIndex][0];
         if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
-            status.setText(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
+            showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
         }
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
@@ -1096,7 +1106,7 @@ public class MainActivity extends Activity {
             startActivityForResult(manager.createScreenCaptureIntent(), INTERNAL_AUDIO_REQUEST);
         } catch (RuntimeException e) {
             internalRequestPending = false;
-            status.setText(HearMeText.t("เปิดหน้าขออนุญาตจับเสียงไม่ได้"));
+            showStatusMessage(HearMeText.t("เปิดหน้าขออนุญาตจับเสียงไม่ได้"));
             refreshButtons();
         }
     }
@@ -1106,12 +1116,12 @@ public class MainActivity extends Activity {
         if (requestCode != INTERNAL_AUDIO_REQUEST) return;
         internalRequestPending = false;
         if (resultCode != RESULT_OK || data == null) {
-            status.setText(HearMeText.t("ยกเลิกการทดสอบเสียงภายในเครื่อง"));
+            showStatusMessage(HearMeText.t("ยกเลิกการทดสอบเสียงภายในเครื่อง"));
             refreshButtons();
             return;
         }
         if (service == null || starting) {
-            status.setText(HearMeText.t("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่"));
+            showStatusMessage(HearMeText.t("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่"));
             refreshButtons();
             return;
         }
@@ -1135,7 +1145,7 @@ public class MainActivity extends Activity {
             startForegroundService(intent);
         } catch (RuntimeException e) {
             internalStartDeadline = 0;
-            status.setText(HearMeText.t("เริ่มทดสอบไม่ได้: ") + e.getClass().getSimpleName());
+            showStatusMessage(HearMeText.t("เริ่มทดสอบไม่ได้: ") + e.getClass().getSimpleName());
         }
         refreshButtons();
     }
@@ -1147,11 +1157,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (internalMode()) {
-            if (!InternalAudioService.showFloatingCaption()) status.setText(HearMeText.t("เปิดซับลอยไม่ได้ กรุณาเริ่มรับเสียงก่อน"));
+            if (!InternalAudioService.showFloatingCaption()) showStatusMessage(HearMeText.t("เปิดซับลอยไม่ได้ กรุณาเริ่มรับเสียงก่อน"));
             return;
         }
         if (service == null || !service.showFloatingWindow()) {
-            status.setText(HearMeText.t("ไม่สามารถเปิดหน้าต่างลอยได้"));
+            showStatusMessage(HearMeText.t("ไม่สามารถเปิดหน้าต่างลอยได้"));
         }
     }
 
