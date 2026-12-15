@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private final Runnable internalUiTask = new Runnable() {
         @Override public void run() {
             refreshButtons();
-            uiHandler.postDelayed(this, 500);
+            uiHandler.postDelayed(this, InternalAudioService.isCaptureActive() ? 100 : 500);
         }
     };
 
@@ -168,7 +168,13 @@ public class MainActivity extends Activity {
         String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
             : "") : text;
         if (!internalMode() || listening) {
-            if (!visible.contentEquals(captions.getText())) captions.setText(visible);
+            if (!visible.contentEquals(captions.getText())) {
+                captions.setText(visible);
+                if (listening && captions.getParent() instanceof ScrollView) {
+                    ScrollView scroll = (ScrollView) captions.getParent();
+                    scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                }
+            }
             status.setText(HearMeText.status(message));
         }
         if (listening && service != null) {
