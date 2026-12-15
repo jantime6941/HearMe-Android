@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         brandLogo = mark;
         int logoSize = Math.max(56, Math.min(88, getResources().getConfiguration().screenHeightDp / 8));
         branding.addView(mark, new LinearLayout.LayoutParams(dp(logoSize), dp(logoSize)));
-        TextView title = label("VoxSila", 32, 0xFF261270, true);
+        TextView title = label(getString(R.string.app_name), 32, 0xFF261270, true);
         title.setGravity(Gravity.CENTER);
         title.setIncludeFontPadding(false);
         title.setLetterSpacing(-0.035f);
@@ -632,7 +632,7 @@ public class MainActivity extends Activity {
             if (APP_LANGUAGE_CODES[i].equals(HearMeText.languagePreference())) selected = i;
         }
         AlertDialog.Builder languageDialog = new AlertDialog.Builder(this);
-        languageDialog.setTitle("VoxSila — Choose language / เลือกภาษา")
+        languageDialog.setTitle(getString(R.string.app_name) + " — Choose language / เลือกภาษา")
                 .setSingleChoiceItems(appLanguageAdapter(languageDialog.getContext()), selected, (dialog, which) -> {
                     String next = APP_LANGUAGE_CODES[which];
                     boolean changed = !next.equals(HearMeText.languagePreference());
@@ -1286,9 +1286,9 @@ final class HearMeText {
         put("ต้องสิ้นสุดการรับเสียงเดิมก่อน หากใช้เสียงภายใน จะต้องอนุญาตอีกครั้งเมื่อเริ่มใหม่", "The current audio session must end first. Device audio requires permission again when restarted.", "現在の音声セッションを終了する必要があります。端末音声の再開時には再度許可が必要です。", "현재 오디오 세션을 먼저 종료해야 합니다. 기기 오디오를 다시 시작할 때 권한이 필요합니다.", "必须先结束当前音频会话。重新启动设备音频时需要再次授权。");
         put("ภาษานี้ยังไม่รองรับ", "This language is not supported", "この言語には対応していません", "지원하지 않는 언어입니다", "不支持此语言");
         put("ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว", "Language unsupported or session ended", "未対応の言語、またはセッション終了", "지원하지 않는 언어이거나 세션이 종료되었습니다", "不支持该语言或会话已结束");
-        put("กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา", "Open HearMe to change language", "HearMe を開いて言語を変更", "HearMe를 열어 언어 변경", "打开 HearMe 更改语言");
+        put("กรุณาเปิด VoxSila เพื่อเปลี่ยนภาษา", "Open VoxSila to change language", "VoxSila を開いて言語を変更", "VoxSila를 열어 언어 변경", "打开 VoxSila 更改语言");
         put("สิ้นสุดการใช้งาน", "End session", "セッション終了", "세션 종료", "结束会话");
-        put("HearMe - เสียงภายในเครื่อง", "HearMe - Device audio", "HearMe - 端末の音声", "HearMe - 기기 오디오", "HearMe - 设备音频");
+        put("VoxSila - เสียงภายในเครื่อง", "VoxSila - Device audio", "VoxSila - 端末の音声", "VoxSila - 기기 오디오", "VoxSila - 设备音频");
         put("กำลังเชื่อมต่อระบบรับเสียง...", "Connecting to audio service...", "音声サービスに接続中…", "오디오 서비스 연결 중…", "正在连接音频服务…");
         put("กดเริ่มเพื่อถอดเสียงภายในเครื่อง", "Tap Start to transcribe device audio", "開始をタップして端末の音声を文字起こし", "시작을 눌러 기기 오디오 인식", "点击开始转写设备音频");
         put("กำลังรอเสียงพูด", "Waiting for speech", "音声を待っています", "음성 대기 중", "等待语音");
