@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-// VOXSILA_STEP_74_1: centered ribbon logo and reference-inspired main screen. VOXSILA_STEP_74: new visual identity and icon-only controls. HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
+// VOXSILA_STEP_74_3: use the selected original logo image instead of redrawing it. VOXSILA_STEP_74_1: centered ribbon logo and reference-inspired main screen. VOXSILA_STEP_74: new visual identity and icon-only controls. HEARME_STEP_73_3: align language labels beside selection indicators. HEARME_STEP_73_2: expand app language options to 25. HEARME_STEP_73_1: show usage guide only during onboarding. HEARME_STEP_73: first-launch language and guide; expanded UI languages. HEARME_STEP_72: persistent app-language selector; HEARME_STEP_71: localized UI; HEARME_STEP_70: source selection enabled while internal capture is paused.
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 100;
     private static final int NOTIFICATION_REQUEST = 101;
@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private Switch displaySwitch;
     private LinearLayout options;
     private Button settingsButton;
-    private View brandLogo, brandUnderline;
+    private View brandLogo, brandCompactTitle;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -217,19 +217,19 @@ public class MainActivity extends Activity {
         branding.setOrientation(LinearLayout.VERTICAL);
         branding.setGravity(Gravity.CENTER_HORIZONTAL);
         android.widget.ImageView mark = new android.widget.ImageView(this);
-        mark.setImageResource(R.drawable.voxsila_icon);
+        // Actual original artwork, including the original wordmark and underline.
+        mark.setImageResource(R.drawable.voxsila_brand_source);
         mark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        mark.setContentDescription(getString(R.string.app_name));
         brandLogo = mark;
-        int logoSize = Math.max(56, Math.min(88, getResources().getConfiguration().screenHeightDp / 8));
-        branding.addView(mark, new LinearLayout.LayoutParams(dp(logoSize), dp(logoSize)));
-        TextView title = label(getString(R.string.app_name), 32, 0xFF261270, true);
+        int logoHeight = Math.max(100, Math.min(138, getResources().getConfiguration().screenHeightDp / 5));
+        branding.addView(mark, new LinearLayout.LayoutParams(dp(logoHeight), dp(logoHeight)));
+        TextView title = label(getString(R.string.app_name), 30, 0xFF261270, true);
         title.setGravity(Gravity.CENTER);
         title.setIncludeFontPadding(false);
-        title.setLetterSpacing(-0.035f);
+        title.setVisibility(View.GONE);
+        brandCompactTitle = title;
         branding.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        brandUnderline = new BrandUnderline(this);
-        branding.addView(brandUnderline, new LinearLayout.LayoutParams(dp(90), dp(10)));
         header.addView(branding, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         settingsButton = new Button(this);
@@ -481,7 +481,7 @@ public class MainActivity extends Activity {
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
         if (brandLogo != null) brandLogo.setVisibility(open ? View.GONE : View.VISIBLE);
-        if (brandUnderline != null) brandUnderline.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (brandCompactTitle != null) brandCompactTitle.setVisibility(open ? View.VISIBLE : View.GONE);
         if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
@@ -878,23 +878,6 @@ public class MainActivity extends Activity {
             path.cubicTo(w*.32f,h-bottom*.02f,w*.62f,h+bottom*.04f,w,h-bottom*.55f);
             path.lineTo(w,h); path.close(); canvas.drawPath(path,paint);
             paint.setShader(null);
-        }
-    }
-
-    private final class BrandUnderline extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        BrandUnderline(Context context) { super(context); }
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            paint.setShader(new LinearGradient(0, 0, w, 0,
-                    new int[]{0xFF9C28F4, 0xFF365BE7, 0xFF00D8E8}, null, Shader.TileMode.CLAMP));
-            Path p = new Path();
-            p.moveTo(0,h); p.cubicTo(w*.28f, -h*.4f, w*.63f, h*.65f, w, 0);
-            p.cubicTo(w*.72f, h*1.45f, w*.34f, h*.3f, 0,h);
-            p.close();
-            canvas.drawPath(p,paint);
         }
     }
 

@@ -1,32 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Open orbital arcs, ribbon V, waveform and speech bubble. -->
-    <path android:pathData="M14,34 C29,3 66,-5 91,13 C61,2 34,15 14,34 Z">
-        <aapt:attr name="android:fillColor"><gradient android:startX="14" android:startY="34" android:endX="88" android:endY="5" android:startColor="#8314E8" android:centerColor="#3458F2" android:endColor="#02DDEB"/></aapt:attr>
-    </path>
-    <path android:pathData="M10,39 C7,65 25,92 48,102 C21,92 5,70 10,39 Z" android:fillColor="#B36AF9"/>
-    <path android:pathData="M100,43 C105,79 79,104 51,104 C31,104 20,94 17,89 C39,106 72,100 89,80 C100,65 103,51 100,43 Z">
-        <aapt:attr name="android:fillColor"><gradient android:startX="20" android:startY="104" android:endX="102" android:endY="40" android:startColor="#B377FC" android:centerColor="#305DE7" android:endColor="#02D1EB"/></aapt:attr>
-    </path>
-    <!-- Dark folded surface of the ribbon. -->
-    <path android:pathData="M8,39 C15,23 34,28 43,41 L62,68 C70,80 76,72 84,61 L58,96 C48,104 36,93 28,80 L9,49 C6,45 6,42 8,39 Z">
-        <aapt:attr name="android:fillColor"><gradient android:startX="11" android:startY="32" android:endX="61" android:endY="96" android:startColor="#C142FB" android:centerColor="#6126C9" android:endColor="#21086E"/></aapt:attr>
-    </path>
-    <!-- Continuous front ribbon from purple into cyan. -->
-    <path android:pathData="M9,39 C19,29 29,33 39,48 L57,72 C61,78 64,78 70,71 L85,48 C94,35 104,34 105,41 C97,43 93,54 84,69 L66,94 C56,106 44,102 35,90 C23,73 20,56 9,39 Z">
-        <aapt:attr name="android:fillColor"><gradient android:startX="20" android:startY="35" android:endX="98" android:endY="59" android:startColor="#E25AFC" android:centerColor="#7339F0" android:endColor="#01D7EE"/></aapt:attr>
-    </path>
-    <path android:pathData="M39,82 C49,99 59,101 71,85 L85,66 C94,52 98,43 105,41 C103,52 94,70 84,84 C72,101 58,109 48,98 Z">
-        <aapt:attr name="android:fillColor"><gradient android:startX="45" android:startY="97" android:endX="104" android:endY="45" android:startColor="#B16CF6" android:centerColor="#2352D9" android:endColor="#007CA9"/></aapt:attr>
-    </path>
-    <path android:strokeWidth="4.8" android:strokeLineCap="round" android:strokeColor="#9841F2" android:pathData="M39,38 V47 M47,30 V54"/>
-    <path android:strokeWidth="4.8" android:strokeLineCap="round" android:strokeColor="#535DF2" android:pathData="M55,23 V60 M63,30 V54"/>
-    <path android:strokeWidth="4.8" android:strokeLineCap="round" android:strokeColor="#05CDE8" android:pathData="M71,38 V47"/>
-    <path android:pathData="M78,16 H94 C101,16 106,21 106,28 C106,35 101,40 94,40 H84 L77,45 L79,39 C72,38 70,33 70,28 C70,21 73,16 78,16 Z">
-        <aapt:attr name="android:fillColor"><gradient android:startX="73" android:startY="16" android:endX="104" android:endY="40" android:startColor="#E557F9" android:centerColor="#7E3CEB" android:endColor="#2266DA"/></aapt:attr>
-    </path>
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.4" android:strokeLineCap="round" android:pathData="M80,28 h0.2 M88,28 h0.2 M96,28 h0.2"/>
-</vector>
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/voxsila_launcher_source"
+    android:gravity="fill"
+    android:filter="true" />
