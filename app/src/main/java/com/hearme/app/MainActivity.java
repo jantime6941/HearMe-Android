@@ -51,7 +51,6 @@ public class MainActivity extends Activity {
     private Switch displaySwitch;
     private LinearLayout options;
     private Button settingsButton;
-    private View brandLogo, brandCompactTitle;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -237,26 +236,9 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        // Center the logo/wordmark independently of the settings button.
+        // Step 81: keep only a compact settings row, reserving the remaining
+        // screen height for the transcript. The launcher icon is unchanged.
         android.widget.FrameLayout header = new android.widget.FrameLayout(this);
-        LinearLayout branding = new LinearLayout(this);
-        branding.setOrientation(LinearLayout.VERTICAL);
-        branding.setGravity(Gravity.CENTER_HORIZONTAL);
-        android.widget.ImageView mark = new android.widget.ImageView(this);
-        // Actual original artwork, including the original wordmark and underline.
-        mark.setImageResource(R.drawable.voxsila_brand_source);
-        mark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        mark.setContentDescription(getString(R.string.app_name));
-        brandLogo = mark;
-        int logoHeight = Math.max(100, Math.min(138, getResources().getConfiguration().screenHeightDp / 5));
-        branding.addView(mark, new LinearLayout.LayoutParams(dp(logoHeight), dp(logoHeight)));
-        TextView title = label(getString(R.string.app_name), 30, 0xFF261270, true);
-        title.setGravity(Gravity.CENTER);
-        title.setIncludeFontPadding(false);
-        title.setVisibility(View.GONE);
-        brandCompactTitle = title;
-        branding.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        header.addView(branding, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         settingsButton = new Button(this);
         settingsButton.setText("⚙︎");
@@ -274,9 +256,9 @@ public class MainActivity extends Activity {
         settingsButton.setContentDescription(HearMeText.t("ตั้งค่า"));
         android.widget.FrameLayout.LayoutParams gearParams = new android.widget.FrameLayout.LayoutParams(
                 dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
-        gearParams.topMargin = dp(8);
+        gearParams.topMargin = 0;
         header.addView(settingsButton, gearParams);
-        layout.addView(header, fullRow(0));
+        layout.addView(header, new LinearLayout.LayoutParams(-1, dp(48)));
 
         options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
@@ -369,7 +351,7 @@ public class MainActivity extends Activity {
 
         LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFC8BDFF, 24);
         LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
-        transcriptParams.topMargin = dp(10);
+        transcriptParams.topMargin = dp(4);
         layout.addView(transcriptCard, transcriptParams);
         LinearLayout transcriptHeader = new LinearLayout(this);
         transcriptHeader.setOrientation(LinearLayout.HORIZONTAL);
@@ -516,8 +498,6 @@ public class MainActivity extends Activity {
 
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (brandLogo != null) brandLogo.setVisibility(open ? View.GONE : View.VISIBLE);
-        if (brandCompactTitle != null) brandCompactTitle.setVisibility(open ? View.VISIBLE : View.GONE);
         if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
