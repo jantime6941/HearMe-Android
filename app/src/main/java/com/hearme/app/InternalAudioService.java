@@ -59,9 +59,10 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
-    // Step 82: prefer a natural pause, with a shorter cap for Thai latency.
-    private static final int THAI_TARGET_SIZE = ASR_RATE * 12 / 10;
-    private static final int THAI_CHUNK_SIZE = ASR_RATE * 18 / 10;
+    // Step 82.1: restore the previous Thai context window after worse recognition.
+    // Preserve natural boundaries and prioritize recognition accuracy.
+    private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
+    private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
@@ -321,13 +322,11 @@ public class InternalAudioService extends Service {
                     // Only skip high-confidence music/singing with little speech evidence.
                     // Never reject a segment merely because music is present.
                     long taggingStart = SystemClock.elapsedRealtime();
-                    // Keep speech moving if capture has outrun the decoder.
-                    // Only the optional song classifier is skipped; GTCRN and VAD stay active.
-                    boolean catchingUp = !chunks.isEmpty() ||
-                            SystemClock.elapsedRealtime() - chunk.queuedAt > 900;
-                    boolean musicOnly = !catchingUp && musicGate.isLikelyMusicOnly(chunk.samples);
-                    filterStatus += " | " + (catchingUp ? "ตรวจเพลง: ข้ามชั่วคราวเพื่อลดคิว" : musicGate.status);
-                    filterStatus += String.format(Locale.US, " (%.2f วิ)", (SystemClock.elapsedRealtime()-taggingStart)/1000.0);
+                    // Do not bypass song detection simply because a queue has formed.
+                    boolean musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
+                    long taggingMs = SystemClock.elapsedRealtime() - taggingStart;
+                    filterStatus += " | " + musicGate.status;
+                    filterStatus += String.format(Locale.US, " (%.2f วิ)", taggingMs/1000.0);
                     if (!isCurrent(epoch)) continue;
                     if (musicOnly) {
                         aiStatus = "ข้ามช่วงที่น่าจะเป็นเพลง";
@@ -338,8 +337,7 @@ public class InternalAudioService extends Service {
                     String text = engine.transcribe(cleaned, ASR_RATE);
                     // Verify the recurring standalone false greeting against an
                     // independent model, not a blacklist of legitimate words.
-                    if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)
-                            && chunks.isEmpty() && SystemClock.elapsedRealtime() - chunk.queuedAt < 1200) {
+                    if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
                         if (verifier == null && !verifierUnavailable) {
                             android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
                             android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
@@ -382,8 +380,8 @@ public class InternalAudioService extends Service {
                     long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
                     if (!isCurrent(epoch)) continue;
                     filterStatus += String.format(Locale.US,
-                            "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | AI ใช้ %.1f วิ",
-                            cleaned.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, decodeMs / 1000.0);
+                            "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | ตรวจเพลง %.2f วิ | AI ใช้ %.2f วิ",
+                            cleaned.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, taggingMs / 1000.0, decodeMs / 1000.0);
                     if (text.isEmpty()) {
                         emptyRecognitions.incrementAndGet();
                         aiStatus = "กำลังรอเสียงพูด"; continue;
@@ -839,7 +837,7 @@ public class InternalAudioService extends Service {
         private static final int FRAME = ASR_RATE / 50;
         private static final int PRE_ROLL = 15; // 300 ms
         private static final int START_FRAMES = 2; // 40 ms
-        private static final int END_FRAMES = 13; // 260 ms
+        private static final int END_FRAMES = 16; // 320 ms
         private static final int SOFT_PAUSE_FRAMES = 6; // 120 ms
         private static final int MIN_ACTIVE = 5; // 100 ms total activity
         private static final int MIN_CONTINUATION = 2; // retain short tails after a hard split
