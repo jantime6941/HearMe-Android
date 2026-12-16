@@ -216,20 +216,12 @@ public class InternalAudioService extends Service {
                 floatingManager = new FloatingWindowManager(context);
             }
             if (!floatingManager.show()) return false;
-            floatingManager.updateCaption(history.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายใน...") : recentOverlayText());
+            floatingManager.updateCaption(history.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายใน...") : history.peekLast());
             return true;
         } catch (RuntimeException e) { return false; }
     }
     private boolean isCurrentLanguage(int epoch, LanguageConfig cfg) {
         return isCurrent(epoch) && languageConfig == cfg;
-    }
-
-    // Main-thread only. Retain three recent segments without delaying new captions.
-    private String recentOverlayText() {
-        java.util.ArrayList<String> recent = new java.util.ArrayList<>(3);
-        java.util.Iterator<String> it = history.descendingIterator();
-        while (it.hasNext() && recent.size() < 3) recent.add(0, it.next());
-        return android.text.TextUtils.join("\n", recent);
     }
 
     private void publishCaption(String rawText, int epoch, LanguageConfig cfg) {
@@ -245,7 +237,7 @@ public class InternalAudioService extends Service {
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
-                try { floatingManager.updateCaption(recentOverlayText()); }
+                try { floatingManager.updateCaption(text); }
                 catch (RuntimeException e) { hideOverlay(); }
             }
         });
