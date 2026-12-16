@@ -970,15 +970,19 @@ public class MainActivity extends Activity {
             syncLiveLanguages();
             internalStartDeadline = 0;
             internalWasActive = true;
-            status.setText(HearMeText.status(InternalAudioService.getCaptureStatus()));
+            String currentStatus = HearMeText.status(InternalAudioService.getCaptureStatus());
+            if (!currentStatus.contentEquals(status.getText())) status.setText(currentStatus);
             String text = InternalAudioService.getCaptionText();
             String visible = text.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายในเครื่อง...") : text;
             if (!visible.contentEquals(captions.getText())) {
+                // Follow live captions only when the reader is already near the bottom.
+                // Someone scrolling back to read must not be pulled to the latest line.
+                ScrollView scroll = captions.getParent() instanceof ScrollView
+                        ? (ScrollView) captions.getParent() : null;
+                boolean follow = scroll != null &&
+                        captions.getBottom() - scroll.getHeight() - scroll.getScrollY() <= dp(48);
                 captions.setText(visible);
-                if (captions.getParent() instanceof ScrollView) {
-                    ScrollView scroll = (ScrollView) captions.getParent();
-                    scroll.post(() -> scroll.fullScroll(android.view.View.FOCUS_DOWN));
-                }
+                if (follow) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
             }
         } else if (internal && (internalWasActive || (internalStartDeadline != 0 && now >= internalStartDeadline))) {
             internalWasActive = false;
