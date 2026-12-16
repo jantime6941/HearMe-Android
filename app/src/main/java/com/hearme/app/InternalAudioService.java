@@ -324,9 +324,22 @@ public class InternalAudioService extends Service {
                         aiStatus = "ข้ามช่วงที่น่าจะเป็นเพลง";
                         continue;
                     }
+                    // Step 84: preserve the proven Step 83 audio path for clean
+                    // speech and unknown scenes. Only mixed music/speech gets
+                    // a gentle speech-guided attenuation pass.
+                    long adaptiveStart = SystemClock.elapsedRealtime();
+                    float[] recognitionAudio = cleaned;
+                    if (musicGate.mixedMusic && filters.hasDenoiser()) {
+                        recognitionAudio = filters.attenuateNonSpeech(cleaned);
+                    }
+                    long adaptiveMs = SystemClock.elapsedRealtime() - adaptiveStart;
+                    filterStatus += recognitionAudio != cleaned
+                            ? " | ลดเพลงอัตโนมัติ: ทำงาน"
+                            : " | ลดเพลงอัตโนมัติ: ใช้เสียงเดิม";
+                    if (!isCurrent(epoch)) continue;
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
-                    String text = engine.transcribe(cleaned, ASR_RATE);
+                    String text = engine.transcribe(recognitionAudio, ASR_RATE);
                     // Verify the recurring standalone false greeting against an
                     // independent model, not a blacklist of legitimate words.
                     if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
@@ -349,7 +362,7 @@ public class InternalAudioService extends Service {
                             try {
                                 // Reuse the enhanced samples rather than running the
                                 // denoiser twice on the same speech segment.
-                                String alternative = verifier.transcribe(cleaned, ASR_RATE);
+                                String alternative = verifier.transcribe(recognitionAudio, ASR_RATE);
                                 if (!isGreetingCandidate(alternative)) {
                                     // If the second model hears a different phrase, use
                                     // that reading; if it hears nothing, withhold the greeting.
@@ -372,8 +385,8 @@ public class InternalAudioService extends Service {
                     long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
                     if (!isCurrent(epoch)) continue;
                     filterStatus += String.format(Locale.US,
-                            "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | ตรวจเพลง %.2f วิ | AI ใช้ %.2f วิ",
-                            cleaned.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, taggingMs / 1000.0, decodeMs / 1000.0);
+                            "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | ตรวจเพลง %.2f วิ | ลดเพลง %.2f วิ | AI ใช้ %.2f วิ",
+                            recognitionAudio.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, taggingMs / 1000.0, adaptiveMs / 1000.0, decodeMs / 1000.0);
                     if (text.isEmpty()) {
                         emptyRecognitions.incrementAndGet();
                         aiStatus = "กำลังรอเสียงพูด"; continue;
@@ -508,6 +521,8 @@ public class InternalAudioService extends Service {
         private Object tagger;
         private java.lang.reflect.Method createStream, compute, accept, streamRelease, getName, getProb;
         String status = "ตรวจเพลง: ไม่พร้อม";
+        // Reset on every classification, including short/invalid audio.
+        boolean mixedMusic;
         MusicGate(Context context) {
             try {
                 String modelPath = "audio_tagging/model.int8.onnx";
@@ -544,8 +559,12 @@ public class InternalAudioService extends Service {
         }
 
         boolean isLikelyMusicOnly(float[] samples) {
+            mixedMusic = false;
             // Preserve short utterances; the model has not been validated for them.
-            if (tagger==null || samples.length < ASR_RATE) return false;
+            if (tagger==null || samples.length < ASR_RATE) {
+                status = tagger==null ? "ตรวจเพลง: ไม่พร้อม" : "ตรวจเพลง: ช่วงเสียงสั้น";
+                return false;
+            }
             Object stream=null;
             try {
                 stream=createStream.invoke(tagger);
@@ -573,8 +592,12 @@ public class InternalAudioService extends Service {
                 if (!sawSpeech || !sawSinging || !sawMusic) return false;
                 boolean skip = (singing>=0.80f && speech<0.12f) ||
                                (music>=0.92f && speech<0.08f);
+                // Do not change the existing music-only thresholds. Apply the
+                // optional mask only with simultaneous speech/music evidence.
+                mixedMusic = !skip && speech >= 0.15f &&
+                        (music >= 0.55f || singing >= 0.45f);
                 status=String.format(Locale.US,"ตรวจเพลง: พูด %.2f / ร้อง %.2f / เพลง %.2f%s",
-                        speech,singing,music,skip?" (ข้าม)":"");
+                        speech,singing,music,skip?" (ข้าม)":mixedMusic?" (เสียงผสม)":"");
                 return skip;
             } catch (Exception | LinkageError | OutOfMemoryError error) {
                 android.util.Log.w("VoxSilaMusic","Audio tagging failed; preserving audio",error);
@@ -701,6 +724,56 @@ public class InternalAudioService extends Service {
                 android.util.Log.w("HearMeFilters", "VAD failed; using sustained energy fallback", e);
                 release(vad); vad = null;
                 return hasSustainedEnergy(input);
+            }
+        }
+
+        // Step 84: soft speech mask on the already-enhanced waveform.
+        // This is NOT source separation; never remove samples or mute speech.
+        // Preserve ~160 ms on each side of plausible speech and taper gain.
+        // Fail open when VAD is unavailable, uncertain, or no attenuation is needed.
+        float[] attenuateNonSpeech(float[] input) {
+            if (vad == null || input == null || input.length < ASR_RATE) return input;
+            try {
+                vadReset.invoke(vad);
+                int count = (input.length + VAD_WINDOW - 1) / VAD_WINDOW;
+                float[] probabilities = new float[count];
+                float[] window = new float[VAD_WINDOW];
+                boolean hasReliableSpeech = false;
+                for (int i = 0; i < count; i++) {
+                    java.util.Arrays.fill(window, 0f);
+                    int offset = i * VAD_WINDOW;
+                    System.arraycopy(input, offset, window, 0, Math.min(VAD_WINDOW, input.length - offset));
+                    float p = ((Number) vadCompute.invoke(vad, (Object) window)).floatValue();
+                    if (!Float.isFinite(p) || p < 0f || p > 1f) return input;
+                    probabilities[i] = p;
+                    if (p >= VAD_STRONG) hasReliableSpeech = true;
+                }
+                if (!hasReliableSpeech) return input;
+                float[] gains = new float[count];
+                boolean reduced = false;
+                for (int i = 0; i < count; i++) {
+                    float nearby = 0f;
+                    for (int j = Math.max(0, i - 5); j <= Math.min(count - 1, i + 5); j++)
+                        nearby = Math.max(nearby, probabilities[j]);
+                    // Protect quiet consonants and all uncertain frames. Reduce
+                    // only sustained low speech probability, by at most ~8 dB.
+                    gains[i] = nearby >= 0.30f ? 1f :
+                            0.40f + 0.60f * Math.min(1f, nearby / 0.30f);
+                    if (gains[i] < 0.95f) reduced = true;
+                }
+                if (!reduced) return input;
+                float[] out = new float[input.length];
+                for (int i = 0; i < input.length; i++) {
+                    int frame = i / VAD_WINDOW;
+                    float fraction = (i % VAD_WINDOW) / (float) VAD_WINDOW;
+                    float next = gains[Math.min(frame + 1, count - 1)];
+                    float gain = gains[frame] + (next - gains[frame]) * fraction;
+                    out[i] = input[i] * gain;
+                }
+                return out;
+            } catch (Exception | LinkageError e) {
+                android.util.Log.w("VoxSilaMusic", "Adaptive mask failed; preserving Step 83 audio", e);
+                return input;
             }
         }
 
