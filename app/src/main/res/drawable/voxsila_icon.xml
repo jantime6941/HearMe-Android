@@ -1,5 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
-<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/voxsila_launcher_source"
-    android:gravity="fill"
-    android:filter="true" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+<path android:fillColor="#2C2051" android:pathData="M0,0H108V108H0Z"/>
+<path android:fillColor="#A48AFF" android:pathData="M18,43H90V84Q90,90 84,90H24Q18,90 18,84Z"/>
+<path android:fillColor="#FFFFFF" android:pathData="M18,32L84,15L90,35L24,52Z"/>
+<path android:fillColor="#2C2051" android:pathData="M29,29L39,26L53,44L43,47ZM53,23L63,20L77,38L67,41Z"/>
+<path android:fillColor="#2C2051" android:pathData="M29,62H79V77H29Z"/>
+<path android:fillColor="#FFFFFF" android:pathData="M34,66H55V73H34ZM60,66H74V73H60Z"/>
+</vector>

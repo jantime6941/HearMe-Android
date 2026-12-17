@@ -18,6 +18,7 @@ public class WhisperEngine {
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
+        final boolean cinema = "cinema-auto".equals(language);
         if ("th".equals(language) && !forceWhisper) {
 
             OfflineTransducerModelConfig thai =
@@ -38,8 +39,9 @@ public class WhisperEngine {
 
             whisper.setEncoder("whisper/base-encoder.int8.onnx");
             whisper.setDecoder("whisper/base-decoder.int8.onnx");
-            whisper.setLanguage(language);
-            whisper.setTask("transcribe");
+            // Automatic speech language; English is the internal translation bridge.
+            whisper.setLanguage(cinema ? "" : language);
+            whisper.setTask(cinema ? "translate" : "transcribe");
 
             model.setWhisper(whisper);
             model.setTokens("whisper/base-tokens.txt");

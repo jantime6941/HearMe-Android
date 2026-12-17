@@ -1,2 +1,2 @@
-# HearMe-Android
-Real-time captions and live translation for Android.
+# VoxSila Cinema — experimental 0.1.0-alpha
+Separate Android package com.voxsila.cinema. Based on original VoxSila Step 86 (4820399ac3eaf0ba214b85aa9e3e3f971e39c7e9); original branch unchanged. Cinema captures only Android-permitted playback. Whisper multilingual Small uses automatic language selection and translates each audio chunk to English, then ML Kit translates English to the chosen target. English bridge may lose nuance and is not guaranteed mixed-language recognition. Existing GTCRN/VAD/music gate remain; not source separation. Longer context: target 2.4 s, maximum 3.2 s after first segment. Offline ASR; translation model download may initially require internet. No DRM bypass. Test against known subtitles and original Step 86. No merge until validated.

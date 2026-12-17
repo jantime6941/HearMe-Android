@@ -66,11 +66,12 @@ public class InternalAudioService extends Service {
     // Preserve natural boundaries and prioritize recognition accuracy.
     private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
     private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
-    private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
+    private static final int OTHER_CHUNK_SIZE = ASR_RATE * 32 / 10;
+    private static final int CINEMA_TARGET_SIZE = ASR_RATE * 24 / 10;
     // Step 86: only the first emitted segment gets an earlier endpoint.
     // These are capture durations, not guaranteed end-to-end caption times.
-    private static final int FIRST_TARGET_SIZE = ASR_RATE;
-    private static final int FIRST_CHUNK_SIZE = ASR_RATE * 14 / 10;
+    private static final int FIRST_TARGET_SIZE = ASR_RATE * 14 / 10;
+    private static final int FIRST_CHUNK_SIZE = ASR_RATE * 2;
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
     private volatile int captureEpoch;
@@ -116,7 +117,7 @@ public class InternalAudioService extends Service {
         return s != null && s.running ? s.languageConfig : null;
     }
     private static boolean supported(String source, String target) {
-        return source != null && target != null && !"eo".equals(source) && !"ga".equals(source)
+        return "en".equals(source) && target != null
                 && TranslateLanguage.getAllLanguages().contains(source)
                 && TranslateLanguage.getAllLanguages().contains(target);
     }
@@ -291,7 +292,7 @@ public class InternalAudioService extends Service {
                 final long modelStart = SystemClock.elapsedRealtime();
                 aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                 try {
-                    engine = new WhisperEngine(this, initialSource);
+                    engine = new WhisperEngine(this, "cinema-auto");
                     engineSource = initialSource;
                     startupModelMs = SystemClock.elapsedRealtime() - modelStart;
                     if (running) aiStatus = "กำลังรอเสียงพูด";
@@ -316,7 +317,7 @@ public class InternalAudioService extends Service {
                         if (verifier != null) { verifier.close(); verifier = null; }
                         verifierUnavailable = false;
                         engineSource = null;
-                        engine = new WhisperEngine(this, cfg.source);
+                        engine = new WhisperEngine(this, "cinema-auto");
                         engineSource = cfg.source;
                     }
                     if (!isCurrent(epoch)) continue;
@@ -849,7 +850,7 @@ public class InternalAudioService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, HearMeText.t("VoxSila - เสียงภายในเครื่อง"),
+                new NotificationChannel(CHANNEL, HearMeText.t("VoxSila Cinema - เสียงภายในเครื่อง"),
                         NotificationManager.IMPORTANCE_LOW));
     }
 
@@ -866,7 +867,7 @@ public class InternalAudioService extends Service {
         captionText = "";
         String source = intent.getStringExtra(EXTRA_SOURCE);
         String target = intent.getStringExtra(EXTRA_TARGET);
-        if (source == null) source = "th";
+        source = "en"; // English bridge, not the spoken language
         if (target == null) target = source;
         if (!supported(source, target)) {
             fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");
@@ -914,7 +915,7 @@ public class InternalAudioService extends Service {
                 new Intent(this, InternalAudioService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setContentTitle(HearMeText.t("VoxSila - เสียงภายในเครื่อง"))
+                .setContentTitle(HearMeText.t("VoxSila Cinema - เสียงภายในเครื่อง"))
                 .setContentText(HearMeText.status(message))
                 .setStyle(new Notification.BigTextStyle().bigText(HearMeText.status(message)))
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -1090,7 +1091,7 @@ public class InternalAudioService extends Service {
                 if (segmenter == null) {
                     boolean thai = "th".equals(languageConfig.source);
                     int maxSamples = thai ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
-                    int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
+                    int targetSamples = thai ? THAI_TARGET_SIZE : CINEMA_TARGET_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples, audio -> enqueue(audio, epoch));
                 }
                 if (!isCurrent(epoch)) continue;

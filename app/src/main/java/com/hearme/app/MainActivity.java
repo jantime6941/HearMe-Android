@@ -258,6 +258,11 @@ public class MainActivity extends Activity {
                 dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
         gearParams.topMargin = 0;
         header.addView(settingsButton, gearParams);
+        TextView cinemaTitle = label(getString(R.string.app_name), 20, INK, true);
+        android.widget.FrameLayout.LayoutParams titleParams = new android.widget.FrameLayout.LayoutParams(-1, -1);
+        titleParams.rightMargin = dp(56);
+        cinemaTitle.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(cinemaTitle, titleParams);
         layout.addView(header, new LinearLayout.LayoutParams(-1, dp(48)));
 
         options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
@@ -268,9 +273,7 @@ public class MainActivity extends Activity {
         audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
         languageSpinner = makeSpinner(languageLabels(""));
         translationSpinner = makeSpinner(languageLabels(""));
-        addChoice(options, HearMeText.t("แหล่งเสียง"), audioSourceSpinner);
-        addDivider(options);
-        addChoice(options, HearMeText.t("ภาษาเสียง"), languageSpinner);
+        options.addView(label(HearMeText.t("ภาษาเสียง") + ": " + HearMeText.t("อัตโนมัติ"), 15, INK, true), fullRow(4));
         addDivider(options);
         addChoice(options, HearMeText.t("ภาษาซับ"), translationSpinner);
         addDivider(options);
@@ -284,7 +287,7 @@ public class MainActivity extends Activity {
         displaySwitch.setTrackTintList(new ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{PURPLE, 0xFFC6C0DC}));
-        options.addView(displaySwitch, fullRow(0));
+        // Cinema displays only the target language.
         addDivider(options);
         mainFontSize = Math.max(14, Math.min(42, getSharedPreferences(PREF_UI, MODE_PRIVATE).getInt("main_font", 22)));
         LinearLayout sizeRow = new LinearLayout(this);
@@ -337,6 +340,10 @@ public class MainActivity extends Activity {
             pendingConfirmed = state.getBoolean("pending_confirmed", false);
         }
 
+        audioSourceSpinner.setSelection(1);
+        languageSpinner.setSelection(languageIndex("en", 1));
+        displaySwitch.setChecked(false);
+        switchingToMicrophone = false;
         status = label(HearMeText.t("กำลังเชื่อมต่อระบบรับเสียง..."), 14, 0xFF145A47, true);
         // Step 75.3: keep diagnostics out of the reading area. Long-press
         // Settings to inspect the current status without stopping capture.
@@ -511,7 +518,7 @@ public class MainActivity extends Activity {
     private void readSettingIntent(Intent intent) {
         if (intent == null) return;
         String field = intent.getStringExtra(EXTRA_SETTING_FIELD);
-        if (field == null) return;
+        if (field == null || !"target".equals(field)) return;
         int value = intent.getIntExtra(EXTRA_SETTING_VALUE, -1);
         intent.removeExtra(EXTRA_SETTING_FIELD);
         intent.removeExtra(EXTRA_SETTING_VALUE);
@@ -676,11 +683,11 @@ public class MainActivity extends Activity {
 
     private void showUsageGuide() {
         String[] steps = {
-                "เลือกแหล่งเสียง: ไมโครโฟน หรือเสียงภายในเครื่อง",
-                "เลือกภาษาเสียงและภาษาซับในการตั้งค่า",
+                "เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง",
+                "เลือกภาษาซับในการตั้งค่า",
                 "กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น",
                 "กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย",
-                "เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง"
+                "ภาษาเสียงอัตโนมัติ — ทดลองแปลผ่านภาษาอังกฤษ"
         };
         StringBuilder message = new StringBuilder();
         for (int i = 0; i < steps.length; i++) {
@@ -1105,7 +1112,7 @@ public class MainActivity extends Activity {
             return;
         }
         int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
-        String sourceCode = LANGUAGES[sourceIndex][0];
+        String sourceCode = "en";
         if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
             showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
@@ -1146,7 +1153,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(this, InternalAudioService.class)
                 .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data)
-                .putExtra(InternalAudioService.EXTRA_SOURCE, LANGUAGES[sourceIndex][0])
+                .putExtra(InternalAudioService.EXTRA_SOURCE, "en")
                 .putExtra(InternalAudioService.EXTRA_TARGET, LANGUAGES[targetIndex][0])
                 .putExtra(InternalAudioService.EXTRA_BOTH, false);
         try {
@@ -1211,6 +1218,9 @@ final class HearMeText {
     private static final java.util.Map<String,String[]> EXTRA_TEXT = new java.util.HashMap<>();
     private static volatile String appLanguage = "auto";
     static {
+        put("อัตโนมัติ", "Automatic", "自動", "자동", "自动");
+        put("เลือกภาษาซับในการตั้งค่า", "Select subtitle language in settings", "設定で字幕言語を選択", "설정에서 자막 언어 선택", "在设置中选择字幕语言");
+        put("ภาษาเสียงอัตโนมัติ — ทดลองแปลผ่านภาษาอังกฤษ", "Automatic speech language — experimental English bridge", "音声言語は自動判定（英語経由の試験翻訳）", "음성 언어 자동 감지 — 영어 경유 시험 번역", "自动识别语音语言 — 实验性英语中转翻译");
         putExtra("ภาษาแอป", "Ngôn ngữ ứng dụng", "Bahasa aplikasi", "Bahasa aplikasi", "Idioma de la aplicación", "Langue de l’application", "App-Sprache", "Idioma do aplicativo", "Язык приложения", "Lingua dell’app", "Uygulama dili", "App-taal", "Język aplikacji", "Мова застосунку", "لغة التطبيق", "ऐप की भाषा", "অ্যাপের ভাষা", "Wika ng app", "Appspråk", "செயலி மொழி", "ایپ کی زبان");
         putExtra("ตามภาษาของเครื่อง", "Theo hệ thống", "Ikuti sistem", "Ikut sistem", "Predeterminado del sistema", "Langue du système", "Systemsprache", "Idioma do sistema", "Язык системы", "Lingua di sistema", "Sistem dili", "Systeemtaal", "Język systemu", "Мова системи", "لغة النظام", "सिस्टम की भाषा", "সিস্টেমের ভাষা", "Wika ng system", "Systemspråk", "சாதன மொழி", "سسٹم کی زبان");
         putExtra("ตัวช่วยสื่อสารสำหรับทุกคน", "Giao tiếp cho mọi người", "Komunikasi untuk semua", "Komunikasi untuk semua", "Comunicación para todos", "Communication pour tous", "Kommunikation für alle", "Comunicação para todos", "Общение для всех", "Comunicazione per tutti", "Herkes için iletişim", "Communicatie voor iedereen", "Komunikacja dla wszystkich", "Спілкування для всіх", "التواصل للجميع", "सभी के लिए संवाद", "সবার জন্য যোগাযোগ", "Komunikasyon para sa lahat", "Kommunikation för alla", "அனைவருக்கும் தொடர்பு", "سب کے لیے رابطہ");
@@ -1304,7 +1314,7 @@ final class HearMeText {
         put("ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว", "Language unsupported or session ended", "未対応の言語、またはセッション終了", "지원하지 않는 언어이거나 세션이 종료되었습니다", "不支持该语言或会话已结束");
         put("กรุณาเปิด VoxSila เพื่อเปลี่ยนภาษา", "Open VoxSila to change language", "VoxSila を開いて言語を変更", "VoxSila를 열어 언어 변경", "打开 VoxSila 更改语言");
         put("สิ้นสุดการใช้งาน", "End session", "セッション終了", "세션 종료", "结束会话");
-        put("VoxSila - เสียงภายในเครื่อง", "VoxSila - Device audio", "VoxSila - 端末の音声", "VoxSila - 기기 오디오", "VoxSila - 设备音频");
+        put("VoxSila Cinema - เสียงภายในเครื่อง", "VoxSila Cinema - Device audio", "VoxSila Cinema - 端末の音声", "VoxSila Cinema - 기기 오디오", "VoxSila Cinema - 设备音频");
         put("กำลังเชื่อมต่อระบบรับเสียง...", "Connecting to audio service...", "音声サービスに接続中…", "오디오 서비스 연결 중…", "正在连接音频服务…");
         put("กดเริ่มเพื่อถอดเสียงภายในเครื่อง", "Tap Start to transcribe device audio", "開始をタップして端末の音声を文字起こし", "시작을 눌러 기기 오디오 인식", "点击开始转写设备音频");
         put("กำลังรอเสียงพูด", "Waiting for speech", "音声を待っています", "음성 대기 중", "等待语音");

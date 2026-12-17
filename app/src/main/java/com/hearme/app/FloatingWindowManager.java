@@ -368,8 +368,7 @@ public class FloatingWindowManager {
     private void buildSettings() {
         if (menuBody == null) return;
         menuBody.removeAllViews();
-        choice(HearMeText.t("แหล่งเสียง"),"audio_source",new String[]{HearMeText.t("ไมโครโฟน"),HearMeText.t("ภายในเครื่อง")});
-        choice(HearMeText.t("ภาษาเสียง"),"source",languageNames());
+        addFull(menuBody,label(HearMeText.t("ภาษาเสียง") + ": " + HearMeText.t("อัตโนมัติ"),14),3,-2);
         choice(HearMeText.t("ภาษาซับ"),"target",languageNames());
         divider(menuBody);
         LinearLayout sizeRow = new LinearLayout(context);
