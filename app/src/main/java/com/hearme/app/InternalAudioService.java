@@ -55,6 +55,9 @@ public class InternalAudioService extends Service {
     public static boolean isCaptureActive() { return captureActive; }
     public static String getCaptureStatus() { return captureStatus; }
     private long lastUpdate;
+    private long sessionStartedAt;
+    private volatile long startupModelMs = -1;
+    private volatile long firstCaptionMs = -1;
     public static final String EXTRA_SOURCE = "internal_source";
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
@@ -64,6 +67,10 @@ public class InternalAudioService extends Service {
     private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
     private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
+    // Step 86: only the first emitted segment gets an earlier endpoint.
+    // These are capture durations, not guaranteed end-to-end caption times.
+    private static final int FIRST_TARGET_SIZE = ASR_RATE;
+    private static final int FIRST_CHUNK_SIZE = ASR_RATE * 14 / 10;
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
     private volatile int captureEpoch;
@@ -233,6 +240,10 @@ public class InternalAudioService extends Service {
                 .replace('๘', '8').replace('๙', '9');
         main.post(() -> {
             if (!isCurrentLanguage(epoch, cfg) || activeInstance != this) return;
+            if (firstCaptionMs < 0) {
+                firstCaptionMs = SystemClock.elapsedRealtime() - sessionStartedAt;
+                android.util.Log.i("VoxSilaLatency", "First caption from capture start (includes silence): " + firstCaptionMs + " ms; initial ASR load: " + startupModelMs + " ms");
+            }
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
@@ -271,6 +282,23 @@ public class InternalAudioService extends Service {
             filters = new SpeechFilters(this);
             musicGate = new MusicGate(this);
             filterStatus = filters.status() + " | " + musicGate.status;
+            // Initialize the selected recognizer before waiting for the first audio chunk.
+            // Playback capture is already starting on a separate worker. No extra model
+            // or duplicate recognizer is allocated. If preloading fails, the existing
+            // per-language error/retry path below remains responsible for reporting it.
+            if (running) {
+                final String initialSource = languageConfig.source;
+                final long modelStart = SystemClock.elapsedRealtime();
+                aiStatus = "กำลังโหลด AI ภาษาใหม่...";
+                try {
+                    engine = new WhisperEngine(this, initialSource);
+                    engineSource = initialSource;
+                    startupModelMs = SystemClock.elapsedRealtime() - modelStart;
+                    if (running) aiStatus = "กำลังรอเสียงพูด";
+                } catch (Exception | LinkageError e) {
+                    android.util.Log.w("VoxSilaLatency", "Initial ASR preload failed; will retry on audio", e);
+                }
+            }
             while (running) {
                 AudioChunk chunk = chunks.poll(250, TimeUnit.MILLISECONDS);
                 if (chunk == null) continue;
@@ -865,6 +893,7 @@ public class InternalAudioService extends Service {
                             .addMatchingUsage(AudioAttributes.USAGE_GAME)
                             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                             .build();
+            sessionStartedAt = SystemClock.elapsedRealtime();
             running = true;
             decodeThread = new Thread(this::decodeAudio, "HearMe-Whisper");
             decodeThread.start();
@@ -912,6 +941,7 @@ public class InternalAudioService extends Service {
         private final float[] segment;
         private final int targetSamples;
         private boolean continuation;
+        private boolean firstSegment = true;
         private float[] frame = new float[FRAME];
         private int frameAt, segmentAt, consecutive, activeFrames, silentFrames;
         private double energy;
@@ -960,15 +990,20 @@ public class InternalAudioService extends Service {
             } else {
                 silentFrames++;
             }
+            // After the first actual emission, return to the exact Step 85
+            // segmentation settings. Keep the existing pause and activity rules.
+            int currentTarget = firstSegment ? Math.min(targetSamples, FIRST_TARGET_SIZE) : targetSamples;
+            int currentLimit = firstSegment ? Math.min(segment.length, FIRST_CHUNK_SIZE) : segment.length;
             boolean naturalEnd = silentFrames >= END_FRAMES
-                    || (segmentAt >= targetSamples && silentFrames >= SOFT_PAUSE_FRAMES);
-            if (naturalEnd || segmentAt == segment.length) {
+                    || (segmentAt >= currentTarget && silentFrames >= SOFT_PAUSE_FRAMES);
+            if (naturalEnd || segmentAt >= currentLimit) {
                 boolean continuous = !naturalEnd;
                 int end = continuous ? segmentAt
                         : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
                 int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
                 if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end));
+                    firstSegment = false;
                 }
                 // No re-decoding/duplication of the previous audio.
                 // A forced split must not require a new speech onset.
@@ -1086,6 +1121,8 @@ public class InternalAudioService extends Service {
                         if (isCurrent(epoch) && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
                             lastUpdate = SystemClock.elapsedRealtime();
                             captureStatus = aiStatus + "\n" + filterStatus + "\n" + message +
+                                    (startupModelMs < 0 ? "" : String.format(Locale.US, "\nโหลด AI ครั้งแรก %.2f วิ", startupModelMs / 1000.0)) +
+                                    (firstCaptionMs < 0 ? "" : String.format(Locale.US, " | ซับแรกนับจากเริ่มจับเสียง %.2f วิ", firstCaptionMs / 1000.0)) +
                                     (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง") +
                                     (emptyRecognitions.get() == 0 ? "" : "\nAI ไม่พบข้อความ " + emptyRecognitions.get() + " ช่วงเสียง") +
                                     (translationStatus.isEmpty() ? "" : "\n" + translationStatus) +
