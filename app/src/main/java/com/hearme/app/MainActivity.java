@@ -169,6 +169,18 @@ public class MainActivity extends Activity {
         return 0;
     }
 
+    private String[] sourceLabels() {
+        String[] labels = java.util.Arrays.copyOf(languageLabels(""), LANGUAGES.length + 1);
+        labels[LANGUAGES.length] = HearMeText.t("อัตโนมัติ");
+        return labels;
+    }
+    private int sourceIndex(String code) { return "auto".equals(code) ? LANGUAGES.length : languageIndex(code, 0); }
+    private int safeSourceIndex(int index) { return index >= 0 && index <= LANGUAGES.length ? index : LANGUAGES.length; }
+    private String selectedSourceCode() {
+        int i = safeSourceIndex(languageSpinner.getSelectedItemPosition());
+        return i == LANGUAGES.length ? "auto" : LANGUAGES[i][0];
+    }
+
     private int safeIndex(int index) {
         return index >= 0 && index < LANGUAGES.length ? index : 0;
     }
@@ -271,9 +283,9 @@ public class MainActivity extends Activity {
         addAppLanguageChoice(options);
         addDivider(options);
         audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
-        languageSpinner = makeSpinner(languageLabels(""));
+        languageSpinner = makeSpinner(sourceLabels());
         translationSpinner = makeSpinner(languageLabels(""));
-        options.addView(label(HearMeText.t("ภาษาเสียง") + ": " + HearMeText.t("อัตโนมัติ"), 15, INK, true), fullRow(4));
+        addChoice(options, HearMeText.t("ภาษาเสียง"), languageSpinner);
         addDivider(options);
         addChoice(options, HearMeText.t("ภาษาซับ"), translationSpinner);
         addDivider(options);
@@ -320,7 +332,7 @@ public class MainActivity extends Activity {
         if (!choices.contains("source")) defaults.putInt("source", HearMeText.defaultLanguageIndex());
         if (!choices.contains("target")) defaults.putInt("target", HearMeText.defaultLanguageIndex());
         defaults.apply();
-        languageSpinner.setSelection(safeIndex(choices.getInt("source", HearMeText.defaultLanguageIndex())));
+        languageSpinner.setSelection(safeSourceIndex(choices.getInt("cinema_source_v2", LANGUAGES.length)));
         translationSpinner.setSelection(safeIndex(choices.getInt("target", HearMeText.defaultLanguageIndex())));
         displaySwitch.setChecked(choices.getBoolean("both", false));
         audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : (choices.getInt("audio_source", 0) == 1 ? 1 : 0));
@@ -330,7 +342,7 @@ public class MainActivity extends Activity {
             else if (!InternalAudioService.isCaptureActive()) audioSourceSpinner.setSelection(state.getInt("audio_source", 0) == 1 ? 1 : 0);
             internalRequestPending = state.getBoolean("internal_pending", false);
             internalStartDeadline = state.getLong("internal_deadline", 0);
-            languageSpinner.setSelection(safeIndex(state.getInt("world_source_index", languageSpinner.getSelectedItemPosition())));
+            languageSpinner.setSelection(safeSourceIndex(state.getInt("world_source_index", languageSpinner.getSelectedItemPosition())));
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
             displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
@@ -341,7 +353,6 @@ public class MainActivity extends Activity {
         }
 
         audioSourceSpinner.setSelection(1);
-        languageSpinner.setSelection(languageIndex("en", 1));
         displaySwitch.setChecked(false);
         switchingToMicrophone = false;
         status = label(HearMeText.t("กำลังเชื่อมต่อระบบรับเสียง..."), 14, 0xFF145A47, true);
@@ -470,8 +481,12 @@ public class MainActivity extends Activity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 if (syncingLanguageViews || parent.getSelectedItemPosition() != position) return;
                 InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
-                if (cfg == null || shownLanguageConfig != cfg) return;
-                int index = languageIndex("source".equals(field) ? cfg.source : cfg.target, 0);
+                if (cfg == null) {
+                    if ("source".equals(field)) getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("cinema_source_v2", position).apply();
+                    return;
+                }
+                if (shownLanguageConfig != cfg) return;
+                int index = "source".equals(field) ? sourceIndex(cfg.source) : languageIndex(cfg.target, 0);
                 if (position == index) return;
                 if (!InternalAudioService.changeLanguageIndex(field, position)) {
                     Toast.makeText(MainActivity.this,HearMeText.t("ภาษานี้ยังไม่รองรับ"),Toast.LENGTH_SHORT).show();
@@ -488,12 +503,12 @@ public class MainActivity extends Activity {
         if (cfg == null) { shownLanguageConfig = null; return; }
         if (cfg == shownLanguageConfig) return;
         shownLanguageConfig = cfg;
-        int source = languageIndex(cfg.source, 0), target = languageIndex(cfg.target, 0);
+        int source = sourceIndex(cfg.source), target = languageIndex(cfg.target, 0);
         syncingLanguageViews = true;
         try {
             if (languageSpinner.getSelectedItemPosition() != source) languageSpinner.setSelection(source);
             if (translationSpinner.getSelectedItemPosition() != target) translationSpinner.setSelection(target);
-            getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("source",source)
+            getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("cinema_source_v2",source)
                     .putInt("target",target).apply();
         } finally { syncingLanguageViews = false; }
     }
@@ -518,12 +533,12 @@ public class MainActivity extends Activity {
     private void readSettingIntent(Intent intent) {
         if (intent == null) return;
         String field = intent.getStringExtra(EXTRA_SETTING_FIELD);
-        if (field == null || !"target".equals(field)) return;
+        if (field == null || (!"target".equals(field) && !"source".equals(field))) return;
         int value = intent.getIntExtra(EXTRA_SETTING_VALUE, -1);
         intent.removeExtra(EXTRA_SETTING_FIELD);
         intent.removeExtra(EXTRA_SETTING_VALUE);
         if (("audio_source".equals(field) && value >= 0 && value <= 1)
-                || (("source".equals(field) || "target".equals(field)) && value >= 0 && value < LANGUAGES.length)) {
+                || (("source".equals(field) || "target".equals(field)) && value >= 0 && value < LANGUAGES.length + ("source".equals(field) ? 1 : 0))) {
             pendingField = field;
             pendingValue = value;
             pendingConfirmed = false;
@@ -687,7 +702,7 @@ public class MainActivity extends Activity {
                 "เลือกภาษาซับในการตั้งค่า",
                 "กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น",
                 "กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย",
-                "ภาษาเสียงอัตโนมัติ — ทดลองแปลผ่านภาษาอังกฤษ"
+                "เลือกภาษาเสียงอัตโนมัติหรือเลือกเองได้"
         };
         StringBuilder message = new StringBuilder();
         for (int i = 0; i < steps.length; i++) {
@@ -1112,7 +1127,7 @@ public class MainActivity extends Activity {
             return;
         }
         int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
-        String sourceCode = "en";
+        String sourceCode = selectedSourceCode();
         if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
             showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
@@ -1153,7 +1168,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(this, InternalAudioService.class)
                 .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data)
-                .putExtra(InternalAudioService.EXTRA_SOURCE, "en")
+                .putExtra(InternalAudioService.EXTRA_SOURCE, selectedSourceCode())
                 .putExtra(InternalAudioService.EXTRA_TARGET, LANGUAGES[targetIndex][0])
                 .putExtra(InternalAudioService.EXTRA_BOTH, false);
         try {
@@ -1220,7 +1235,7 @@ final class HearMeText {
     static {
         put("อัตโนมัติ", "Automatic", "自動", "자동", "自动");
         put("เลือกภาษาซับในการตั้งค่า", "Select subtitle language in settings", "設定で字幕言語を選択", "설정에서 자막 언어 선택", "在设置中选择字幕语言");
-        put("ภาษาเสียงอัตโนมัติ — ทดลองแปลผ่านภาษาอังกฤษ", "Automatic speech language — experimental English bridge", "音声言語は自動判定（英語経由の試験翻訳）", "음성 언어 자동 감지 — 영어 경유 시험 번역", "自动识别语音语言 — 实验性英语中转翻译");
+        put("เลือกภาษาเสียงอัตโนมัติหรือเลือกเองได้", "Choose automatic or manual speech language", "音声言語は自動または手動で選択", "음성 언어 자동 또는 수동 선택", "自动或手动选择语音语言");
         putExtra("ภาษาแอป", "Ngôn ngữ ứng dụng", "Bahasa aplikasi", "Bahasa aplikasi", "Idioma de la aplicación", "Langue de l’application", "App-Sprache", "Idioma do aplicativo", "Язык приложения", "Lingua dell’app", "Uygulama dili", "App-taal", "Język aplikacji", "Мова застосунку", "لغة التطبيق", "ऐप की भाषा", "অ্যাপের ভাষা", "Wika ng app", "Appspråk", "செயலி மொழி", "ایپ کی زبان");
         putExtra("ตามภาษาของเครื่อง", "Theo hệ thống", "Ikuti sistem", "Ikut sistem", "Predeterminado del sistema", "Langue du système", "Systemsprache", "Idioma do sistema", "Язык системы", "Lingua di sistema", "Sistem dili", "Systeemtaal", "Język systemu", "Мова системи", "لغة النظام", "सिस्टम की भाषा", "সিস্টেমের ভাষা", "Wika ng system", "Systemspråk", "சாதன மொழி", "سسٹم کی زبان");
         putExtra("ตัวช่วยสื่อสารสำหรับทุกคน", "Giao tiếp cho mọi người", "Komunikasi untuk semua", "Komunikasi untuk semua", "Comunicación para todos", "Communication pour tous", "Kommunikation für alle", "Comunicação para todos", "Общение для всех", "Comunicazione per tutti", "Herkes için iletişim", "Communicatie voor iedereen", "Komunikacja dla wszystkich", "Спілкування для всіх", "التواصل للجميع", "सभी के लिए संवाद", "সবার জন্য যোগাযোগ", "Komunikasyon para sa lahat", "Kommunikation för alla", "அனைவருக்கும் தொடர்பு", "سب کے لیے رابطہ");

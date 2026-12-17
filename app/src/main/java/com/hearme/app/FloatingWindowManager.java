@@ -306,6 +306,7 @@ public class FloatingWindowManager {
         InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
         if (cfg != null && ("source".equals(field) || "target".equals(field))) {
             String code = "source".equals(field) ? cfg.source : cfg.target;
+            if ("source".equals(field) && "auto".equals(code)) return MainActivity.LANGUAGES.length;
             for (int i=0; i<MainActivity.LANGUAGES.length; i++)
                 if (MainActivity.LANGUAGES[i][0].equals(code)) return i;
         }
@@ -368,7 +369,9 @@ public class FloatingWindowManager {
     private void buildSettings() {
         if (menuBody == null) return;
         menuBody.removeAllViews();
-        addFull(menuBody,label(HearMeText.t("ภาษาเสียง") + ": " + HearMeText.t("อัตโนมัติ"),14),3,-2);
+        String[] sources = java.util.Arrays.copyOf(languageNames(), MainActivity.LANGUAGES.length + 1);
+        sources[MainActivity.LANGUAGES.length] = HearMeText.t("อัตโนมัติ");
+        choice(HearMeText.t("ภาษาเสียง"),"source",sources);
         choice(HearMeText.t("ภาษาซับ"),"target",languageNames());
         divider(menuBody);
         LinearLayout sizeRow = new LinearLayout(context);

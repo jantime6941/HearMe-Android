@@ -18,7 +18,7 @@ public class WhisperEngine {
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
-        final boolean cinema = "cinema-auto".equals(language);
+        final boolean cinema = "auto".equals(language);
         if ("th".equals(language) && !forceWhisper) {
 
             OfflineTransducerModelConfig thai =
@@ -41,7 +41,7 @@ public class WhisperEngine {
             whisper.setDecoder("whisper/base-decoder.int8.onnx");
             // Automatic speech language; English is the internal translation bridge.
             whisper.setLanguage(cinema ? "" : language);
-            whisper.setTask(cinema ? "translate" : "transcribe");
+            whisper.setTask("transcribe");
 
             model.setWhisper(whisper);
             model.setTokens("whisper/base-tokens.txt");
@@ -60,13 +60,21 @@ public class WhisperEngine {
                 context.getAssets(), config);
     }
 
-    public synchronized String transcribe(
-            float[] samples, int sampleRate) {
+    public static final class Recognition {
+        public final String text, language;
+        Recognition(String text, String language) { this.text = text; this.language = language; }
+    }
+
+    public synchronized String transcribe(float[] samples, int sampleRate) {
+        return recognize(samples, sampleRate).text;
+    }
+
+    public synchronized Recognition recognize(float[] samples, int sampleRate) {
 
         if (recognizer == null ||
                 samples == null ||
                 samples.length == 0) {
-            return "";
+            return new Recognition("", "");
         }
 
         OfflineStream stream =
@@ -76,8 +84,15 @@ public class WhisperEngine {
             stream.acceptWaveform(samples, sampleRate);
             recognizer.decode(stream);
 
-            return recognizer.getResult(stream)
-                    .getText().trim();
+            OfflineRecognizerResult result = recognizer.getResult(stream);
+            String language = "";
+            try {
+                Object detected = result.getClass().getMethod("getLang").invoke(result);
+                if (detected instanceof String) language = ((String) detected).trim();
+            } catch (ReflectiveOperationException | RuntimeException ignored) { }
+            language = language.toLowerCase(java.util.Locale.ROOT).replace("<|", "").replace("|>", "");
+            if ("fil".equals(language)) language = "tl";
+            return new Recognition(result.getText().trim(), language);
 
         } finally {
             stream.release();
