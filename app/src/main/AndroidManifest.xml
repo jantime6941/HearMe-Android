@@ -13,11 +13,13 @@
     </intent>
 </queries>
     <application
-        android:label="HearMe"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:label="@string/app_name"
+        android:icon="@drawable/voxsila_icon"
+        android:theme="@style/VoxSilaTheme">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.hearme.app.MainActivity"
+            android:label="@string/app_name"
             android:exported="true">
 
             <intent-filter>
@@ -27,11 +29,13 @@
 
         </activity>
 <service
-    android:name=".FloatingService"
+    android:name="com.hearme.app.FloatingService"
+    android:label="@string/app_name"
     android:exported="false"
     android:foregroundServiceType="microphone" />
  <service
-    android:name=".InternalAudioService"
+    android:name="com.hearme.app.InternalAudioService"
+    android:label="@string/app_name"
     android:exported="false"
     android:foregroundServiceType="mediaProjection" />
     </application>

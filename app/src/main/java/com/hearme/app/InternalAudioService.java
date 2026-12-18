@@ -55,20 +55,45 @@ public class InternalAudioService extends Service {
     public static boolean isCaptureActive() { return captureActive; }
     public static String getCaptureStatus() { return captureStatus; }
     private long lastUpdate;
+    private long sessionStartedAt;
+    private volatile long startupModelMs = -1;
+    private volatile long firstCaptionMs = -1;
     public static final String EXTRA_SOURCE = "internal_source";
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
-    private static final int CHUNK_SIZE = ASR_RATE * 2;
+    // Step 82.1: restore the previous Thai context window after worse recognition.
+    // Preserve natural boundaries and prioritize recognition accuracy.
+    private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
+    private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
+    private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
+    // Step 86: only the first emitted segment gets an earlier endpoint.
+    // These are capture durations, not guaranteed end-to-end caption times.
+    private static final int FIRST_TARGET_SIZE = ASR_RATE;
+    private static final int FIRST_CHUNK_SIZE = ASR_RATE * 14 / 10;
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
     private volatile int captureEpoch;
     private static final class AudioChunk {
         final float[] samples;
         final int epoch;
+        final long queuedAt = SystemClock.elapsedRealtime();
         AudioChunk(float[] samples, int epoch) { this.samples = samples; this.epoch = epoch; }
     }
-    private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(2);
+    private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(4);
+    private static final class TranslationChunk {
+        final String text;
+        final int epoch;
+        final LanguageConfig config;
+        final long queuedAt = SystemClock.elapsedRealtime();
+        TranslationChunk(String text, int epoch, LanguageConfig config) {
+            this.text = text; this.epoch = epoch; this.config = config;
+        }
+    }
+    private final ArrayBlockingQueue<TranslationChunk> translations = new ArrayBlockingQueue<>(6);
+    private Thread translationThread;
+    private volatile String translationStatus = "";
+    private final java.util.concurrent.atomic.AtomicInteger droppedTranslations = new java.util.concurrent.atomic.AtomicInteger();
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
     private static InternalAudioService activeInstance; // main-thread only
@@ -76,6 +101,7 @@ public class InternalAudioService extends Service {
     private Thread decodeThread;
     private volatile String aiStatus = "กำลังโหลด Whisper AI...";
     private volatile int droppedChunks;
+    private final java.util.concurrent.atomic.AtomicInteger emptyRecognitions = new java.util.concurrent.atomic.AtomicInteger();
     private volatile String filterStatus = "กำลังเตรียมตัวกรองเสียง";
     // Immutable configuration, exchanged only on the main thread under captureLock.
     public static final class LanguageConfig {
@@ -106,12 +132,16 @@ public class InternalAudioService extends Service {
             if (old.source.equals(source) && old.target.equals(target)) return true;
             targetChanged = !old.target.equals(target);
             s.languageConfig = new LanguageConfig(source, target, false);
+            s.translations.clear();
+            s.translationStatus = "";
+            s.droppedTranslations.set(0);
             // Only a SOURCE change requires a new speech segment/ASR epoch.
             // A target-only change preserves audio capture, queued speech and the ASR engine.
             if (!old.source.equals(source)) {
                 s.captureEpoch += 2;
                 s.chunks.clear();
                 s.droppedChunks = 0;
+                s.emptyRecognitions.set(0);
             }
         }
         if (targetChanged) {
@@ -162,9 +192,28 @@ public class InternalAudioService extends Service {
             if (((captureEpoch & 1) != 0) == pause) return true;
             captureEpoch++;
             chunks.clear();
+            translations.clear();
+            translationStatus = "";
+            droppedTranslations.set(0);
             droppedChunks = 0;
+            emptyRecognitions.set(0);
         }
-        if (pause) hideOverlay();
+        // Step 87: Stop keeps the transcript available for reading.
+        // A real paused -> running transition starts a fresh transcript.
+        // The epoch above already invalidates queued/in-flight ASR and translation
+        // results. Both this method and publishCaption's UI callback run on main.
+        if (pause) {
+            hideOverlay();
+        } else {
+            history.clear();
+            captionText = "";
+            sessionStartedAt = SystemClock.elapsedRealtime();
+            firstCaptionMs = -1;
+            if (floatingManager != null) {
+                try { floatingManager.updateCaption(""); }
+                catch (RuntimeException e) { hideOverlay(); }
+            }
+        }
         aiStatus = pause ? "กำลังหยุดรับเสียง..." : "กำลังเริ่มรับเสียงต่อ...";
         captureStatus = aiStatus;
         lastUpdate = 0;
@@ -207,9 +256,13 @@ public class InternalAudioService extends Service {
                 .replace('๘', '8').replace('๙', '9');
         main.post(() -> {
             if (!isCurrentLanguage(epoch, cfg) || activeInstance != this) return;
+            if (firstCaptionMs < 0) {
+                firstCaptionMs = SystemClock.elapsedRealtime() - sessionStartedAt;
+                android.util.Log.i("VoxSilaLatency", "First caption from capture start (includes silence): " + firstCaptionMs + " ms; initial ASR load: " + startupModelMs + " ms");
+            }
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
-            captionText = android.text.TextUtils.join("\n\n", history);
+            captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
                 try { floatingManager.updateCaption(text); }
                 catch (RuntimeException e) { hideOverlay(); }
@@ -235,14 +288,33 @@ public class InternalAudioService extends Service {
     }
     private void decodeAudio() {
         WhisperEngine engine = null;
-        Translator translator = null;
-        Task<Void> modelDownload = null;
+        WhisperEngine verifier = null;
+        boolean verifierUnavailable = false;
         SpeechFilters filters = null;
-        String engineSource = null, translatorSource = null, translatorTarget = null;
+        MusicGate musicGate = null;
+        String engineSource = null;
         LanguageConfig failedConfig = null;
         try {
             filters = new SpeechFilters(this);
-            filterStatus = filters.status();
+            musicGate = new MusicGate(this);
+            filterStatus = filters.status() + " | " + musicGate.status;
+            // Initialize the selected recognizer before waiting for the first audio chunk.
+            // Playback capture is already starting on a separate worker. No extra model
+            // or duplicate recognizer is allocated. If preloading fails, the existing
+            // per-language error/retry path below remains responsible for reporting it.
+            if (running) {
+                final String initialSource = languageConfig.source;
+                final long modelStart = SystemClock.elapsedRealtime();
+                aiStatus = "กำลังโหลด AI ภาษาใหม่...";
+                try {
+                    engine = new WhisperEngine(this, initialSource);
+                    engineSource = initialSource;
+                    startupModelMs = SystemClock.elapsedRealtime() - modelStart;
+                    if (running) aiStatus = "กำลังรอเสียงพูด";
+                } catch (Exception | LinkageError e) {
+                    android.util.Log.w("VoxSilaLatency", "Initial ASR preload failed; will retry on audio", e);
+                }
+            }
             while (running) {
                 AudioChunk chunk = chunks.poll(250, TimeUnit.MILLISECONDS);
                 if (chunk == null) continue;
@@ -257,77 +329,123 @@ public class InternalAudioService extends Service {
                     if (engine == null || !cfg.source.equals(engineSource)) {
                         aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                         if (engine != null) { engine.close(); engine = null; }
+                        if (verifier != null) { verifier.close(); verifier = null; }
+                        verifierUnavailable = false;
                         engineSource = null;
                         engine = new WhisperEngine(this, cfg.source);
                         engineSource = cfg.source;
                     }
                     if (!isCurrent(epoch)) continue;
                     aiStatus = "กำลังตรวจจับเสียงพูด...";
-                    float[] cleaned = chunk.samples;
+                    // Step 80: enhance the audio before both VAD and ASR.
+                    // GTCRN is speech enhancement, not a perfect music/voice separator.
+                    // If it is unavailable, clean() falls back to original audio.
+                    long filterStart = SystemClock.elapsedRealtime();
+                    long queueMs = SystemClock.elapsedRealtime() - chunk.queuedAt;
+                    float[] cleaned = filters.clean(chunk.samples);
                     boolean hasSpeech = filters.hasSpeech(cleaned);
-                    filterStatus = filters.status().replace("GTCRN: เปิด", "GTCRN: ข้าม (ทดสอบ)");
+                    long filterMs = SystemClock.elapsedRealtime() - filterStart;
+                    filterStatus = filters.status();
                     if (!isCurrent(epoch)) continue;
-                    if (!hasSpeech) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                    // Step 75.2: never bypass speech validation solely because
+                    // the language is Thai or the segment is short. Noise-only
+                    // input can produce plausible but invented words in ASR.
+                    if (!hasSpeech) {
+                        filterStatus += String.format(Locale.US, "\nกรอง+VAD %.2f วิ | ไม่พบเสียงพูด", filterMs / 1000.0);
+                        aiStatus = "กำลังรอเสียงพูด"; continue;
+                    }
+                    // Classify the ORIGINAL mixture; denoising can conceal music cues.
+                    // Only skip high-confidence music/singing with little speech evidence.
+                    // Never reject a segment merely because music is present.
+                    long taggingStart = SystemClock.elapsedRealtime();
+                    // Do not bypass song detection simply because a queue has formed.
+                    boolean musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
+                    long taggingMs = SystemClock.elapsedRealtime() - taggingStart;
+                    filterStatus += " | " + musicGate.status;
+                    filterStatus += String.format(Locale.US, " (%.2f วิ)", taggingMs/1000.0);
+                    if (!isCurrent(epoch)) continue;
+                    if (musicOnly) {
+                        aiStatus = "ข้ามช่วงที่น่าจะเป็นเพลง";
+                        continue;
+                    }
+                    // Step 84: preserve the proven Step 83 audio path for clean
+                    // speech and unknown scenes. Only mixed music/speech gets
+                    // a gentle speech-guided attenuation pass.
+                    long adaptiveStart = SystemClock.elapsedRealtime();
+                    float[] recognitionAudio = cleaned;
+                    if (musicGate.mixedMusic && filters.hasDenoiser()) {
+                        recognitionAudio = filters.attenuateNonSpeech(cleaned);
+                    }
+                    long adaptiveMs = SystemClock.elapsedRealtime() - adaptiveStart;
+                    filterStatus += recognitionAudio != cleaned
+                            ? " | ลดเพลงอัตโนมัติ: ทำงาน"
+                            : " | ลดเพลงอัตโนมัติ: ใช้เสียงเดิม";
+                    if (!isCurrent(epoch)) continue;
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
-                    String text = engine.transcribe(cleaned, ASR_RATE);
+                    String text = engine.transcribe(recognitionAudio, ASR_RATE);
+                    // Verify the recurring standalone false greeting against an
+                    // independent model, not a blacklist of legitimate words.
+                    if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
+                        if (verifier == null && !verifierUnavailable) {
+                            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+                            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                            if (am != null) am.getMemoryInfo(memory);
+                            if (am != null && !memory.lowMemory && memory.availMem >= 512L * 1024 * 1024) {
+                                try {
+                                    verifier = new WhisperEngine(this, "th", true);
+                                } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                    verifierUnavailable = true;
+                                    android.util.Log.w("VoxSilaVerify", "Thai verifier unavailable", error);
+                                }
+                            } else {
+                                verifierUnavailable = true;
+                            }
+                        }
+                        if (verifier != null && isCurrent(epoch)) {
+                            try {
+                                // Reuse the enhanced samples rather than running the
+                                // denoiser twice on the same speech segment.
+                                String alternative = verifier.transcribe(recognitionAudio, ASR_RATE);
+                                if (!isGreetingCandidate(alternative)) {
+                                    // If the second model hears a different phrase, use
+                                    // that reading; if it hears nothing, withhold the greeting.
+                                    text = alternative;
+                                }
+                                filterStatus = filters.status() + " | ตรวจซ้ำคำทักทาย";
+                            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                android.util.Log.w("VoxSilaVerify", "Thai verification failed", error);
+                                verifier.close();
+                                verifier = null;
+                                verifierUnavailable = true;
+                                filterStatus += " | ตรวจซ้ำไม่สำเร็จ";
+                            }
+                        } else {
+                            // The primary result already uses enhanced audio.
+                            // Do not decode identical samples twice, or blacklist greetings.
+                            filterStatus = filters.status() + " | ไม่พร้อมตรวจซ้ำด้วย AI ตัวที่สอง";
+                        }
+                    }
                     long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
                     if (!isCurrent(epoch)) continue;
                     filterStatus += String.format(Locale.US,
-                            "\nเสียง %.1f วิ | AI ใช้ %.1f วิ",
-                            cleaned.length / (double) ASR_RATE, decodeMs / 1000.0);
-                    if (text.isEmpty()) { aiStatus = "กำลังรอเสียงพูด"; continue; }
+                            "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | ตรวจเพลง %.2f วิ | ลดเพลง %.2f วิ | AI ใช้ %.2f วิ",
+                            recognitionAudio.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, taggingMs / 1000.0, adaptiveMs / 1000.0, decodeMs / 1000.0);
+                    if (text.isEmpty()) {
+                        emptyRecognitions.incrementAndGet();
+                        aiStatus = "กำลังรอเสียงพูด"; continue;
+                    }
                     // Reuse recognized speech when only the target changed during ASR.
                     final LanguageConfig targetCfg = languageConfig;
                     if (!isCurrent(epoch) || !cfg.source.equals(targetCfg.source)) continue;
-                    if (!targetCfg.source.equals(translatorSource) || !targetCfg.target.equals(translatorTarget)) {
-                        if (translator != null) { translator.close(); translator = null; }
-                        modelDownload = null;
-                        translatorSource = null; translatorTarget = null;
-                        if (!targetCfg.source.equals(targetCfg.target)) {
-                            translator = Translation.getClient(new TranslatorOptions.Builder()
-                                    .setSourceLanguage(targetCfg.source).setTargetLanguage(targetCfg.target).build());
-                            modelDownload = translator.downloadModelIfNeeded();
-                        }
-                        translatorSource = targetCfg.source; translatorTarget = targetCfg.target;
-                    }
                     if (!isCurrentLanguage(epoch, targetCfg)) continue;
-                    if (translator == null) {
+                    if (targetCfg.source.equals(targetCfg.target)) {
                         publishCaption(text, epoch, targetCfg);
-                        aiStatus = "ถอดเสียงแล้ว";
                     } else {
-                        try {
-                            if (modelDownload != null && !modelDownload.isComplete()) {
-                                aiStatus = "กำลังดาวน์โหลดโมเดลภาษา — ใช้อินเทอร์เน็ต";
-                                continue; // do not block the worker or queue for a model download
-                            }
-                            if (modelDownload != null && !modelDownload.isSuccessful()) {
-                                aiStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
-                                continue;
-                            }
-                            aiStatus = "กำลังแปลข้อความ...";
-                            Task<String> translation = translator.translate(text);
-                            long deadline = SystemClock.elapsedRealtime() + 15000;
-                            while (isCurrentLanguage(epoch, targetCfg) && !translation.isComplete()
-                                    && SystemClock.elapsedRealtime() < deadline) {
-                                Thread.sleep(25);
-                            }
-                            if (!isCurrentLanguage(epoch, targetCfg)) continue;
-                            if (!translation.isSuccessful()) throw new IllegalStateException("Translation unavailable");
-                            String translated = translation.getResult();
-                            if (!isCurrentLanguage(epoch, targetCfg)) continue;
-                            if (translated != null && !translated.trim().isEmpty()) {
-                                publishCaption(translated, epoch, targetCfg);
-                            }
-                            aiStatus = "ถอดเสียงและแปลแล้ว";
-                        } catch (InterruptedException e) { throw e; }
-                        catch (Exception e) {
-                            if (!isCurrentLanguage(epoch, targetCfg)) continue;
-                            aiStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
-                        }
+                        enqueueTranslation(text, epoch, targetCfg);
                     }
-                } catch (InterruptedException e) { throw e; }
-                catch (Exception | LinkageError e) {
+                    aiStatus = "ถอดเสียงแล้ว";
+                } catch (Exception | LinkageError e) {
                     android.util.Log.e("HearMeWhisper", "Language engine failed", e);
                     if (!isCurrentLanguage(epoch, cfg)) continue;
                     failedConfig = cfg;
@@ -343,15 +461,278 @@ public class InternalAudioService extends Service {
             android.util.Log.e("HearMeWhisper", "Audio worker failed", e);
             main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName()); });
         } finally {
+            if (musicGate != null) musicGate.close();
             if (filters != null) filters.close();
-            if (translator != null) translator.close();
+            if (verifier != null) verifier.close();
             if (engine != null) engine.close();
         }
     }
 
+    private static boolean isGreetingCandidate(String text) {
+        if (text == null) return false;
+        String normalized = text.replaceAll("[\\s\\p{P}]+", "");
+        return normalized.matches("(?:สวัสดี(?:ครับ|ค่ะ|คะ|ฮะ|จ้า|จ้ะ|จ๊ะ|นะครับ|นะคะ)?)+");
+    }
+
     // Optional native speech enhancement and speech detection. The Android AAR
     // has changed API shape across releases, so probe the API at runtime.
-    // All model inference is on the existing decoder worker, never the UI thread.
+    // Translation runs in order on a separate worker, so ASR never waits on ML Kit.
+    private void enqueueTranslation(String text, int epoch, LanguageConfig cfg) {
+        synchronized (captureLock) {
+            if (!isCurrentLanguage(epoch, cfg)) return;
+            TranslationChunk item = new TranslationChunk(text, epoch, cfg);
+            if (!translations.offer(item)) {
+                if (translations.poll() != null) droppedTranslations.incrementAndGet();
+                translations.offer(item);
+            }
+        }
+    }
+
+    // Step 88: keep a small, worker-owned LRU of translation clients.
+    // Model preparation starts on selection, not on the first recognized sentence.
+    // Do not pre-download all languages or change the speech recognition pipeline.
+    private static final int MAX_TRANSLATORS = 2;
+    private static final long MAX_TRANSLATION_AGE_MS = 4500L;
+    private static final class TranslationClient {
+        final Translator translator;
+        final Task<Void> download;
+        TranslationClient(LanguageConfig cfg) {
+            translator = Translation.getClient(new TranslatorOptions.Builder()
+                    .setSourceLanguage(cfg.source).setTargetLanguage(cfg.target).build());
+            try {
+                download = translator.downloadModelIfNeeded();
+            } catch (RuntimeException e) {
+                translator.close();
+                throw e;
+            }
+        }
+        void close() { translator.close(); }
+    }
+
+    private void translateAudio() {
+        java.util.LinkedHashMap<String, TranslationClient> clients =
+                new java.util.LinkedHashMap<>(4, 0.75f, true);
+        LanguageConfig lastConfig = null;
+        long retryAt = 0;
+        try {
+            while (running) {
+                LanguageConfig cfg = languageConfig;
+                int epoch = captureEpoch;
+                if (cfg != lastConfig) {
+                    lastConfig = cfg;
+                    retryAt = 0;
+                }
+                if (cfg.source.equals(cfg.target)) {
+                    Thread.sleep(50);
+                    continue;
+                }
+                String key = cfg.source + ":" + cfg.target;
+                TranslationClient client = clients.get(key);
+                if (client == null) {
+                    if (SystemClock.elapsedRealtime() < retryAt) {
+                        Thread.sleep(100);
+                        continue;
+                    }
+                    try {
+                        while (clients.size() >= MAX_TRANSLATORS) {
+                            java.util.Iterator<TranslationClient> it = clients.values().iterator();
+                            TranslationClient old = it.next();
+                            it.remove();
+                            old.close();
+                        }
+                        client = new TranslationClient(cfg);
+                        clients.put(key, client);
+                    } catch (RuntimeException e) {
+                        retryAt = SystemClock.elapsedRealtime() + 10000L;
+                        if (running && languageConfig == cfg)
+                            translationStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
+                        Thread.sleep(100);
+                        continue;
+                    }
+                }
+                if (!client.download.isComplete()) {
+                    if (running && languageConfig == cfg)
+                        translationStatus = "กำลังเตรียมโมเดลภาษา — หากยังไม่มีโมเดลต้องใช้อินเทอร์เน็ต";
+                    Thread.sleep(50);
+                    continue;
+                }
+                if (!client.download.isSuccessful()) {
+                    clients.remove(key);
+                    client.close();
+                    retryAt = SystemClock.elapsedRealtime() + 10000L;
+                    if (running && languageConfig == cfg)
+                        translationStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
+                    continue;
+                }
+                if (!isCurrentLanguage(epoch, cfg)) {
+                    Thread.sleep(50);
+                    continue;
+                }
+                if (translationStatus.startsWith("กำลังเตรียมโมเดลภาษา")
+                        || translationStatus.startsWith("ดาวน์โหลดภาษาไม่ได้")) {
+                    translationStatus = "";
+                }
+                TranslationChunk item;
+                synchronized (captureLock) {
+                    if (!isCurrentLanguage(epoch, cfg)) continue;
+                    item = translations.poll();
+                }
+                if (item == null) {
+                    Thread.sleep(40);
+                    continue;
+                }
+                if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                if (SystemClock.elapsedRealtime() - item.queuedAt > MAX_TRANSLATION_AGE_MS) {
+                    droppedTranslations.incrementAndGet();
+                    continue;
+                }
+                try {
+                    translationStatus = "กำลังแปลข้อความ...";
+                    Task<String> result = client.translator.translate(item.text);
+                    long deadline = Math.min(item.queuedAt + MAX_TRANSLATION_AGE_MS,
+                            SystemClock.elapsedRealtime() + 15000L);
+                    while (isCurrentLanguage(item.epoch, item.config) && !result.isComplete()
+                            && SystemClock.elapsedRealtime() < deadline) {
+                        Thread.sleep(20);
+                    }
+                    if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                    if (!result.isComplete() || SystemClock.elapsedRealtime() > deadline) {
+                        droppedTranslations.incrementAndGet();
+                        translationStatus = "แปลไม่ทัน — ข้ามข้อความเก่า";
+                        // Do not enqueue more work on a client with a timed-out inference.
+                        clients.remove(key);
+                        client.close();
+                        continue;
+                    }
+                    if (!result.isSuccessful()) throw new IllegalStateException("Translation unavailable");
+                    String translated = result.getResult();
+                    if (translated != null && !translated.trim().isEmpty()) {
+                        publishCaption(translated, item.epoch, item.config);
+                        translationStatus = "";
+                    } else {
+                        droppedTranslations.incrementAndGet();
+                    }
+                } catch (InterruptedException e) { throw e; }
+                catch (Exception e) {
+                    if (isCurrentLanguage(item.epoch, item.config)) {
+                        droppedTranslations.incrementAndGet();
+                        translationStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            for (TranslationClient client : clients.values()) client.close();
+            clients.clear();
+        }
+    }
+
+    // All ASR and speech-filter inference stays off the UI thread.
+    // Offline AudioSet tagging. A classifier is NOT source separation:
+    // overlapping dialogue and singing are kept rather than discarded.
+    // The thresholds below are conservative starting values for device testing.
+    private static final class MusicGate {
+        private static final String PKG = "com.k2fsa.sherpa.onnx.";
+        private Object tagger;
+        private java.lang.reflect.Method createStream, compute, accept, streamRelease, getName, getProb;
+        String status = "ตรวจเพลง: ไม่พร้อม";
+        // Reset on every classification, including short/invalid audio.
+        boolean mixedMusic;
+        MusicGate(Context context) {
+            try {
+                String modelPath = "audio_tagging/model.int8.onnx";
+                String labelsPath = "audio_tagging/class_labels_indices.csv";
+                try (java.io.InputStream ignored = context.getAssets().open(modelPath);
+                     java.io.InputStream ignoredLabels = context.getAssets().open(labelsPath)) {}
+                Object zip = SpeechFilters.newConfig("OfflineZipformerAudioTaggingModelConfig");
+                SpeechFilters.set(zip,"setModel",String.class,modelPath);
+                Object model = SpeechFilters.newConfig("AudioTaggingModelConfig");
+                SpeechFilters.set(model,"setZipformer",zip.getClass(),zip);
+                SpeechFilters.set(model,"setNumThreads",int.class,1);
+                SpeechFilters.set(model,"setProvider",String.class,"cpu");
+                Object config = SpeechFilters.newConfig("AudioTaggingConfig");
+                SpeechFilters.set(config,"setModel",model.getClass(),model);
+                SpeechFilters.set(config,"setLabels",String.class,labelsPath);
+                SpeechFilters.set(config,"setTopK",int.class,527);
+                Class<?> type = Class.forName(PKG+"AudioTagging");
+                Class<?> stream = Class.forName(PKG+"OfflineStream");
+                Class<?> event = Class.forName(PKG+"AudioEvent");
+                createStream = type.getMethod("createStream");
+                compute = type.getMethod("compute",stream,int.class);
+                accept = stream.getMethod("acceptWaveform",float[].class,int.class);
+                streamRelease = stream.getMethod("release");
+                getName = event.getMethod("getName");
+                getProb = event.getMethod("getProb");
+                tagger = type.getConstructor(android.content.res.AssetManager.class,config.getClass())
+                        .newInstance(context.getAssets(),config);
+                status = "ตรวจเพลง: เปิด";
+            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                android.util.Log.w("VoxSilaMusic","Audio tagging unavailable",error);
+                close();
+                status = "ตรวจเพลง: ไม่พร้อม";
+            }
+        }
+
+        boolean isLikelyMusicOnly(float[] samples) {
+            mixedMusic = false;
+            // Preserve short utterances; the model has not been validated for them.
+            if (tagger==null || samples.length < ASR_RATE) {
+                status = tagger==null ? "ตรวจเพลง: ไม่พร้อม" : "ตรวจเพลง: ช่วงเสียงสั้น";
+                return false;
+            }
+            Object stream=null;
+            try {
+                stream=createStream.invoke(tagger);
+                accept.invoke(stream,samples,ASR_RATE);
+                Object[] events=(Object[])compute.invoke(tagger,stream,527);
+                float speech=0f, singing=0f, music=0f;
+                boolean sawSpeech=false, sawSinging=false, sawMusic=false;
+                for (Object event:events) {
+                    String name=((String)getName.invoke(event)).toLowerCase(java.util.Locale.ROOT).trim();
+                    float p=((Number)getProb.invoke(event)).floatValue();
+                    if (!Float.isFinite(p) || p<0f || p>1f) return false;
+                    if (name.equals("speech")) sawSpeech=true;
+                    if (name.equals("singing")) sawSinging=true;
+                    if (name.equals("music")) sawMusic=true;
+                    if (name.equals("speech") || name.contains("speech") ||
+                            name.contains("conversation") || name.contains("narration") ||
+                            name.contains("whispering") || name.contains("babbling") ||
+                            name.contains("talking")) speech=Math.max(speech,p);
+                    if (name.contains("singing") || name.contains("chant") ||
+                            name.equals("choir") || name.equals("yodeling") ||
+                            name.equals("rapping")) singing=Math.max(singing,p);
+                    if (name.equals("music")) music=Math.max(music,p);
+                }
+                // If labels/API differ, fail open instead of silencing dialogue.
+                if (!sawSpeech || !sawSinging || !sawMusic) return false;
+                boolean skip = (singing>=0.80f && speech<0.12f) ||
+                               (music>=0.92f && speech<0.08f);
+                // Do not change the existing music-only thresholds. Apply the
+                // optional mask only with simultaneous speech/music evidence.
+                mixedMusic = !skip && speech >= 0.15f &&
+                        (music >= 0.55f || singing >= 0.45f);
+                status=String.format(Locale.US,"ตรวจเพลง: พูด %.2f / ร้อง %.2f / เพลง %.2f%s",
+                        speech,singing,music,skip?" (ข้าม)":mixedMusic?" (เสียงผสม)":"");
+                return skip;
+            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                android.util.Log.w("VoxSilaMusic","Audio tagging failed; preserving audio",error);
+                close();
+                status="ตรวจเพลง: ไม่พร้อม";
+                return false;
+            } finally {
+                if (stream!=null) {
+                    try { streamRelease.invoke(stream); }
+                    catch (Exception | LinkageError ignored) {}
+                }
+            }
+        }
+        void close() {
+            SpeechFilters.release(tagger);
+            tagger=null;
+        }
+    }
+
     private static final class SpeechFilters {
         private static final String PKG = "com.k2fsa.sherpa.onnx.";
         private Object denoiser, vad;
@@ -359,6 +740,7 @@ public class InternalAudioService extends Service {
         private java.lang.reflect.Method denoiseRun, vadCompute, vadReset;
         private static final int VAD_WINDOW = 512;
         private static final float VAD_THRESHOLD = 0.45f;
+        private static final float VAD_STRONG = 0.75f;
 
         SpeechFilters(Context context) {
             try {
@@ -433,30 +815,104 @@ public class InternalAudioService extends Service {
             }
         }
 
+        // Require sustained speech evidence, not an isolated noise spike.
+        // Two consecutive high-confidence windows also admit short real words.
         boolean hasSpeech(float[] input) {
-            if (vad == null) return true; // keep existing energy segmenter as fallback
+            if (input == null || input.length == 0) return false;
+            if (vad == null) return hasSustainedEnergy(input);
             try {
                 vadReset.invoke(vad);
                 float[] window = new float[VAD_WINDOW];
-                int speechWindows = 0;
+                int speechWindows = 0, strongWindows = 0;
                 for (int offset = 0; offset < input.length; offset += VAD_WINDOW) {
                     java.util.Arrays.fill(window, 0f);
                     System.arraycopy(input, offset, window, 0,
                             Math.min(VAD_WINDOW, input.length - offset));
                     float probability = ((Number) vadCompute.invoke(vad, (Object) window)).floatValue();
                     if (!Float.isFinite(probability)) throw new IllegalStateException("Invalid VAD result");
-                    // At least ~96 ms of detected speech; keep the complete audio
-                    // segment rather than clipping low-energy consonants.
-                    if (probability >= VAD_THRESHOLD && ++speechWindows >= 3) return true;
+                    speechWindows = probability >= VAD_THRESHOLD ? speechWindows + 1 : 0;
+                    strongWindows = probability >= VAD_STRONG ? strongWindows + 1 : 0;
+                    if (speechWindows >= 3 || strongWindows >= 2) return true;
                 }
                 return false;
             } catch (Exception | LinkageError e) {
                 vadError = reason(e);
-                android.util.Log.w("HearMeFilters", "VAD failed; using energy gate", e);
+                android.util.Log.w("HearMeFilters", "VAD failed; using sustained energy fallback", e);
                 release(vad); vad = null;
-                return true;
+                return hasSustainedEnergy(input);
             }
         }
+
+        // Step 84: soft speech mask on the already-enhanced waveform.
+        // This is NOT source separation; never remove samples or mute speech.
+        // Preserve ~160 ms on each side of plausible speech and taper gain.
+        // Fail open when VAD is unavailable, uncertain, or no attenuation is needed.
+        float[] attenuateNonSpeech(float[] input) {
+            if (vad == null || input == null || input.length < ASR_RATE) return input;
+            try {
+                vadReset.invoke(vad);
+                int count = (input.length + VAD_WINDOW - 1) / VAD_WINDOW;
+                float[] probabilities = new float[count];
+                float[] window = new float[VAD_WINDOW];
+                boolean hasReliableSpeech = false;
+                for (int i = 0; i < count; i++) {
+                    java.util.Arrays.fill(window, 0f);
+                    int offset = i * VAD_WINDOW;
+                    System.arraycopy(input, offset, window, 0, Math.min(VAD_WINDOW, input.length - offset));
+                    float p = ((Number) vadCompute.invoke(vad, (Object) window)).floatValue();
+                    if (!Float.isFinite(p) || p < 0f || p > 1f) return input;
+                    probabilities[i] = p;
+                    if (p >= VAD_STRONG) hasReliableSpeech = true;
+                }
+                if (!hasReliableSpeech) return input;
+                float[] gains = new float[count];
+                boolean reduced = false;
+                for (int i = 0; i < count; i++) {
+                    float nearby = 0f;
+                    for (int j = Math.max(0, i - 5); j <= Math.min(count - 1, i + 5); j++)
+                        nearby = Math.max(nearby, probabilities[j]);
+                    // Protect quiet consonants and all uncertain frames. Reduce
+                    // only sustained low speech probability, by at most ~8 dB.
+                    gains[i] = nearby >= 0.30f ? 1f :
+                            0.40f + 0.60f * Math.min(1f, nearby / 0.30f);
+                    if (gains[i] < 0.95f) reduced = true;
+                }
+                if (!reduced) return input;
+                float[] out = new float[input.length];
+                for (int i = 0; i < input.length; i++) {
+                    int frame = i / VAD_WINDOW;
+                    float fraction = (i % VAD_WINDOW) / (float) VAD_WINDOW;
+                    float next = gains[Math.min(frame + 1, count - 1)];
+                    float gain = gains[frame] + (next - gains[frame]) * fraction;
+                    out[i] = input[i] * gain;
+                }
+                return out;
+            } catch (Exception | LinkageError e) {
+                android.util.Log.w("VoxSilaMusic", "Adaptive mask failed; preserving Step 83 audio", e);
+                return input;
+            }
+        }
+
+        // Conservative fallback only when Silero is unavailable, not a speech classifier.
+        private static boolean hasSustainedEnergy(float[] input) {
+            final int frame = ASR_RATE / 50;
+            int active = 0;
+            double peak = 0;
+            for (int offset = 0; offset + frame <= input.length; offset += frame) {
+                double sum = 0;
+                for (int i = offset; i < offset + frame; i++) {
+                    double v = input[i];
+                    sum += v * v;
+                }
+                double rms = Math.sqrt(sum / frame);
+                active = rms >= 0.003 ? active + 1 : 0;
+                peak = active == 0 ? 0 : Math.max(peak, rms);
+                if (active >= 8 && peak >= 0.006) return true;
+            }
+            return false;
+        }
+
+        boolean hasDenoiser() { return denoiser != null; }
 
         String status() {
             return (denoiser != null ? "GTCRN: เปิด" : "GTCRN: ไม่พร้อม (" + gtcrnError + ")")
@@ -481,7 +937,7 @@ public class InternalAudioService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, HearMeText.t("HearMe - เสียงภายในเครื่อง"),
+                new NotificationChannel(CHANNEL, HearMeText.t("VoxSila - เสียงภายในเครื่อง"),
                         NotificationManager.IMPORTANCE_LOW));
     }
 
@@ -525,9 +981,12 @@ public class InternalAudioService extends Service {
                             .addMatchingUsage(AudioAttributes.USAGE_GAME)
                             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                             .build();
+            sessionStartedAt = SystemClock.elapsedRealtime();
             running = true;
             decodeThread = new Thread(this::decodeAudio, "HearMe-Whisper");
             decodeThread.start();
+            translationThread = new Thread(this::translateAudio, "VoxSila-Translation");
+            translationThread.start();
             new Thread(() -> measure(config), "HearMe-PlaybackAudio").start();
         } catch (RuntimeException e) {
             fail("เปิดระบบเสียงภายในเครื่องไม่ได้: " + e.getClass().getSimpleName());
@@ -543,7 +1002,7 @@ public class InternalAudioService extends Service {
                 new Intent(this, InternalAudioService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setContentTitle(HearMeText.t("HearMe - เสียงภายในเครื่อง"))
+                .setContentTitle(HearMeText.t("VoxSila - เสียงภายในเครื่อง"))
                 .setContentText(HearMeText.status(message))
                 .setStyle(new Notification.BigTextStyle().bigText(HearMeText.status(message)))
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -559,19 +1018,29 @@ public class InternalAudioService extends Service {
     private static final class SpeechSegmenter {
         private static final int FRAME = ASR_RATE / 50;
         private static final int PRE_ROLL = 15; // 300 ms
-        private static final int START_FRAMES = 3; // 60 ms
-        private static final int END_FRAMES = 15; // 300 ms
-        private static final int MIN_ACTIVE = 12; // 240 ms total activity
+        private static final int START_FRAMES = 2; // 40 ms
+        private static final int END_FRAMES = 16; // 320 ms
+        private static final int SOFT_PAUSE_FRAMES = 6; // 120 ms
+        private static final int MIN_ACTIVE = 5; // 100 ms total activity
+        private static final int MIN_CONTINUATION = 2; // retain short tails after a hard split
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
         private final java.util.function.Consumer<float[]> output;
         private final ArrayDeque<float[]> pre = new ArrayDeque<>();
-        private final float[] segment = new float[CHUNK_SIZE];
+        private final float[] segment;
+        private final int targetSamples;
+        private boolean continuation;
+        private boolean firstSegment = true;
         private float[] frame = new float[FRAME];
         private int frameAt, segmentAt, consecutive, activeFrames, silentFrames;
         private double energy;
         private boolean started;
 
-        SpeechSegmenter(java.util.function.Consumer<float[]> output) {
+        SpeechSegmenter(int targetSamples, int maxSamples, java.util.function.Consumer<float[]> output) {
+            if (maxSamples % FRAME != 0 || targetSamples % FRAME != 0
+                    || targetSamples < PRE_ROLL * FRAME + FRAME || targetSamples > maxSamples)
+                throw new IllegalArgumentException("Invalid segment length");
+            this.targetSamples = targetSamples;
+            this.segment = new float[maxSamples];
             this.output = output;
         }
 
@@ -590,6 +1059,7 @@ public class InternalAudioService extends Service {
                 consecutive = active ? consecutive + 1 : 0;
                 if (consecutive < START_FRAMES) return;
                 started = true;
+                continuation = false;
                 activeFrames = 0;
                 for (float[] previous : pre) {
                     append(previous);
@@ -608,17 +1078,29 @@ public class InternalAudioService extends Service {
             } else {
                 silentFrames++;
             }
-            if (silentFrames >= END_FRAMES || segmentAt == segment.length) {
-                // Keep a short tail so the last syllable is not clipped.
-                int end = segmentAt - Math.max(0, silentFrames - 10) * FRAME;
-                if (activeFrames >= MIN_ACTIVE && end > 0) {
+            // After the first actual emission, return to the exact Step 85
+            // segmentation settings. Keep the existing pause and activity rules.
+            int currentTarget = firstSegment ? Math.min(targetSamples, FIRST_TARGET_SIZE) : targetSamples;
+            int currentLimit = firstSegment ? Math.min(segment.length, FIRST_CHUNK_SIZE) : segment.length;
+            boolean naturalEnd = silentFrames >= END_FRAMES
+                    || (segmentAt >= currentTarget && silentFrames >= SOFT_PAUSE_FRAMES);
+            if (naturalEnd || segmentAt >= currentLimit) {
+                boolean continuous = !naturalEnd;
+                int end = continuous ? segmentAt
+                        : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
+                int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
+                if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end));
+                    firstSegment = false;
                 }
+                // No re-decoding/duplication of the previous audio.
+                // A forced split must not require a new speech onset.
                 segmentAt = 0;
                 consecutive = 0;
                 activeFrames = 0;
                 silentFrames = 0;
-                started = false;
+                started = continuous;
+                continuation = continuous;
             }
         }
 
@@ -693,7 +1175,12 @@ public class InternalAudioService extends Service {
                         throw new IllegalStateException("Recording did not start");
                     recording = true;
                 }
-                if (segmenter == null) segmenter = new SpeechSegmenter(audio -> enqueue(audio, epoch));
+                if (segmenter == null) {
+                    boolean thai = "th".equals(languageConfig.source);
+                    int maxSamples = thai ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
+                    int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
+                    segmenter = new SpeechSegmenter(targetSamples, maxSamples, audio -> enqueue(audio, epoch));
+                }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
                 if (!isCurrent(epoch)) continue;
@@ -722,7 +1209,12 @@ public class InternalAudioService extends Service {
                         if (isCurrent(epoch) && SystemClock.elapsedRealtime() - lastUpdate >= 750) {
                             lastUpdate = SystemClock.elapsedRealtime();
                             captureStatus = aiStatus + "\n" + filterStatus + "\n" + message +
-                                    (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง");
+                                    (startupModelMs < 0 ? "" : String.format(Locale.US, "\nโหลด AI ครั้งแรก %.2f วิ", startupModelMs / 1000.0)) +
+                                    (firstCaptionMs < 0 ? "" : String.format(Locale.US, " | ซับแรกนับจากเริ่มจับเสียง %.2f วิ", firstCaptionMs / 1000.0)) +
+                                    (droppedChunks == 0 ? "" : "\nเครื่องประมวลผลไม่ทัน ข้าม " + droppedChunks + " ช่วงเสียง") +
+                                    (emptyRecognitions.get() == 0 ? "" : "\nAI ไม่พบข้อความ " + emptyRecognitions.get() + " ช่วงเสียง") +
+                                    (translationStatus.isEmpty() ? "" : "\n" + translationStatus) +
+                                    (droppedTranslations.get() == 0 ? "" : "\nแปลไม่ทันหรือไม่สำเร็จ " + droppedTranslations.get() + " ช่วงข้อความ");
                             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
                         }
                     });
@@ -753,7 +1245,9 @@ public class InternalAudioService extends Service {
     @Override public void onDestroy() {
         running = false;
         if (decodeThread != null) decodeThread.interrupt();
+        if (translationThread != null) translationThread.interrupt();
         chunks.clear();
+        translations.clear();
         hideOverlay();
         if (activeInstance == this) {
             activeInstance = null;

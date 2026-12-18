@@ -8,6 +8,9 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -23,9 +26,20 @@ import android.widget.Toast;
 
 /** HEARME_STEP_66_BLACK_OVERLAY: black subtitles, compact settings, same service API. */
 public class FloatingWindowManager {
-    private static final int BLUE = 0xFF169DF1;
+    private static final int BLUE = 0xFF8D7BF7;
     private final Context context;
     private final WindowManager wm;
+    private final DisplayManager displayManager;
+    private boolean displayListenerRegistered;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int displayId) { }
+        @Override public void onDisplayRemoved(int displayId) { }
+        @Override public void onDisplayChanged(int displayId) {
+            if (root != null && wm != null && displayId == wm.getDefaultDisplay().getDisplayId()) {
+                refreshDisplayLayout();
+            }
+        }
+    };
     private LinearLayout root, captionPanel, controls, menuBody;
     private TextView caption, opacityLabel;
     private Button arrow;
@@ -40,6 +54,7 @@ public class FloatingWindowManager {
     public FloatingWindowManager(Context context) {
         this.context = context;
         wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
     }
 
     private int dp(float value) {
@@ -50,7 +65,29 @@ public class FloatingWindowManager {
         wm.getDefaultDisplay().getMetrics(m);
         return m;
     }
-    private int panelWidth() { return Math.max(dp(120), screen().widthPixels - dp(16)); }
+    private int panelWidth() { return panelWidth(screen()); }
+    private int panelWidth(DisplayMetrics m) {
+        int available = Math.max(1, m.widthPixels);
+        if (m.widthPixels > m.heightPixels) {
+            // Step 85: a full-width panel leaves virtually no horizontal travel.
+            // Reserve at least a quarter of a small display or 100dp on larger ones.
+            int travel = Math.min(dp(100), available / 4);
+            return Math.max(1, Math.min(available - travel,
+                    Math.max(dp(240), Math.round(available * 0.65f))));
+        }
+        return Math.min(available, Math.max(dp(120), available - dp(16)));
+    }
+
+    private void refreshDisplayLayout() {
+        final LinearLayout panel = root;
+        if (panel == null || params == null) return;
+        panel.post(() -> {
+            if (root != panel || params == null) return;
+            if (captionScroll != null) captionScroll.requestLayout();
+            if (settingsScroll != null) settingsScroll.requestLayout();
+            clampPosition();
+        });
+    }
     private SharedPreferences prefs() { return context.getSharedPreferences("hearme_ui", Context.MODE_PRIVATE); }
     private SharedPreferences languages() { return context.getSharedPreferences("world_languages", Context.MODE_PRIVATE); }
 
@@ -73,6 +110,10 @@ public class FloatingWindowManager {
             params.x = savedX;
             params.y = savedY;
             wm.addView(root, params);
+            if (displayManager != null && !displayListenerRegistered) {
+                displayManager.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+                displayListenerRegistered = true;
+            }
             android.util.Log.i("HearMeOverlay", "HEARME_STEP_66_BLACK_OVERLAY");
             root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
                 if (root != v || params == null) return;
@@ -93,6 +134,10 @@ public class FloatingWindowManager {
     }
 
     public void hide() {
+        if (displayManager != null && displayListenerRegistered) {
+            displayManager.unregisterDisplayListener(displayListener);
+            displayListenerRegistered = false;
+        }
         LinearLayout old = root;
         root = null;
         if (old != null && wm != null) {
@@ -134,7 +179,7 @@ public class FloatingWindowManager {
         b.setMinHeight(0); b.setMinimumHeight(0);
         b.setPadding(dp(icon ? 0 : 8), dp(4), dp(icon ? 0 : 8), dp(4));
         b.setBackgroundTintList(null); b.setStateListAnimator(null);
-        b.setBackground(icon ? null : shape(0xFF242424, 18, 0xFF666666));
+        b.setBackground(icon ? null : shape(0xFF302451, 18, 0xFF7766A3));
         b.setElevation(0);
         if (icon) b.setShadowLayer(dp(2), 0, 0, Color.BLACK);
         return b;
@@ -146,7 +191,7 @@ public class FloatingWindowManager {
     }
     private void divider(LinearLayout parent) {
         View line = new View(context);
-        line.setBackgroundColor(0xFF404040);
+        line.setBackgroundColor(0xFF45395E);
         parent.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1,dp(1))));
     }
     private SeekBar seekBar(int max, int progress, String description) {
@@ -167,14 +212,19 @@ public class FloatingWindowManager {
     }
 
     private void buildPanel() {
-        root = new LinearLayout(context);
+        root = new LinearLayout(context) {
+            @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
+                super.onConfigurationChanged(config);
+                refreshDisplayLayout();
+            }
+        };
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.TRANSPARENT);
 
         // Menu is separate from the caption background. It stays legible at 0% subtitle opacity.
         controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setBackground(shape(0xFF101010, 16, 0xFF858585));
+        controls.setBackground(shape(0xFF19142B, 16, 0xFF7766A3));
         controls.setPadding(dp(10),dp(5),dp(10),dp(5));
         settingsScroll = new ScrollView(context) {
             @Override protected void onMeasure(int w, int h) {
@@ -312,7 +362,7 @@ public class FloatingWindowManager {
             context.startActivity(intent);
             hide();
         } catch (RuntimeException e) {
-            Toast.makeText(context,HearMeText.t("กรุณาเปิด HearMe เพื่อเปลี่ยนภาษา"),Toast.LENGTH_SHORT).show();
+            Toast.makeText(context,HearMeText.t("กรุณาเปิด VoxSila เพื่อเปลี่ยนภาษา"),Toast.LENGTH_SHORT).show();
         }
     }
     private void buildSettings() {
@@ -370,7 +420,7 @@ public class FloatingWindowManager {
     private void clampPosition() {
         if (root==null || params==null) return;
         DisplayMetrics m=screen();
-        int width=panelWidth();
+        int width=panelWidth(m);
         savedX=Math.max(0,Math.min(savedX,Math.max(0,m.widthPixels-width)));
         savedY=Math.max(0,Math.min(savedY,Math.max(0,m.heightPixels-root.getHeight())));
         if(params.x==savedX && params.y==savedY && params.width==width) return;

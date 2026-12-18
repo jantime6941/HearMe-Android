@@ -37,6 +37,9 @@ public class FloatingService extends Service {
     private static final String CHANNEL = "hearme_microphone";
     private static final int NOTIFICATION_ID = 1001;
     private static final int MAX_ENTRIES = 200;
+    // Step 75: reduce the app-imposed gap between recognizer sessions.
+    private static final long NEXT_SPEECH_DELAY_MS = 50;
+    private static final long NORMAL_RETRY_DELAY_MS = 150;
 
     public interface Listener {
         void onUpdate(String text, String status, boolean listening);
@@ -75,7 +78,7 @@ public class FloatingService extends Service {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,
-            "HearMe - รับเสียง", NotificationManager.IMPORTANCE_LOW));
+            getString(R.string.app_name) + " - รับเสียง", NotificationManager.IMPORTANCE_LOW));
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
@@ -153,7 +156,7 @@ public class FloatingService extends Service {
         PendingIntent stopAction = PendingIntent.getService(this, 1, stop,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-            .setContentTitle("HearMe")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText("กำลังรับเสียงและสร้างซับ")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openApp)
@@ -311,7 +314,7 @@ public class FloatingService extends Service {
                 }
                 if (!normal) resetRecognizer();
                 setStatus("กำลังเริ่มฟังใหม่ (รหัส " + error + ")");
-                scheduleRestart(normal ? 500 : Math.min(5000, 1000L * consecutiveErrors));
+                scheduleRestart(normal ? NORMAL_RETRY_DELAY_MS : Math.min(5000, 1000L * consecutiveErrors));
             }
             @Override public void onResults(Bundle results) {
                 if (!valid()) return;
@@ -323,7 +326,7 @@ public class FloatingService extends Service {
                 addEntry(text, text.equals(partial) ? partialTranslation : "", provisional);
                 clearPartial();
                 setStatus("กำลังฟังต่อ...");
-                scheduleRestart(300);
+                scheduleRestart(NEXT_SPEECH_DELAY_MS);
             }
             @Override public void onPartialResults(Bundle results) {
                 if (!valid()) return;
@@ -332,8 +335,8 @@ public class FloatingService extends Service {
                 partial = text;
                 partialTranslation = "";
                 partialId++;
-                translatePartial();
                 setStatus("🎤 กำลังรับซับระหว่างพูด");
+                translatePartial();
             }
             @Override public void onEvent(int eventType, Bundle params) {}
         });
@@ -354,8 +357,9 @@ public class FloatingService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, source);
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 300L);
+            // Step 75.1: allow brief pauses within a sentence; partial results stay live.
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 400L);
             sessionActive = true;
             setStatus("กำลังเปิดไมโครโฟน...");
             recognizer.startListening(intent);
@@ -422,7 +426,7 @@ public class FloatingService extends Service {
             int index = restoredText.lastIndexOf("\n\n");
             return index < 0 ? restoredText : restoredText.substring(index + 2);
         }
-        return listening ? "กำลังรอเสียงพูด..." : "HearMe - ซับหน้าจอลอย";
+        return listening ? "กำลังรอเสียงพูด..." : getString(R.string.app_name) + " - ซับหน้าจอลอย";
     }
 
     private void setStatus(String text) { status = text; publish(); }
