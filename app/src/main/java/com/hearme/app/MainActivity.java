@@ -343,7 +343,7 @@ public class MainActivity extends Activity {
         settingsButton.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
                     .setTitle(getString(R.string.app_name))
-                    .setMessage(status.getText())
+                    .setMessage(InternalAudioService.getBenchmarkReport() + "\n\n" + status.getText())
                     .setPositiveButton(android.R.string.ok, null)
                     .show();
             return true;

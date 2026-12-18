@@ -58,6 +58,76 @@ public class InternalAudioService extends Service {
     private long sessionStartedAt;
     private volatile long startupModelMs = -1;
     private volatile long firstCaptionMs = -1;
+    // Step 89: timing only. No speech or transcript is written to the benchmark.
+    // Rolling statistics are owned by the main thread.
+    private final ArrayDeque<CaptionTiming> timings = new ArrayDeque<>();
+    private long benchmarkStartedAt;
+    private long benchmarkFirstMs = -1;
+    private int benchmarkPublished;
+    private int baselineDropped, baselineEmpty, baselineTranslationDropped;
+    private static final class CaptionTiming {
+        final long audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, publishedAt;
+        CaptionTiming(long audioMs, long queuedAt, long asrQueueMs, long filterMs, long tagMs,
+                long maskMs, long asrMs, long translationQueueMs, long translateMs, long publishedAt) {
+            this.audioMs = audioMs; this.queuedAt = queuedAt; this.asrQueueMs = asrQueueMs;
+            this.filterMs = filterMs; this.tagMs = tagMs; this.maskMs = maskMs; this.asrMs = asrMs;
+            this.translationQueueMs = translationQueueMs; this.translateMs = translateMs; this.publishedAt = publishedAt;
+        }
+        CaptionTiming translated(long wait, long elapsed) {
+            return new CaptionTiming(audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, wait, elapsed, 0);
+        }
+        CaptionTiming published(long now) {
+            return new CaptionTiming(audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, now);
+        }
+        long afterAudioMs() { return Math.max(0, publishedAt - queuedAt); }
+    }
+    private void resetBenchmark() {
+        timings.clear();
+        benchmarkStartedAt = SystemClock.elapsedRealtime();
+        benchmarkFirstMs = -1;
+        benchmarkPublished = 0;
+        baselineDropped = droppedChunks;
+        baselineEmpty = emptyRecognitions.get();
+        baselineTranslationDropped = droppedTranslations.get();
+    }
+    // Called on main by the existing long-press Settings diagnostic dialog.
+    public static String getBenchmarkReport() {
+        InternalAudioService s = activeInstance;
+        if (s == null || !s.running) return "Step 89 — กดเริ่มเสียงภายในเครื่องก่อน";
+        return s.benchmarkReport();
+    }
+    private String benchmarkReport() {
+        StringBuilder out = new StringBuilder("Step 89 / AI Benchmark (Step 88 engine)");
+        LanguageConfig cfg = languageConfig;
+        out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
+        out.append("\nซับที่แสดง ").append(benchmarkPublished)
+                .append(" | ตัวอย่างล่าสุด ").append(timings.size());
+        out.append("\nข้ามเสียง ").append(Math.max(0, droppedChunks - baselineDropped))
+                .append(" | AI ไม่พบข้อความ ").append(Math.max(0, emptyRecognitions.get() - baselineEmpty))
+                .append(" | แปลข้าม/ผิดพลาด ").append(Math.max(0, droppedTranslations.get() - baselineTranslationDropped));
+        if (benchmarkFirstMs >= 0)
+            out.append(String.format(Locale.US, "\nซับแรกหลังเริ่ม/เปลี่ยนภาษา %.2f วิ (รวมช่วงเงียบ)", benchmarkFirstMs / 1000.0));
+        if (timings.isEmpty()) return out.append("\nรอซับจริงก่อนวัดผล").toString();
+        long[] totals = new long[timings.size()];
+        long audio=0, queue=0, filter=0, tag=0, mask=0, asr=0, twait=0, trans=0;
+        int i=0;
+        for (CaptionTiming t : timings) {
+            totals[i++] = t.afterAudioMs();
+            audio += t.audioMs; queue += t.asrQueueMs; filter += t.filterMs; tag += t.tagMs;
+            mask += t.maskMs; asr += t.asrMs; twait += t.translationQueueMs; trans += t.translateMs;
+        }
+        java.util.Arrays.sort(totals);
+        double n = totals.length * 1000.0;
+        CaptionTiming latest = timings.peekLast();
+        out.append(String.format(Locale.US,
+                "\n\nเวลาหลังส่งช่วงเสียงเข้า AI (ถึงอัปเดตซับ)\nล่าสุด %.2f วิ | P50 %.2f วิ | P90 %.2f วิ\n\nเฉลี่ยต่อช่วง (วินาที)\nความยาวเสียง %.2f | รอ ASR %.2f\nกรอง+VAD %.2f | ตรวจเพลง %.2f | ลดเพลง %.2f\nถอดเสียง %.2f | รอแปล %.2f | แปล %.2f",
+                latest.afterAudioMs()/1000.0, totals[(int)Math.ceil(totals.length*.5)-1]/1000.0,
+                totals[(int)Math.ceil(totals.length*.9)-1]/1000.0,
+                audio/n, queue/n, filter/n, tag/n, mask/n, asr/n, twait/n, trans/n));
+        out.append("\nเวลาจากเสียงต้นช่วงโดยประมาณ = ความยาวช่วงเสียง + เวลาหลังเข้าคิว");
+        out.append("\nตัวเลขเฉพาะซับที่แสดงสำเร็จ; ตรวจคำผิดกับต้นฉบับแยกต่างหาก");
+        return out.toString();
+    }
     public static final String EXTRA_SOURCE = "internal_source";
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
@@ -86,8 +156,9 @@ public class InternalAudioService extends Service {
         final int epoch;
         final LanguageConfig config;
         final long queuedAt = SystemClock.elapsedRealtime();
-        TranslationChunk(String text, int epoch, LanguageConfig config) {
-            this.text = text; this.epoch = epoch; this.config = config;
+        final CaptionTiming timing;
+        TranslationChunk(String text, int epoch, LanguageConfig config, CaptionTiming timing) {
+            this.text = text; this.epoch = epoch; this.config = config; this.timing = timing;
         }
     }
     private final ArrayBlockingQueue<TranslationChunk> translations = new ArrayBlockingQueue<>(6);
@@ -153,6 +224,7 @@ public class InternalAudioService extends Service {
                 catch (RuntimeException e) { s.hideOverlay(); }
             }
         }
+        s.resetBenchmark();
         s.aiStatus = isCapturePaused() ? "หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว"
                 : "กำลังเปลี่ยนภาษา...";
         captureStatus = s.aiStatus;
@@ -209,6 +281,7 @@ public class InternalAudioService extends Service {
             captionText = "";
             sessionStartedAt = SystemClock.elapsedRealtime();
             firstCaptionMs = -1;
+            resetBenchmark();
             if (floatingManager != null) {
                 try { floatingManager.updateCaption(""); }
                 catch (RuntimeException e) { hideOverlay(); }
@@ -247,7 +320,7 @@ public class InternalAudioService extends Service {
         return isCurrent(epoch) && languageConfig == cfg;
     }
 
-    private void publishCaption(String rawText, int epoch, LanguageConfig cfg) {
+    private void publishCaption(String rawText, int epoch, LanguageConfig cfg, CaptionTiming timing) {
         final String text = rawText
                 .replace('๐', '0').replace('๑', '1')
                 .replace('๒', '2').replace('๓', '3')
@@ -260,6 +333,11 @@ public class InternalAudioService extends Service {
                 firstCaptionMs = SystemClock.elapsedRealtime() - sessionStartedAt;
                 android.util.Log.i("VoxSilaLatency", "First caption from capture start (includes silence): " + firstCaptionMs + " ms; initial ASR load: " + startupModelMs + " ms");
             }
+            long now = SystemClock.elapsedRealtime();
+            if (benchmarkFirstMs < 0) benchmarkFirstMs = now - benchmarkStartedAt;
+            benchmarkPublished++;
+            timings.addLast(timing.published(now));
+            while (timings.size() > 30) timings.removeFirst();
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
@@ -439,10 +517,13 @@ public class InternalAudioService extends Service {
                     final LanguageConfig targetCfg = languageConfig;
                     if (!isCurrent(epoch) || !cfg.source.equals(targetCfg.source)) continue;
                     if (!isCurrentLanguage(epoch, targetCfg)) continue;
+                    CaptionTiming timing = new CaptionTiming(
+                            Math.round(chunk.samples.length * 1000.0 / ASR_RATE), chunk.queuedAt,
+                            queueMs, filterMs, taggingMs, adaptiveMs, decodeMs, 0, 0, 0);
                     if (targetCfg.source.equals(targetCfg.target)) {
-                        publishCaption(text, epoch, targetCfg);
+                        publishCaption(text, epoch, targetCfg, timing);
                     } else {
-                        enqueueTranslation(text, epoch, targetCfg);
+                        enqueueTranslation(text, epoch, targetCfg, timing);
                     }
                     aiStatus = "ถอดเสียงแล้ว";
                 } catch (Exception | LinkageError e) {
@@ -477,10 +558,10 @@ public class InternalAudioService extends Service {
     // Optional native speech enhancement and speech detection. The Android AAR
     // has changed API shape across releases, so probe the API at runtime.
     // Translation runs in order on a separate worker, so ASR never waits on ML Kit.
-    private void enqueueTranslation(String text, int epoch, LanguageConfig cfg) {
+    private void enqueueTranslation(String text, int epoch, LanguageConfig cfg, CaptionTiming timing) {
         synchronized (captureLock) {
             if (!isCurrentLanguage(epoch, cfg)) return;
-            TranslationChunk item = new TranslationChunk(text, epoch, cfg);
+            TranslationChunk item = new TranslationChunk(text, epoch, cfg, timing);
             if (!translations.offer(item)) {
                 if (translations.poll() != null) droppedTranslations.incrementAndGet();
                 translations.offer(item);
@@ -588,6 +669,7 @@ public class InternalAudioService extends Service {
                 }
                 try {
                     translationStatus = "กำลังแปลข้อความ...";
+                    long translateStart = SystemClock.elapsedRealtime();
                     Task<String> result = client.translator.translate(item.text);
                     long deadline = Math.min(item.queuedAt + MAX_TRANSLATION_AGE_MS,
                             SystemClock.elapsedRealtime() + 15000L);
@@ -607,7 +689,8 @@ public class InternalAudioService extends Service {
                     if (!result.isSuccessful()) throw new IllegalStateException("Translation unavailable");
                     String translated = result.getResult();
                     if (translated != null && !translated.trim().isEmpty()) {
-                        publishCaption(translated, item.epoch, item.config);
+                        publishCaption(translated, item.epoch, item.config, item.timing.translated(
+                                translateStart - item.queuedAt, SystemClock.elapsedRealtime() - translateStart));
                         translationStatus = "";
                     } else {
                         droppedTranslations.incrementAndGet();
@@ -982,6 +1065,7 @@ public class InternalAudioService extends Service {
                             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                             .build();
             sessionStartedAt = SystemClock.elapsedRealtime();
+            resetBenchmark();
             running = true;
             decodeThread = new Thread(this::decodeAudio, "HearMe-Whisper");
             decodeThread.start();
