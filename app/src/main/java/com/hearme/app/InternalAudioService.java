@@ -60,6 +60,19 @@ public class InternalAudioService extends Service {
     private volatile long actualModelLoadMs = -1;
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
+    // Step 91: one speculative snapshot per Thai segment, never committed to history.
+    private static final int PREVIEW_SAMPLES = ASR_RATE * 9 / 10;
+    private static final long PREVIEW_MAX_AGE_MS = 800L;
+    private final java.util.concurrent.atomic.AtomicReference<AudioChunk> previewPending =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private volatile long lastFinalQueuedId = -1;
+    private volatile int finalQueuedEpoch = -1;
+    private volatile long previewCooldownUntil;
+    // Main-thread-only transient caption and benchmark fields.
+    private long previewShownId = -1;
+    private String previewText = "";
+    private int previewPublished;
+    private long previewLastMs = -1;
     private volatile long firstCaptionMs = -1;
     // Step 89: timing only. No speech or transcript is written to the benchmark.
     // Rolling statistics are owned by the main thread.
@@ -89,6 +102,8 @@ public class InternalAudioService extends Service {
         benchmarkStartedAt = SystemClock.elapsedRealtime();
         benchmarkFirstMs = -1;
         benchmarkPublished = 0;
+        previewPublished = 0;
+        previewLastMs = -1;
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
         baselineTranslationDropped = droppedTranslations.get();
@@ -96,11 +111,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 90 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 91 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 90 / AI Benchmark (Thai preloading)");
+        StringBuilder out = new StringBuilder("Step 91 / AI Benchmark (Thai live preview)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nโหลด AI: ").append(preloadState);
@@ -109,6 +124,9 @@ public class InternalAudioService extends Service {
         if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
+        out.append("\nซับชั่วคราว ").append(previewPublished);
+        if (previewLastMs >= 0) out.append(String.format(Locale.US,
+                " | ล่าสุดจากต้นช่วงโดยประมาณ %.2f วิ", previewLastMs / 1000.0));
         out.append("\nซับที่แสดง ").append(benchmarkPublished)
                 .append(" | ตัวอย่างล่าสุด ").append(timings.size());
         out.append("\nข้ามเสียง ").append(Math.max(0, droppedChunks - baselineDropped))
@@ -158,7 +176,12 @@ public class InternalAudioService extends Service {
         final float[] samples;
         final int epoch;
         final long queuedAt = SystemClock.elapsedRealtime();
-        AudioChunk(float[] samples, int epoch) { this.samples = samples; this.epoch = epoch; }
+        final long segmentId;
+        final LanguageConfig previewConfig;
+        AudioChunk(float[] samples, int epoch, long segmentId, LanguageConfig previewConfig) {
+            this.samples = samples; this.epoch = epoch;
+            this.segmentId = segmentId; this.previewConfig = previewConfig;
+        }
     }
     private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(4);
     private static final class TranslationChunk {
@@ -214,6 +237,7 @@ public class InternalAudioService extends Service {
             targetChanged = !old.target.equals(target);
             s.languageConfig = new LanguageConfig(source, target, false);
             s.translations.clear();
+            s.previewPending.set(null);
             s.translationStatus = "";
             s.droppedTranslations.set(0);
             // Only a SOURCE change requires a new speech segment/ASR epoch.
@@ -225,6 +249,7 @@ public class InternalAudioService extends Service {
                 s.emptyRecognitions.set(0);
             }
         }
+        s.clearPreview();
         if (targetChanged) {
             // Main thread: clear old-language captions; config identity rejects stale results.
             s.history.clear();
@@ -274,6 +299,7 @@ public class InternalAudioService extends Service {
             if (((captureEpoch & 1) != 0) == pause) return true;
             captureEpoch++;
             chunks.clear();
+            previewPending.set(null);
             translations.clear();
             translationStatus = "";
             droppedTranslations.set(0);
@@ -284,6 +310,7 @@ public class InternalAudioService extends Service {
         // A real paused -> running transition starts a fresh transcript.
         // The epoch above already invalidates queued/in-flight ASR and translation
         // results. Both this method and publishCaption's UI callback run on main.
+        clearPreview();
         if (pause) {
             hideOverlay();
         } else {
@@ -322,7 +349,7 @@ public class InternalAudioService extends Service {
                 floatingManager = new FloatingWindowManager(context);
             }
             if (!floatingManager.show()) return false;
-            floatingManager.updateCaption(history.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายใน...") : history.peekLast());
+            floatingManager.updateCaption(!previewText.isEmpty() ? previewText : (history.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายใน...") : history.peekLast()));
             return true;
         } catch (RuntimeException e) { return false; }
     }
@@ -330,13 +357,56 @@ public class InternalAudioService extends Service {
         return isCurrent(epoch) && languageConfig == cfg;
     }
 
-    private void publishCaption(String rawText, int epoch, LanguageConfig cfg, CaptionTiming timing) {
-        final String text = rawText
-                .replace('๐', '0').replace('๑', '1')
+    private static String normalizeCaption(String rawText) {
+        return rawText.replace('๐', '0').replace('๑', '1')
                 .replace('๒', '2').replace('๓', '3')
                 .replace('๔', '4').replace('๕', '5')
                 .replace('๖', '6').replace('๗', '7')
                 .replace('๘', '8').replace('๙', '9');
+    }
+
+    private void clearPreview() {
+        if (previewText.isEmpty()) return;
+        previewText = "";
+        previewShownId = -1;
+        captionText = android.text.TextUtils.join("\n", history);
+        if (floatingManager != null) {
+            try { floatingManager.updateCaption(history.isEmpty() ? "" : history.peekLast()); }
+            catch (RuntimeException e) { hideOverlay(); }
+        }
+    }
+
+    private boolean previewCurrent(AudioChunk item) {
+        return item.previewConfig != null
+                && isCurrentLanguage(item.epoch, item.previewConfig)
+                && !(finalQueuedEpoch == item.epoch && lastFinalQueuedId >= item.segmentId);
+    }
+
+    private void publishPreview(AudioChunk item, String rawText) {
+        String text = normalizeCaption(rawText.trim()) + "…";
+        main.post(() -> {
+            if (activeInstance != this || !previewCurrent(item)) return;
+            previewShownId = item.segmentId;
+            previewText = text;
+            String confirmed = android.text.TextUtils.join("\n", history);
+            captionText = confirmed.isEmpty() ? text : confirmed + "\n" + text;
+            previewPublished++;
+            previewLastMs = Math.round(item.samples.length * 1000.0 / ASR_RATE)
+                    + SystemClock.elapsedRealtime() - item.queuedAt;
+            if (floatingManager != null) {
+                try { floatingManager.updateCaption(text); }
+                catch (RuntimeException e) { hideOverlay(); }
+            }
+            // If the final chunk is rejected/dropped, don't leave a draft indefinitely.
+            main.postDelayed(() -> {
+                if (activeInstance == this && isCurrentLanguage(item.epoch, item.previewConfig)
+                        && previewShownId == item.segmentId) clearPreview();
+            }, 3000L);
+        });
+    }
+
+    private void publishCaption(String rawText, int epoch, LanguageConfig cfg, CaptionTiming timing) {
+        final String text = normalizeCaption(rawText);
         main.post(() -> {
             if (!isCurrentLanguage(epoch, cfg) || activeInstance != this) return;
             if (firstCaptionMs < 0) {
@@ -348,6 +418,8 @@ public class InternalAudioService extends Service {
             benchmarkPublished++;
             timings.addLast(timing.published(now));
             while (timings.size() > 30) timings.removeFirst();
+            previewText = "";
+            previewShownId = -1;
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
@@ -363,10 +435,22 @@ public class InternalAudioService extends Service {
             floatingManager = null;
         }
     }
-    private void enqueue(float[] audio, int epoch) {
+    private void enqueuePreview(float[] audio, int epoch, long segmentId) {
+        synchronized (captureLock) {
+            LanguageConfig cfg = languageConfig;
+            if (!isCurrent(epoch) || !"th".equals(cfg.source) || !"th".equals(cfg.target)
+                    || !chunks.isEmpty() || SystemClock.elapsedRealtime() < previewCooldownUntil) return;
+            previewPending.set(new AudioChunk(audio, epoch, segmentId, cfg));
+        }
+    }
+
+    private void enqueue(float[] audio, int epoch, long segmentId) {
         synchronized (captureLock) {
             if (!isCurrent(epoch)) return;
-            AudioChunk chunk = new AudioChunk(audio, epoch);
+            finalQueuedEpoch = epoch;
+            lastFinalQueuedId = segmentId;
+            previewPending.set(null);
+            AudioChunk chunk = new AudioChunk(audio, epoch, segmentId, null);
             if (!chunks.offer(chunk)) {
                 chunks.poll();
                 droppedChunks++;
@@ -423,8 +507,40 @@ public class InternalAudioService extends Service {
                 }
             }
             while (running) {
-                AudioChunk chunk = chunks.poll(250, TimeUnit.MILLISECONDS);
-                if (chunk == null) continue;
+                AudioChunk chunk = chunks.poll(40, TimeUnit.MILLISECONDS);
+                if (chunk == null) {
+                    AudioChunk draft = previewPending.getAndSet(null);
+                    if (draft != null && engine != null && "th".equals(engineSource)
+                            && previewCurrent(draft) && chunks.isEmpty()
+                            && SystemClock.elapsedRealtime() < draft.queuedAt + PREVIEW_MAX_AGE_MS
+                            && SystemClock.elapsedRealtime() >= previewCooldownUntil) {
+                        long started = SystemClock.elapsedRealtime();
+                        try {
+                            // Same model and filters, but no expensive independent greeting verifier.
+                            // Suppress suspicious standalone greetings until the full result.
+                            float[] clean = filters.clean(draft.samples);
+                            if (filters.hasSpeech(clean) && previewCurrent(draft) && chunks.isEmpty()
+                                    && !musicGate.isLikelyMusicOnly(draft.samples)) {
+                                if (musicGate.mixedMusic && filters.hasDenoiser())
+                                    clean = filters.attenuateNonSpeech(clean);
+                                if (previewCurrent(draft) && chunks.isEmpty()) {
+                                    String draftText = engine.transcribe(clean, ASR_RATE);
+                                    if (!draftText.trim().isEmpty() && !isGreetingCandidate(draftText))
+                                        publishPreview(draft, draftText);
+                                }
+                            }
+                        } catch (Exception | LinkageError error) {
+                            android.util.Log.w("VoxSilaPreview", "Optional preview failed", error);
+                            previewCooldownUntil = SystemClock.elapsedRealtime() + 10000L;
+                        } finally {
+                            // Skip optional work temporarily if it competes with final captions.
+                            long now = SystemClock.elapsedRealtime();
+                            if (now - started > 750L || !chunks.isEmpty())
+                                previewCooldownUntil = Math.max(previewCooldownUntil, now + 4000L);
+                        }
+                    }
+                    continue;
+                }
                 final int epoch = chunk.epoch;
                 final LanguageConfig cfg;
                 synchronized (captureLock) {
@@ -1144,7 +1260,10 @@ public class InternalAudioService extends Service {
         private static final int MIN_ACTIVE = 5; // 100 ms total activity
         private static final int MIN_CONTINUATION = 2; // retain short tails after a hard split
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
-        private final java.util.function.Consumer<float[]> output;
+        private interface SegmentOutput { void accept(float[] audio, long segmentId); }
+        private final SegmentOutput output, preview;
+        private long segmentId;
+        private boolean previewSent;
         private final ArrayDeque<float[]> pre = new ArrayDeque<>();
         private final float[] segment;
         private final int targetSamples;
@@ -1155,13 +1274,14 @@ public class InternalAudioService extends Service {
         private double energy;
         private boolean started;
 
-        SpeechSegmenter(int targetSamples, int maxSamples, java.util.function.Consumer<float[]> output) {
+        SpeechSegmenter(int targetSamples, int maxSamples, SegmentOutput output, SegmentOutput preview) {
             if (maxSamples % FRAME != 0 || targetSamples % FRAME != 0
                     || targetSamples < PRE_ROLL * FRAME + FRAME || targetSamples > maxSamples)
                 throw new IllegalArgumentException("Invalid segment length");
             this.targetSamples = targetSamples;
             this.segment = new float[maxSamples];
             this.output = output;
+            this.preview = preview;
         }
 
         void accept(float sample) {
@@ -1210,17 +1330,23 @@ public class InternalAudioService extends Service {
                         : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
                 int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
                 if (activeFrames >= minActive && end > 0) {
-                    output.accept(java.util.Arrays.copyOf(segment, end));
+                    output.accept(java.util.Arrays.copyOf(segment, end), segmentId);
                     firstSegment = false;
                 }
                 // No re-decoding/duplication of the previous audio.
                 // A forced split must not require a new speech onset.
+                segmentId++;
+                previewSent = false;
                 segmentAt = 0;
                 consecutive = 0;
                 activeFrames = 0;
                 silentFrames = 0;
                 started = continuous;
                 continuation = continuous;
+            } else if (preview != null && !previewSent && segmentAt >= PREVIEW_SAMPLES
+                    && activeFrames >= MIN_ACTIVE && silentFrames < SOFT_PAUSE_FRAMES) {
+                previewSent = true;
+                preview.accept(java.util.Arrays.copyOf(segment, segmentAt), segmentId);
             }
         }
 
@@ -1299,7 +1425,9 @@ public class InternalAudioService extends Service {
                     boolean thai = "th".equals(languageConfig.source);
                     int maxSamples = thai ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
                     int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
-                    segmenter = new SpeechSegmenter(targetSamples, maxSamples, audio -> enqueue(audio, epoch));
+                    segmenter = new SpeechSegmenter(targetSamples, maxSamples,
+                            (audio, id) -> enqueue(audio, epoch, id),
+                            thai ? (audio, id) -> enqueuePreview(audio, epoch, id) : null);
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
@@ -1367,7 +1495,9 @@ public class InternalAudioService extends Service {
         if (decodeThread != null) decodeThread.interrupt();
         if (translationThread != null) translationThread.interrupt();
         chunks.clear();
+        previewPending.set(null);
         translations.clear();
+        clearPreview();
         hideOverlay();
         if (activeInstance == this) {
             activeInstance = null;
