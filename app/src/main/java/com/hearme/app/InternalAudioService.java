@@ -197,7 +197,22 @@ public class InternalAudioService extends Service {
             droppedChunks = 0;
             emptyRecognitions.set(0);
         }
-        if (pause) hideOverlay();
+        // Step 87: Stop keeps the transcript available for reading.
+        // A real paused -> running transition starts a fresh transcript.
+        // The epoch above already invalidates queued/in-flight ASR and translation
+        // results. Both this method and publishCaption's UI callback run on main.
+        if (pause) {
+            hideOverlay();
+        } else {
+            history.clear();
+            captionText = "";
+            sessionStartedAt = SystemClock.elapsedRealtime();
+            firstCaptionMs = -1;
+            if (floatingManager != null) {
+                try { floatingManager.updateCaption(""); }
+                catch (RuntimeException e) { hideOverlay(); }
+            }
+        }
         aiStatus = pause ? "กำลังหยุดรับเสียง..." : "กำลังเริ่มรับเสียงต่อ...";
         captureStatus = aiStatus;
         lastUpdate = 0;
