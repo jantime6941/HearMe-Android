@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private static final int PURPLE = 0xFF6935E4;
     private boolean internalRequestPending, internalWasActive;
     private long internalStartDeadline;
+    private boolean activityVisible;
     private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable internalUiTask = new Runnable() {
         @Override public void run() {
@@ -994,6 +995,13 @@ public class MainActivity extends Activity {
         if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
+        if (activityVisible && idle) {
+            if (internal && "th".equals(LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0])) {
+                WhisperEngine.prepareThai(this);
+            } else {
+                WhisperEngine.discardThaiPreload();
+            }
+        }
         start.setEnabled(idle || (internal && paused));
         stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
         audioSourceSpinner.setEnabled(idle || paused);
@@ -1028,12 +1036,15 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        activityVisible = true;
         uiHandler.removeCallbacks(internalUiTask);
         uiHandler.post(internalUiTask);
     }
 
     @Override protected void onStop() {
+        activityVisible = false;
         uiHandler.removeCallbacks(internalUiTask);
+        WhisperEngine.expireThaiPreloadLater();
         super.onStop();
     }
 
@@ -1110,6 +1121,8 @@ public class MainActivity extends Activity {
             showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
         }
+        if ("th".equals(sourceCode)) WhisperEngine.prepareThai(this);
+        else WhisperEngine.discardThaiPreload();
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         internalRequestPending = true;
         refreshButtons();

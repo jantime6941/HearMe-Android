@@ -7,6 +7,128 @@ public class WhisperEngine {
 
     private OfflineRecognizer recognizer;
 
+    // Step 90: one speculative Thai recognizer; no audio capture or permission
+    // request. All native loading/cleanup is off the Activity UI thread.
+    private static final Object WARM_LOCK = new Object();
+    private static final java.util.concurrent.ExecutorService WARM_WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "VoxSila-Thai-Warmup"));
+    private static final android.os.Handler WARM_MAIN =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final Runnable EXPIRE_WARM = WhisperEngine::discardThaiPreload;
+    private static ThaiSlot warmSlot;
+    static final class PreparedThai {
+        final WhisperEngine engine;
+        final long loadMs;
+        final boolean speculative, readyAtTake;
+        PreparedThai(WhisperEngine engine, long loadMs, boolean speculative, boolean readyAtTake) {
+            this.engine = engine; this.loadMs = loadMs;
+            this.speculative = speculative; this.readyAtTake = readyAtTake;
+        }
+    }
+    private static final class ThaiSlot {
+        final Context app;
+        final boolean speculative;
+        private boolean done, abandoned;
+        private WhisperEngine engine;
+        private long loadMs = -1;
+        ThaiSlot(Context context, boolean speculative) {
+            this.app = context.getApplicationContext();
+            this.speculative = speculative;
+        }
+        void load() {
+            WhisperEngine loaded = null;
+            long start = android.os.SystemClock.elapsedRealtime();
+            try {
+                synchronized (this) { if (abandoned) return; }
+                if (speculative) {
+                    android.app.ActivityManager manager = app.getSystemService(android.app.ActivityManager.class);
+                    android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                    if (manager != null) {
+                        manager.getMemoryInfo(memory);
+                        if (memory.lowMemory || memory.availMem < 512L * 1024 * 1024) return;
+                    }
+                }
+                loaded = new WhisperEngine(app, "th");
+            } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
+                android.util.Log.w("VoxSilaWarmup", "Thai preload unavailable; use normal load if necessary", error);
+            } finally {
+                synchronized (this) {
+                    loadMs = android.os.SystemClock.elapsedRealtime() - start;
+                    if (!abandoned) {
+                        engine = loaded;
+                        loaded = null;
+                    }
+                    done = true;
+                    notifyAll();
+                }
+                if (loaded != null) loaded.close();
+            }
+        }
+        synchronized boolean isReady() { return done && engine != null && !abandoned; }
+        synchronized PreparedThai take() throws InterruptedException {
+            boolean readyAtTake = isReady();
+            while (!done && !abandoned) wait();
+            if (abandoned || engine == null) return null;
+            PreparedThai value = new PreparedThai(engine, loadMs, speculative, readyAtTake);
+            engine = null; // exclusive ownership transfers to ASR worker
+            abandoned = true;
+            return value;
+        }
+        void discard() {
+            WhisperEngine old;
+            synchronized (this) {
+                abandoned = true;
+                old = engine;
+                engine = null;
+                notifyAll();
+            }
+            if (old != null) WARM_WORKER.execute(old::close);
+        }
+    }
+    // Called only while the visible Activity is idle and Thai internal audio is selected.
+    static void prepareThai(Context context) {
+        WARM_MAIN.removeCallbacks(EXPIRE_WARM);
+        synchronized (WARM_LOCK) {
+            if (warmSlot != null) return;
+            ThaiSlot slot = new ThaiSlot(context, true);
+            warmSlot = slot;
+            WARM_WORKER.execute(slot::load);
+        }
+    }
+    static void expireThaiPreloadLater() {
+        WARM_MAIN.removeCallbacks(EXPIRE_WARM);
+        WARM_MAIN.postDelayed(EXPIRE_WARM, 30000L);
+    }
+    static void discardThaiPreload() {
+        WARM_MAIN.removeCallbacks(EXPIRE_WARM);
+        synchronized (WARM_LOCK) {
+            if (warmSlot == null) return;
+            warmSlot.discard();
+            warmSlot = null;
+        }
+    }
+    // Initial ASR worker takes the pending slot, or loads on the same executor.
+    // This prevents simultaneous speculative and normal Thai model creation.
+    static PreparedThai acquireThai(Context context) throws InterruptedException {
+        WARM_MAIN.removeCallbacks(EXPIRE_WARM);
+        ThaiSlot slot;
+        synchronized (WARM_LOCK) {
+            slot = warmSlot;
+            warmSlot = null;
+            if (slot == null) {
+                slot = new ThaiSlot(context, false);
+                ThaiSlot task = slot;
+                WARM_WORKER.execute(task::load);
+            }
+        }
+        try {
+            return slot.take();
+        } catch (InterruptedException e) {
+            slot.discard();
+            throw e;
+        }
+    }
+
     public WhisperEngine(Context context, String language) {
         this(context, language, false);
     }

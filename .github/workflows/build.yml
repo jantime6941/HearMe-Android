@@ -1,8 +1,8 @@
-name: Build VoxSila Step 89 Benchmark APK
+name: Build VoxSila Step 90 Preload APK
 
 on:
   push:
-    branches: [step-89-ai-benchmark]
+    branches: [step-90-ai-preload]
   workflow_dispatch:
 
 jobs:
@@ -98,6 +98,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step89-Benchmark
+          name: VoxSila-Step90-Preload
           path: dist/VoxSila.apk
           if-no-files-found: error

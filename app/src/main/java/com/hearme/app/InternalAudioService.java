@@ -57,6 +57,9 @@ public class InternalAudioService extends Service {
     private long lastUpdate;
     private long sessionStartedAt;
     private volatile long startupModelMs = -1;
+    private volatile long actualModelLoadMs = -1;
+    private volatile String preloadState = "ยังไม่ได้โหลด";
+    private volatile int staleAudioSkipped;
     private volatile long firstCaptionMs = -1;
     // Step 89: timing only. No speech or transcript is written to the benchmark.
     // Rolling statistics are owned by the main thread.
@@ -93,13 +96,19 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 89 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 90 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 89 / AI Benchmark (Step 88 engine)");
+        StringBuilder out = new StringBuilder("Step 90 / AI Benchmark (Thai preloading)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
+        out.append("\nโหลด AI: ").append(preloadState);
+        if (startupModelMs >= 0) out.append(String.format(Locale.US,
+                " | รอหลังเริ่ม %.2f วิ", startupModelMs / 1000.0));
+        if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
+                " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
+        out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
         out.append("\nซับที่แสดง ").append(benchmarkPublished)
                 .append(" | ตัวอย่างล่าสุด ").append(timings.size());
         out.append("\nข้ามเสียง ").append(Math.max(0, droppedChunks - baselineDropped))
@@ -137,6 +146,7 @@ public class InternalAudioService extends Service {
     private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
     private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
+    private static final long MAX_ASR_BACKLOG_AGE_MS = 4000L;
     // Step 86: only the first emitted segment gets an earlier endpoint.
     // These are capture durations, not guaranteed end-to-end caption times.
     private static final int FIRST_TARGET_SIZE = ASR_RATE;
@@ -385,11 +395,30 @@ public class InternalAudioService extends Service {
                 final long modelStart = SystemClock.elapsedRealtime();
                 aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                 try {
-                    engine = new WhisperEngine(this, initialSource);
+                    if ("th".equals(initialSource)) {
+                        WhisperEngine.PreparedThai prepared = WhisperEngine.acquireThai(this);
+                        if (prepared != null) {
+                            engine = prepared.engine;
+                            actualModelLoadMs = prepared.loadMs;
+                            preloadState = prepared.speculative
+                                    ? (prepared.readyAtTake ? "พร้อมล่วงหน้า" : "โหลดล่วงหน้าอยู่")
+                                    : "โหลดตามปกติ";
+                        }
+                    } else {
+                        WhisperEngine.discardThaiPreload();
+                    }
+                    if (engine == null) {
+                        if (!running) return;
+                        long normalStart = SystemClock.elapsedRealtime();
+                        engine = new WhisperEngine(this, initialSource);
+                        actualModelLoadMs = SystemClock.elapsedRealtime() - normalStart;
+                        preloadState = "โหลดตามปกติ";
+                    }
                     engineSource = initialSource;
                     startupModelMs = SystemClock.elapsedRealtime() - modelStart;
                     if (running) aiStatus = "กำลังรอเสียงพูด";
-                } catch (Exception | LinkageError e) {
+                } catch (InterruptedException e) { throw e; }
+                catch (Exception | LinkageError e) {
                     android.util.Log.w("VoxSilaLatency", "Initial ASR preload failed; will retry on audio", e);
                 }
             }
@@ -400,6 +429,13 @@ public class InternalAudioService extends Service {
                 final LanguageConfig cfg;
                 synchronized (captureLock) {
                     if (!isCurrent(epoch)) continue;
+                    if (SystemClock.elapsedRealtime() - chunk.queuedAt > MAX_ASR_BACKLOG_AGE_MS
+                            && !chunks.isEmpty()) {
+                        // Only discard a very old waiting chunk when newer audio exists.
+                        droppedChunks++;
+                        staleAudioSkipped++;
+                        continue;
+                    }
                     cfg = languageConfig;
                 }
                 if (failedConfig == cfg) continue;
