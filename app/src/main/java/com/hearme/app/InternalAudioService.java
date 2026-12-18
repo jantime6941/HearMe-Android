@@ -85,6 +85,7 @@ public class InternalAudioService extends Service {
         final String text;
         final int epoch;
         final LanguageConfig config;
+        final long queuedAt = SystemClock.elapsedRealtime();
         TranslationChunk(String text, int epoch, LanguageConfig config) {
             this.text = text; this.epoch = epoch; this.config = config;
         }
@@ -487,51 +488,122 @@ public class InternalAudioService extends Service {
         }
     }
 
+    // Step 88: keep a small, worker-owned LRU of translation clients.
+    // Model preparation starts on selection, not on the first recognized sentence.
+    // Do not pre-download all languages or change the speech recognition pipeline.
+    private static final int MAX_TRANSLATORS = 2;
+    private static final long MAX_TRANSLATION_AGE_MS = 4500L;
+    private static final class TranslationClient {
+        final Translator translator;
+        final Task<Void> download;
+        TranslationClient(LanguageConfig cfg) {
+            translator = Translation.getClient(new TranslatorOptions.Builder()
+                    .setSourceLanguage(cfg.source).setTargetLanguage(cfg.target).build());
+            try {
+                download = translator.downloadModelIfNeeded();
+            } catch (RuntimeException e) {
+                translator.close();
+                throw e;
+            }
+        }
+        void close() { translator.close(); }
+    }
+
     private void translateAudio() {
-        Translator translator = null;
-        Task<Void> modelDownload = null;
-        String from = null, to = null;
+        java.util.LinkedHashMap<String, TranslationClient> clients =
+                new java.util.LinkedHashMap<>(4, 0.75f, true);
+        LanguageConfig lastConfig = null;
+        long retryAt = 0;
         try {
             while (running) {
-                TranslationChunk item = translations.poll(250, TimeUnit.MILLISECONDS);
-                if (item == null || !isCurrentLanguage(item.epoch, item.config)) continue;
-                try {
-                    if (!item.config.source.equals(from) || !item.config.target.equals(to)
-                            || translator == null) {
-                        if (translator != null) { translator.close(); translator = null; }
-                        from = null; to = null;
-                        translator = Translation.getClient(new TranslatorOptions.Builder()
-                                .setSourceLanguage(item.config.source)
-                                .setTargetLanguage(item.config.target).build());
-                        modelDownload = translator.downloadModelIfNeeded();
-                        from = item.config.source; to = item.config.target;
-                    }
-                    if (modelDownload != null && !modelDownload.isComplete()) {
-                        translationStatus = "กำลังดาวน์โหลดโมเดลภาษา — ใช้อินเทอร์เน็ต";
-                        long deadline = SystemClock.elapsedRealtime() + 15000;
-                        while (isCurrentLanguage(item.epoch, item.config)
-                                && !modelDownload.isComplete() && SystemClock.elapsedRealtime() < deadline) {
-                            Thread.sleep(50);
-                        }
-                        if (!isCurrentLanguage(item.epoch, item.config)) continue;
-                        if (!modelDownload.isComplete()) {
-                            droppedTranslations.incrementAndGet();
-                            continue;
-                        }
-                    }
-                    if (modelDownload != null && !modelDownload.isSuccessful()) {
-                        translationStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
-                        droppedTranslations.incrementAndGet();
+                LanguageConfig cfg = languageConfig;
+                int epoch = captureEpoch;
+                if (cfg != lastConfig) {
+                    lastConfig = cfg;
+                    retryAt = 0;
+                }
+                if (cfg.source.equals(cfg.target)) {
+                    Thread.sleep(50);
+                    continue;
+                }
+                String key = cfg.source + ":" + cfg.target;
+                TranslationClient client = clients.get(key);
+                if (client == null) {
+                    if (SystemClock.elapsedRealtime() < retryAt) {
+                        Thread.sleep(100);
                         continue;
                     }
+                    try {
+                        while (clients.size() >= MAX_TRANSLATORS) {
+                            java.util.Iterator<TranslationClient> it = clients.values().iterator();
+                            TranslationClient old = it.next();
+                            it.remove();
+                            old.close();
+                        }
+                        client = new TranslationClient(cfg);
+                        clients.put(key, client);
+                    } catch (RuntimeException e) {
+                        retryAt = SystemClock.elapsedRealtime() + 10000L;
+                        if (running && languageConfig == cfg)
+                            translationStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
+                        Thread.sleep(100);
+                        continue;
+                    }
+                }
+                if (!client.download.isComplete()) {
+                    if (running && languageConfig == cfg)
+                        translationStatus = "กำลังเตรียมโมเดลภาษา — หากยังไม่มีโมเดลต้องใช้อินเทอร์เน็ต";
+                    Thread.sleep(50);
+                    continue;
+                }
+                if (!client.download.isSuccessful()) {
+                    clients.remove(key);
+                    client.close();
+                    retryAt = SystemClock.elapsedRealtime() + 10000L;
+                    if (running && languageConfig == cfg)
+                        translationStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
+                    continue;
+                }
+                if (!isCurrentLanguage(epoch, cfg)) {
+                    Thread.sleep(50);
+                    continue;
+                }
+                if (translationStatus.startsWith("กำลังเตรียมโมเดลภาษา")
+                        || translationStatus.startsWith("ดาวน์โหลดภาษาไม่ได้")) {
+                    translationStatus = "";
+                }
+                TranslationChunk item;
+                synchronized (captureLock) {
+                    if (!isCurrentLanguage(epoch, cfg)) continue;
+                    item = translations.poll();
+                }
+                if (item == null) {
+                    Thread.sleep(40);
+                    continue;
+                }
+                if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                if (SystemClock.elapsedRealtime() - item.queuedAt > MAX_TRANSLATION_AGE_MS) {
+                    droppedTranslations.incrementAndGet();
+                    continue;
+                }
+                try {
                     translationStatus = "กำลังแปลข้อความ...";
-                    Task<String> result = translator.translate(item.text);
-                    long deadline = SystemClock.elapsedRealtime() + 15000;
+                    Task<String> result = client.translator.translate(item.text);
+                    long deadline = Math.min(item.queuedAt + MAX_TRANSLATION_AGE_MS,
+                            SystemClock.elapsedRealtime() + 15000L);
                     while (isCurrentLanguage(item.epoch, item.config) && !result.isComplete()
                             && SystemClock.elapsedRealtime() < deadline) {
-                        Thread.sleep(25);
+                        Thread.sleep(20);
                     }
                     if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                    if (!result.isComplete() || SystemClock.elapsedRealtime() > deadline) {
+                        droppedTranslations.incrementAndGet();
+                        translationStatus = "แปลไม่ทัน — ข้ามข้อความเก่า";
+                        // Do not enqueue more work on a client with a timed-out inference.
+                        clients.remove(key);
+                        client.close();
+                        continue;
+                    }
                     if (!result.isSuccessful()) throw new IllegalStateException("Translation unavailable");
                     String translated = result.getResult();
                     if (translated != null && !translated.trim().isEmpty()) {
@@ -551,7 +623,8 @@ public class InternalAudioService extends Service {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            if (translator != null) translator.close();
+            for (TranslationClient client : clients.values()) client.close();
+            clients.clear();
         }
     }
 
