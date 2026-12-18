@@ -110,11 +110,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 91.2 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 91.3 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 91.2 / AI Benchmark (reading continuity)");
+        StringBuilder out = new StringBuilder("Step 91.3 / AI Benchmark (single caption)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nโหลด AI: ").append(preloadState);
@@ -365,16 +365,12 @@ public class InternalAudioService extends Service {
                 .replace('๘', '8').replace('๙', '9');
     }
 
-    // Step 91.2: preserve reading continuity without delaying fresh captions.
-    // Keep the last three confirmed chunks plus one optional draft. The draft
-    // replaces itself when confirmed; it is never appended to history twice.
-    // All accesses to history and previewText are on the main thread.
+    // Step 91.3: show only the latest caption in the floating window.
+    // Keep the complete confirmed transcript in the main screen.
+    // Long captions may wrap naturally so words are not truncated.
     private String readingOverlayText() {
-        ArrayDeque<String> recent = new ArrayDeque<>();
-        java.util.Iterator<String> it = history.descendingIterator();
-        while (it.hasNext() && recent.size() < 3) recent.addFirst(it.next());
-        if (!previewText.isEmpty()) recent.addLast(previewText);
-        return android.text.TextUtils.join("\n", recent);
+        if (!previewText.isEmpty()) return previewText;
+        return history.isEmpty() ? "" : history.peekLast();
     }
 
     private void clearPreview() {
