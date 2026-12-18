@@ -158,6 +158,30 @@ public class FloatingWindowManager {
         }
     }
 
+    // Step 91.2: internal audio retains recent caption chunks. Follow the
+    // newest line only if the reader is already near the bottom; a manual
+    // upward scroll must not be overridden on every ASR update.
+    public void updateReadingCaption(String text) {
+        latest = text == null ? "" : text;
+        if (caption == null) return;
+        String visible = latest.isEmpty() ? HearMeText.t("กำลังรอซับ...") : latest;
+        if (visible.contentEquals(caption.getText())) return;
+        final ScrollView scroll = captionScroll;
+        boolean follow = scroll != null && (latest.isEmpty()
+                || !scroll.canScrollVertically(1)
+                || caption.getBottom() - scroll.getHeight() - scroll.getScrollY() <= dp(24));
+        final int oldY = scroll == null ? 0 : scroll.getScrollY();
+        caption.setText(visible);
+        if (scroll != null) {
+            scroll.post(() -> {
+                if (captionScroll != scroll) return;
+                if (follow) scroll.scrollTo(0, Math.max(0,
+                        caption.getHeight() - scroll.getHeight()));
+                else if (scroll.getScrollY() > oldY) scroll.scrollTo(0, oldY);
+            });
+        }
+    }
+
     private GradientDrawable shape(int color, int radius, int stroke) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);

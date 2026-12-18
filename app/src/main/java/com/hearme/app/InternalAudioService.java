@@ -110,11 +110,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 91 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 91.2 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 91 / AI Benchmark (Thai live preview)");
+        StringBuilder out = new StringBuilder("Step 91.2 / AI Benchmark (reading continuity)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nโหลด AI: ").append(preloadState);
@@ -255,7 +255,7 @@ public class InternalAudioService extends Service {
             s.history.clear();
             captionText = "";
             if (s.floatingManager != null) {
-                try { s.floatingManager.updateCaption(""); }
+                try { s.floatingManager.updateReadingCaption(""); }
                 catch (RuntimeException e) { s.hideOverlay(); }
             }
         }
@@ -320,7 +320,7 @@ public class InternalAudioService extends Service {
             firstCaptionMs = -1;
             resetBenchmark();
             if (floatingManager != null) {
-                try { floatingManager.updateCaption(""); }
+                try { floatingManager.updateReadingCaption(""); }
                 catch (RuntimeException e) { hideOverlay(); }
             }
         }
@@ -349,7 +349,7 @@ public class InternalAudioService extends Service {
                 floatingManager = new FloatingWindowManager(context);
             }
             if (!floatingManager.show()) return false;
-            floatingManager.updateCaption(!previewText.isEmpty() ? previewText : (history.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายใน...") : history.peekLast()));
+            floatingManager.updateReadingCaption(readingOverlayText());
             return true;
         } catch (RuntimeException e) { return false; }
     }
@@ -365,13 +365,25 @@ public class InternalAudioService extends Service {
                 .replace('๘', '8').replace('๙', '9');
     }
 
+    // Step 91.2: preserve reading continuity without delaying fresh captions.
+    // Keep the last three confirmed chunks plus one optional draft. The draft
+    // replaces itself when confirmed; it is never appended to history twice.
+    // All accesses to history and previewText are on the main thread.
+    private String readingOverlayText() {
+        ArrayDeque<String> recent = new ArrayDeque<>();
+        java.util.Iterator<String> it = history.descendingIterator();
+        while (it.hasNext() && recent.size() < 3) recent.addFirst(it.next());
+        if (!previewText.isEmpty()) recent.addLast(previewText);
+        return android.text.TextUtils.join("\n", recent);
+    }
+
     private void clearPreview() {
         if (previewText.isEmpty()) return;
         previewText = "";
         previewShownId = -1;
         captionText = android.text.TextUtils.join("\n", history);
         if (floatingManager != null) {
-            try { floatingManager.updateCaption(history.isEmpty() ? "" : history.peekLast()); }
+            try { floatingManager.updateReadingCaption(readingOverlayText()); }
             catch (RuntimeException e) { hideOverlay(); }
         }
     }
@@ -394,7 +406,7 @@ public class InternalAudioService extends Service {
             previewLastMs = Math.round(item.samples.length * 1000.0 / ASR_RATE)
                     + SystemClock.elapsedRealtime() - item.queuedAt;
             if (floatingManager != null) {
-                try { floatingManager.updateCaption(text); }
+                try { floatingManager.updateReadingCaption(readingOverlayText()); }
                 catch (RuntimeException e) { hideOverlay(); }
             }
             // If the final chunk is rejected/dropped, don't leave a draft indefinitely.
@@ -424,7 +436,7 @@ public class InternalAudioService extends Service {
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
-                try { floatingManager.updateCaption(text); }
+                try { floatingManager.updateReadingCaption(readingOverlayText()); }
                 catch (RuntimeException e) { hideOverlay(); }
             }
         });
