@@ -61,7 +61,6 @@ public class InternalAudioService extends Service {
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
     // Step 91: one speculative snapshot per Thai segment, never committed to history.
-    private static final int PREVIEW_SAMPLES = ASR_RATE * 9 / 10;
     private static final long PREVIEW_MAX_AGE_MS = 800L;
     private final java.util.concurrent.atomic.AtomicReference<AudioChunk> previewPending =
             new java.util.concurrent.atomic.AtomicReference<>();
@@ -159,6 +158,7 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
+    private static final int PREVIEW_SAMPLES = ASR_RATE * 9 / 10;
     // Step 82.1: restore the previous Thai context window after worse recognition.
     // Preserve natural boundaries and prioritize recognition accuracy.
     private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
