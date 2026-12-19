@@ -104,6 +104,10 @@ final class DevicePerformanceMonitor {
                     peakThermal = Math.max(peakThermal, thermalStatus);
                     samples++;
                     StringBuilder out = new StringBuilder("ประสิทธิภาพเครื่อง (ทุก 30 วิ; ตั้งแต่เปิดบริการ)");
+                    out.append("\nเครื่อง: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL);
+                    out.append(" | Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")");
+                    out.append("\nABI: ").append(android.text.TextUtils.join(", ", Build.SUPPORTED_ABIS));
+                    out.append(" | CPU cores ").append(Runtime.getRuntime().availableProcessors());
                     out.append(String.format(Locale.US, "\nเวลา %.1f นาที | ตัวอย่าง %d", (now-start)/60000.0, samples));
                     out.append("\nRAM แอป (PSS) ").append(mb(pss)).append(" | สูงสุด ").append(mb(peakPss));
                     out.append("\nRAM เครื่องที่พร้อมใช้ ").append(mb(available)).append(" | ต่ำสุด ").append(mb(minAvailable));

@@ -1,8 +1,8 @@
-name: Build VoxSila Step 94 Device Performance APK
+name: Build VoxSila Step 95 Device Compatibility APK
 
 on:
   push:
-    branches: [step-94-device-performance]
+    branches: [step-95-device-compatibility]
   workflow_dispatch:
 
 jobs:
@@ -95,6 +95,12 @@ jobs:
           grep -E "^package: name='com[.]voxsila[.]app' " /tmp/voxsila-badging.txt
           grep -Fx "application-label:'VoxSila'" /tmp/voxsila-badging.txt
           grep -E '^application-label' /tmp/voxsila-badging.txt
+          grep -Fx "sdkVersion:'29'" /tmp/voxsila-badging.txt
+          grep -Fx "targetSdkVersion:'35'" /tmp/voxsila-badging.txt
+          grep -E '^native-code:' /tmp/voxsila-badging.txt
+          unzip -Z1 "$APK" | grep -E '^lib/(arm64-v8a|armeabi-v7a|x86_64|x86)/.*[.]so$' > /tmp/voxsila-native-libs.txt
+          cat /tmp/voxsila-native-libs.txt
+          grep -q '^lib/arm64-v8a/' /tmp/voxsila-native-libs.txt
           if grep -E '^application-label' /tmp/voxsila-badging.txt | grep -F 'HearMe'; then
             echo "Unexpected old application label"
             exit 1
@@ -104,6 +110,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step94-DevicePerformance
+          name: VoxSila-Step95-DeviceCompatibility
           path: dist/VoxSila.apk
           if-no-files-found: error

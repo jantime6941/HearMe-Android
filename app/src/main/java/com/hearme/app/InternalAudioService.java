@@ -57,6 +57,7 @@ public class InternalAudioService extends Service {
     private long lastUpdate;
     private long lastNotificationUpdate;
     private DevicePerformanceMonitor deviceMonitor;
+    private volatile String captureFormat = "กำลังเตรียม";
     private long sessionStartedAt;
     private volatile long startupModelMs = -1;
     private volatile long actualModelLoadMs = -1;
@@ -130,13 +131,14 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 94 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 95 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 94 / AI Benchmark (device performance)");
+        StringBuilder out = new StringBuilder("Step 95 / AI Benchmark (device compatibility)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
+        out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
         if ("auto".equals(cfg.source)) out.append("\nภาษาที่ตรวจล่าสุด: ").append(detectedLanguage.isEmpty() ? "ยังไม่ทราบ" : detectedLanguage)
                 .append(" | ไม่ทราบภาษา/ไม่รองรับ ").append(Math.max(0, unknownLanguage.get() - baselineUnknownLanguage));
         if ("auto".equals(cfg.source)) {
@@ -1570,32 +1572,74 @@ public class InternalAudioService extends Service {
         }
     }
 
+    // Prefer the proven 48 kHz stereo path. Some audio HALs reject that
+    // combination; try exact integer multiples of ASR_RATE, with mono fallback.
+    // A successful initialization is not a guarantee that an app permits capture.
+    private AudioRecord openPlaybackRecord(AudioPlaybackCaptureConfiguration config) {
+        int[] rates = {SAMPLE_RATE, 32000, ASR_RATE};
+        int[] masks = {AudioFormat.CHANNEL_IN_STEREO, AudioFormat.CHANNEL_IN_MONO};
+        String lastError = "";
+        for (int rate : rates) {
+            for (int mask : masks) {
+                if (!running) throw new IllegalStateException("Capture stopped");
+                AudioRecord candidate = null;
+                boolean keep = false;
+                try {
+                    int min = AudioRecord.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT);
+                    if (min <= 0) continue;
+                    candidate = new AudioRecord.Builder()
+                            .setAudioFormat(new AudioFormat.Builder()
+                                    .setSampleRate(rate)
+                                    .setChannelMask(mask)
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                            .setBufferSizeInBytes(Math.max(min * 2, 16384))
+                            .setAudioPlaybackCaptureConfig(config).build();
+                    int channels = candidate.getChannelCount();
+                    int actualRate = candidate.getSampleRate();
+                    if (candidate.getState() != AudioRecord.STATE_INITIALIZED
+                            || actualRate < ASR_RATE || actualRate > SAMPLE_RATE
+                            || actualRate % ASR_RATE != 0 || (channels != 1 && channels != 2)) {
+                        lastError = "Unsupported actual audio format";
+                        continue;
+                    }
+                    // Check start too, so a HAL that initializes but refuses to
+                    // record can fall back. Keep successful capture running.
+                    candidate.startRecording();
+                    if (candidate.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                        lastError = "AudioRecord did not start";
+                        continue;
+                    }
+                    captureFormat = actualRate + " Hz / " + (channels == 2 ? "Stereo" : "Mono")
+                            + " → " + ASR_RATE + " Hz";
+                    keep = true;
+                    return candidate;
+                } catch (SecurityException denied) {
+                    throw denied; // A different audio format cannot grant permission.
+                } catch (RuntimeException error) {
+                    lastError = error.getClass().getSimpleName();
+                } finally {
+                    if (!keep && candidate != null) {
+                        try { candidate.stop(); } catch (RuntimeException ignored) {}
+                        try { candidate.release(); } catch (RuntimeException ignored) {}
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException("เครื่องไม่รองรับรูปแบบจับเสียงที่ทดสอบ / " + lastError);
+    }
+
     private void measure(AudioPlaybackCaptureConfiguration config) {
         AudioRecord record = null;
         try {
-            int min = AudioRecord.getMinBufferSize(SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-            if (min <= 0) throw new IllegalStateException("Unsupported audio format");
-            record = new AudioRecord.Builder()
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                    .setBufferSizeInBytes(Math.max(min * 2, 16384))
-                    .setAudioPlaybackCaptureConfig(config).build();
-            if (record.getState() != AudioRecord.STATE_INITIALIZED)
-                throw new IllegalStateException("AudioRecord initialization failed");
+            record = openPlaybackRecord(config);
             if (!running) return;
             short[] buffer = new short[4096];
-            // Convert 48 kHz stereo PCM to 16 kHz mono, keeping partial groups across reads.
-            // Validate the configured format before interpreting PCM samples.
-            if (record.getSampleRate() != SAMPLE_RATE || record.getChannelCount() != 2) {
-                throw new IllegalStateException("Unexpected audio format: "
-                        + record.getSampleRate() + " Hz, " + record.getChannelCount() + " channels");
-            }
+            // Convert supported integer-multiple sample rates and channel
+            // counts to mono 16 kHz, preserving partial groups across reads.
+            final int samplesPerGroup = (record.getSampleRate() / ASR_RATE) * record.getChannelCount();
             SpeechSegmenter segmenter = null;
             int recordEpoch = -1;
-            boolean recording = false;
+            boolean recording = true;
             int groupAt = 0;
             double groupSum = 0;
             double sum = 0;
@@ -1654,8 +1698,8 @@ public class InternalAudioService extends Service {
                     double value = buffer[i] / 32768.0;
                     sum += value * value;
                     groupSum += value;
-                    if (++groupAt == 6) {
-                        float mono = (float) (groupSum / 6.0);
+                    if (++groupAt == samplesPerGroup) {
+                        float mono = (float) (groupSum / samplesPerGroup);
                         groupAt = 0;
                         groupSum = 0;
                         segmenter.accept(mono);
@@ -1692,6 +1736,8 @@ public class InternalAudioService extends Service {
                 }
                 if (count == 0) SystemClock.sleep(15);
             }
+        } catch (SecurityException e) {
+            main.post(() -> { if (running) fail("ไม่ได้รับสิทธิ์จับเสียง — กดเริ่มและอนุญาตใหม่"); });
         } catch (RuntimeException e) {
             main.post(() -> { if (running) fail("อ่านเสียงไม่ได้: " + e.getMessage()); });
         } finally {
