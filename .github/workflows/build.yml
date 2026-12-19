@@ -1,8 +1,8 @@
-name: Build VoxSila Step 95 Device Compatibility APK
+name: Build VoxSila Step 97 Play Preparation
 
 on:
   push:
-    branches: [step-95-device-compatibility]
+    branches: [step-97-play-preparation]
   workflow_dispatch:
 
 jobs:
@@ -28,7 +28,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
+
+      - name: Install Android 36 SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
 
       - name: Download Sherpa ONNX
         run: |
@@ -96,7 +99,7 @@ jobs:
           grep -Fx "application-label:'VoxSila'" /tmp/voxsila-badging.txt
           grep -E '^application-label' /tmp/voxsila-badging.txt
           grep -Fx "sdkVersion:'29'" /tmp/voxsila-badging.txt
-          grep -Fx "targetSdkVersion:'35'" /tmp/voxsila-badging.txt
+          grep -Fx "targetSdkVersion:'36'" /tmp/voxsila-badging.txt
           grep -E '^native-code:' /tmp/voxsila-badging.txt
           unzip -Z1 "$APK" | grep -E '^lib/(arm64-v8a|armeabi-v7a|x86_64|x86)/.*[.]so$' > /tmp/voxsila-native-libs.txt
           cat /tmp/voxsila-native-libs.txt
@@ -107,9 +110,28 @@ jobs:
           fi
           mkdir -p dist
           cp "$APK" dist/VoxSila.apk
+      - name: Build unsigned release bundle
+        run: |
+          gradle bundleRelease "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
+          test -s app/build/outputs/bundle/release/app-release.aab
+          cp app/build/outputs/bundle/release/app-release.aab dist/VoxSila-UNSIGNED.aab
+          unzip -tq dist/VoxSila-UNSIGNED.aab
+          du -h dist/VoxSila-UNSIGNED.aab
+      - name: Inspect native library alignment and bundle assets
+        shell: bash
+        run: |
+          python3 tools/check_release_bundle.py dist/VoxSila-UNSIGNED.aab | tee dist/release-checks.txt
+      - name: Upload unsigned AAB for developer inspection only
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxSila-Step97-UNSIGNED-AAB
+          path: |
+            dist/VoxSila-UNSIGNED.aab
+            dist/release-checks.txt
+          if-no-files-found: error
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step95-DeviceCompatibility
+          name: VoxSila-Step97-TestAPK
           path: dist/VoxSila.apk
           if-no-files-found: error
