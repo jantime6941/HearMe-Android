@@ -73,12 +73,14 @@ public class InternalAudioService extends Service {
     private int previewPublished;
     private long previewLastMs = -1;
     private volatile long firstCaptionMs = -1;
-    // Step 89: timing only. No speech or transcript is written to the benchmark.
-    // Rolling statistics are owned by the main thread.
+    // Rolling timing statistics and one optional latest translation pair in memory.
+    // No audio or diagnostic text is written to storage or sent to a server.
+    // Main-thread ownership.
     private final ArrayDeque<CaptionTiming> timings = new ArrayDeque<>();
     private long benchmarkStartedAt;
     private long benchmarkFirstMs = -1;
     private int benchmarkPublished;
+    private String lastTranslationSource = "", lastTranslationTarget = "";
     private int baselineDropped, baselineEmpty, baselineTranslationDropped;
     private static final class CaptionTiming {
         final long audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, publishedAt;
@@ -101,6 +103,8 @@ public class InternalAudioService extends Service {
         benchmarkStartedAt = SystemClock.elapsedRealtime();
         benchmarkFirstMs = -1;
         benchmarkPublished = 0;
+        lastTranslationSource = "";
+        lastTranslationTarget = "";
         previewPublished = 0;
         previewLastMs = -1;
         baselineDropped = droppedChunks;
@@ -110,13 +114,21 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 91.4 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 92 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 91.4 / AI Benchmark (paced single-line captions)");
+        StringBuilder out = new StringBuilder("Step 92 / AI Benchmark (translation context)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
+        out.append(cfg.source.equals(cfg.target)
+                ? "\nช่วงเสียง: เหมือน Step 91.4"
+                : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
+        if (!lastTranslationSource.isEmpty()) {
+            out.append("\n\nตัวอย่างคู่แปลล่าสุด (เฉพาะในหน่วยความจำ)");
+            out.append("\nต้นฉบับ: ").append(lastTranslationSource);
+            out.append("\nคำแปล: ").append(lastTranslationTarget).append("\n");
+        }
         out.append("\nโหลด AI: ").append(preloadState);
         if (startupModelMs >= 0) out.append(String.format(Locale.US,
                 " | รอหลังเริ่ม %.2f วิ", startupModelMs / 1000.0));
@@ -147,12 +159,12 @@ public class InternalAudioService extends Service {
         double n = totals.length * 1000.0;
         CaptionTiming latest = timings.peekLast();
         out.append(String.format(Locale.US,
-                "\n\nเวลาหลังส่งช่วงเสียงเข้า AI (ถึงอัปเดตซับ)\nล่าสุด %.2f วิ | P50 %.2f วิ | P90 %.2f วิ\n\nเฉลี่ยต่อช่วง (วินาที)\nความยาวเสียง %.2f | รอ ASR %.2f\nกรอง+VAD %.2f | ตรวจเพลง %.2f | ลดเพลง %.2f\nถอดเสียง %.2f | รอแปล %.2f | แปล %.2f",
+                "\n\nเวลาหลังส่งช่วงเสียงเข้า AI (ถึงอัปเดตประวัติ)\nล่าสุด %.2f วิ | P50 %.2f วิ | P90 %.2f วิ\n\nเฉลี่ยต่อช่วง (วินาที)\nความยาวเสียง %.2f | รอ ASR %.2f\nกรอง+VAD %.2f | ตรวจเพลง %.2f | ลดเพลง %.2f\nถอดเสียง %.2f | รอแปล %.2f | แปล %.2f",
                 latest.afterAudioMs()/1000.0, totals[(int)Math.ceil(totals.length*.5)-1]/1000.0,
                 totals[(int)Math.ceil(totals.length*.9)-1]/1000.0,
                 audio/n, queue/n, filter/n, tag/n, mask/n, asr/n, twait/n, trans/n));
         out.append("\nเวลาจากเสียงต้นช่วงโดยประมาณ = ความยาวช่วงเสียง + เวลาหลังเข้าคิว");
-        out.append("\nตัวเลขเฉพาะซับที่แสดงสำเร็จ; ตรวจคำผิดกับต้นฉบับแยกต่างหาก");
+        out.append("\nตัวเลขเฉพาะผลสำเร็จ ไม่รวมคิวรออ่านในซับลอย; ตรวจคำผิดกับเสียงจริงแยกต่างหาก");
         return out.toString();
     }
     public static final String EXTRA_SOURCE = "internal_source";
@@ -165,6 +177,9 @@ public class InternalAudioService extends Service {
     private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
     private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
+    // Step 92: give cross-language ASR/translation a little more continuous
+    // context. Keep the first segment, pauses and same-language limits intact.
+    private static final int TRANSLATION_CONTEXT_EXTRA = ASR_RATE * 6 / 10;
     private static final long MAX_ASR_BACKLOG_AGE_MS = 4000L;
     // Step 86: only the first emitted segment gets an earlier endpoint.
     // These are capture durations, not guaranteed end-to-end caption times.
@@ -405,6 +420,10 @@ public class InternalAudioService extends Service {
     }
 
     private void publishCaption(String rawText, int epoch, LanguageConfig cfg, CaptionTiming timing) {
+        publishCaption(rawText, epoch, cfg, timing, null);
+    }
+
+    private void publishCaption(String rawText, int epoch, LanguageConfig cfg, CaptionTiming timing, String sourceText) {
         final String text = normalizeCaption(rawText);
         main.post(() -> {
             if (!isCurrentLanguage(epoch, cfg) || activeInstance != this) return;
@@ -415,6 +434,10 @@ public class InternalAudioService extends Service {
             long now = SystemClock.elapsedRealtime();
             if (benchmarkFirstMs < 0) benchmarkFirstMs = now - benchmarkStartedAt;
             benchmarkPublished++;
+            if (sourceText != null) {
+                lastTranslationSource = sourceText;
+                lastTranslationTarget = text;
+            }
             timings.addLast(timing.published(now));
             while (timings.size() > 30) timings.removeFirst();
             previewText = "";
@@ -841,7 +864,7 @@ public class InternalAudioService extends Service {
                     String translated = result.getResult();
                     if (translated != null && !translated.trim().isEmpty()) {
                         publishCaption(translated, item.epoch, item.config, item.timing.translated(
-                                translateStart - item.queuedAt, SystemClock.elapsedRealtime() - translateStart));
+                                translateStart - item.queuedAt, SystemClock.elapsedRealtime() - translateStart), item.text);
                         translationStatus = "";
                     } else {
                         droppedTranslations.incrementAndGet();
@@ -1266,6 +1289,9 @@ public class InternalAudioService extends Service {
         private final ArrayDeque<float[]> pre = new ArrayDeque<>();
         private final float[] segment;
         private final int targetSamples;
+        private final int normalMaxSamples;
+        private final java.util.function.BooleanSupplier crossLanguage;
+        private boolean segmentUsesTranslationContext;
         private boolean continuation;
         private boolean firstSegment = true;
         private float[] frame = new float[FRAME];
@@ -1273,12 +1299,15 @@ public class InternalAudioService extends Service {
         private double energy;
         private boolean started;
 
-        SpeechSegmenter(int targetSamples, int maxSamples, SegmentOutput output, SegmentOutput preview) {
+        SpeechSegmenter(int targetSamples, int maxSamples, SegmentOutput output, SegmentOutput preview,
+                java.util.function.BooleanSupplier crossLanguage) {
             if (maxSamples % FRAME != 0 || targetSamples % FRAME != 0
                     || targetSamples < PRE_ROLL * FRAME + FRAME || targetSamples > maxSamples)
                 throw new IllegalArgumentException("Invalid segment length");
             this.targetSamples = targetSamples;
-            this.segment = new float[maxSamples];
+            this.normalMaxSamples = maxSamples;
+            this.segment = new float[maxSamples + TRANSLATION_CONTEXT_EXTRA];
+            this.crossLanguage = crossLanguage;
             this.output = output;
             this.preview = preview;
         }
@@ -1292,6 +1321,7 @@ public class InternalAudioService extends Service {
             frame = new float[FRAME];
             frameAt = 0;
             energy = 0;
+            if (segmentAt == 0) segmentUsesTranslationContext = crossLanguage.getAsBoolean();
             if (!started) {
                 pre.addLast(complete);
                 while (pre.size() > PRE_ROLL) pre.removeFirst();
@@ -1320,7 +1350,8 @@ public class InternalAudioService extends Service {
             // After the first actual emission, return to the exact Step 85
             // segmentation settings. Keep the existing pause and activity rules.
             int currentTarget = firstSegment ? Math.min(targetSamples, FIRST_TARGET_SIZE) : targetSamples;
-            int currentLimit = firstSegment ? Math.min(segment.length, FIRST_CHUNK_SIZE) : segment.length;
+            int limit = normalMaxSamples + (segmentUsesTranslationContext ? TRANSLATION_CONTEXT_EXTRA : 0);
+            int currentLimit = firstSegment ? Math.min(normalMaxSamples, FIRST_CHUNK_SIZE) : limit;
             boolean naturalEnd = silentFrames >= END_FRAMES
                     || (segmentAt >= currentTarget && silentFrames >= SOFT_PAUSE_FRAMES);
             if (naturalEnd || segmentAt >= currentLimit) {
@@ -1426,7 +1457,10 @@ public class InternalAudioService extends Service {
                     int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples,
                             (audio, id) -> enqueue(audio, epoch, id),
-                            null); // No speculative preview: stable confirmed captions only.
+                            null, () -> {
+                                LanguageConfig current = languageConfig;
+                                return !current.source.equals(current.target);
+                            }); // No speculative preview: stable confirmed captions only.
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
