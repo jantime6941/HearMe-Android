@@ -121,16 +121,16 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 93.1 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 93.2 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 93.1 / AI Benchmark (auto language)");
+        StringBuilder out = new StringBuilder("Step 93.2 / AI Benchmark (auto speed)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         if ("auto".equals(cfg.source)) out.append("\nภาษาที่ตรวจล่าสุด: ").append(detectedLanguage.isEmpty() ? "ยังไม่ทราบ" : detectedLanguage)
                 .append(" | ไม่ทราบภาษา/ไม่รองรับ ").append(Math.max(0, unknownLanguage.get() - baselineUnknownLanguage));
-        out.append(cfg.source.equals(cfg.target)
+        out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
                 ? "\nช่วงเสียง: เหมือน Step 91.4"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
         if (!lastTranslationSource.isEmpty()) {
@@ -515,8 +515,8 @@ public class InternalAudioService extends Service {
                 final long modelStart = SystemClock.elapsedRealtime();
                 aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                 try {
-                    if ("th".equals(initialSource)) {
-                        WhisperEngine.PreparedThai prepared = WhisperEngine.acquireThai(this);
+                    if ("th".equals(initialSource) || "auto".equals(initialSource)) {
+                        WhisperEngine.PreparedThai prepared = WhisperEngine.acquireLanguage(this, initialSource);
                         if (prepared != null) {
                             engine = prepared.engine;
                             actualModelLoadMs = prepared.loadMs;
@@ -779,6 +779,7 @@ public class InternalAudioService extends Service {
     // Do not pre-download all languages or change the speech recognition pipeline.
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
+    private static final long AUTO_MODEL_WAIT_MS = 900L;
     private static final class TranslationClient {
         final Translator translator;
         final Task<Void> download;
@@ -840,6 +841,9 @@ public class InternalAudioService extends Service {
                 TranslationClient client = clients.get(key);
                 if (client == null) {
                     if (key.equals(retryKey) && SystemClock.elapsedRealtime() < retryAt) {
+                        if (automatic && head != null) synchronized (captureLock) {
+                            if (isCurrentLanguage(epoch, cfg) && translations.peek() == head) { translations.poll(); droppedTranslations.incrementAndGet(); }
+                        }
                         Thread.sleep(100);
                         continue;
                     }
@@ -862,6 +866,15 @@ public class InternalAudioService extends Service {
                     }
                 }
                 if (!client.download.isComplete()) {
+                    // Do not block a new language/Thai clip behind a cold model.
+                    // Leave the download running and try the next fresh chunk.
+                    if (automatic && head != null && SystemClock.elapsedRealtime() - head.queuedAt > AUTO_MODEL_WAIT_MS) {
+                        synchronized (captureLock) {
+                            if (isCurrentLanguage(epoch, cfg) && translations.peek() == head) {
+                                translations.poll(); droppedTranslations.incrementAndGet();
+                            }
+                        }
+                    }
                     if (running && languageConfig == cfg)
                         translationStatus = "กำลังเตรียมโมเดลภาษา — หากยังไม่มีโมเดลต้องใช้อินเทอร์เน็ต";
                     Thread.sleep(50);
@@ -1532,7 +1545,7 @@ public class InternalAudioService extends Service {
                             (audio, id) -> enqueue(audio, epoch, id),
                             null, () -> {
                                 LanguageConfig current = languageConfig;
-                                return !current.source.equals(current.target);
+                                return !"auto".equals(current.source) && !current.source.equals(current.target);
                             }); // No speculative preview: stable confirmed captions only.
                 }
                 if (!isCurrent(epoch)) continue;

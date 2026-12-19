@@ -171,6 +171,15 @@ public class MainActivity extends Activity {
     }
 
     static final int AUTO_SOURCE = LANGUAGES.length;
+    // Stable persisted/service indexes; only the internal source menu is reordered.
+    static int internalSourcePosition(int codeIndex) { return codeIndex == AUTO_SOURCE ? 0 : codeIndex + 1; }
+    static int internalSourceCodeIndex(int position) { return position <= 0 || position > AUTO_SOURCE ? AUTO_SOURCE : position - 1; }
+    static String[] autoFirst(String[] manual) {
+        String[] list = new String[manual.length + 1];
+        list[0] = HearMeText.t("ตรวจจับภาษาอัตโนมัติ");
+        System.arraycopy(manual, 0, list, 1, manual.length);
+        return list;
+    }
     private boolean sourceMenuInternal;
     private int sourceIndex(String code) {
         return "auto".equals(code) ? AUTO_SOURCE : languageIndex(code, 0);
@@ -179,7 +188,7 @@ public class MainActivity extends Activity {
         return index >= 0 && index <= AUTO_SOURCE ? index : AUTO_SOURCE;
     }
     private String selectedInternalSource() {
-        int i = safeInternalSource(languageSpinner.getSelectedItemPosition());
+        int i = internalSourceCodeIndex(languageSpinner.getSelectedItemPosition());
         return i == AUTO_SOURCE ? "auto" : LANGUAGES[i][0];
     }
     // Keep microphone and internal source preferences separate. Auto is only
@@ -190,14 +199,13 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences prefs = getSharedPreferences("world_languages", MODE_PRIVATE);
         String[] labels = languageLabels("");
         if (internal) {
-            labels = java.util.Arrays.copyOf(labels, AUTO_SOURCE + 1);
-            labels[AUTO_SOURCE] = HearMeText.t("ตรวจจับภาษาอัตโนมัติ");
+            labels = autoFirst(labels);
         }
         syncingLanguageViews = true;
         try {
             languageSpinner.setAdapter(makeSpinner(labels).getAdapter());
             languageSpinner.setSelection(internal
-                    ? safeInternalSource(prefs.getInt("internal_source_v931", AUTO_SOURCE))
+                    ? internalSourcePosition(safeInternalSource(prefs.getInt("internal_source_v931", AUTO_SOURCE)))
                     : safeIndex(prefs.getInt("source", HearMeText.defaultLanguageIndex())));
         } finally { syncingLanguageViews = false; }
     }
@@ -361,8 +369,8 @@ public class MainActivity extends Activity {
             internalRequestPending = state.getBoolean("internal_pending", false);
             internalStartDeadline = state.getLong("internal_deadline", 0);
             updateSourceMenu(internalMode());
-            int restoredSource = state.getInt("world_source_index", languageSpinner.getSelectedItemPosition());
-            languageSpinner.setSelection(internalMode() ? safeInternalSource(restoredSource) : safeIndex(restoredSource));
+            int restoredSource = state.getInt("world_source_index", internalMode() ? internalSourceCodeIndex(languageSpinner.getSelectedItemPosition()) : languageSpinner.getSelectedItemPosition());
+            languageSpinner.setSelection(internalMode() ? internalSourcePosition(safeInternalSource(restoredSource)) : safeIndex(restoredSource));
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
             displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
@@ -497,6 +505,7 @@ public class MainActivity extends Activity {
         return new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 if (syncingLanguageViews || parent.getSelectedItemPosition() != position) return;
+                if ("source".equals(field) && internalMode()) position = internalSourceCodeIndex(position);
                 InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
                 if (cfg == null) {
                     if ("source".equals(field)) getSharedPreferences("world_languages", MODE_PRIVATE).edit()
@@ -524,7 +533,8 @@ public class MainActivity extends Activity {
         int source = sourceIndex(cfg.source), target = languageIndex(cfg.target, 0);
         syncingLanguageViews = true;
         try {
-            if (languageSpinner.getSelectedItemPosition() != source) languageSpinner.setSelection(source);
+            int sourcePosition = internalSourcePosition(source);
+            if (languageSpinner.getSelectedItemPosition() != sourcePosition) languageSpinner.setSelection(sourcePosition);
             if (translationSpinner.getSelectedItemPosition() != target) translationSpinner.setSelection(target);
             getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("internal_source_v931",source)
                     .putInt("target",target).apply();
@@ -593,7 +603,7 @@ public class MainActivity extends Activity {
         pendingField = null;
         pendingConfirmed = false;
         if ("audio_source".equals(field)) audioSourceSpinner.setSelection(value);
-        else if ("source".equals(field)) languageSpinner.setSelection(value);
+        else if ("source".equals(field)) languageSpinner.setSelection(internalMode() ? internalSourcePosition(safeInternalSource(value)) : safeIndex(value));
         else if ("target".equals(field)) translationSpinner.setSelection(value);
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
                 .putInt("source".equals(field) && internalMode() ? "internal_source_v931" : field, value).apply();
@@ -1038,8 +1048,8 @@ public class MainActivity extends Activity {
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         if (activityVisible && idle) {
-            if (internal && "th".equals(selectedInternalSource())) {
-                WhisperEngine.prepareThai(this);
+            if (internal && ("th".equals(selectedInternalSource()) || "auto".equals(selectedInternalSource()))) {
+                WhisperEngine.prepareLanguage(this, selectedInternalSource());
             } else {
                 WhisperEngine.discardThaiPreload();
             }
@@ -1162,7 +1172,7 @@ public class MainActivity extends Activity {
             showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
         }
-        if ("th".equals(sourceCode)) WhisperEngine.prepareThai(this);
+        if ("th".equals(sourceCode) || "auto".equals(sourceCode)) WhisperEngine.prepareLanguage(this, sourceCode);
         else WhisperEngine.discardThaiPreload();
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         internalRequestPending = true;
@@ -1192,7 +1202,7 @@ public class MainActivity extends Activity {
         }
         if (service.isListening()) service.stopListening();
         service.hideFloatingWindow();
-        int sourceIndex = safeInternalSource(languageSpinner.getSelectedItemPosition());
+        int sourceIndex = internalSourceCodeIndex(languageSpinner.getSelectedItemPosition());
         int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
                 .putInt("internal_source_v931", sourceIndex).putInt("target", targetIndex)
@@ -1239,7 +1249,7 @@ public class MainActivity extends Activity {
         outState.putBoolean("switching_to_mic", switchingToMicrophone);
         outState.putBoolean("internal_pending", internalRequestPending);
         outState.putLong("internal_deadline", internalStartDeadline);
-        outState.putInt("world_source_index", languageSpinner.getSelectedItemPosition());
+        outState.putInt("world_source_index", internalMode() ? internalSourceCodeIndex(languageSpinner.getSelectedItemPosition()) : languageSpinner.getSelectedItemPosition());
         outState.putInt("world_target_index", translationSpinner.getSelectedItemPosition());
         outState.putBoolean("world_both", displaySwitch.isChecked());
         outState.putBoolean("settings_open", options.getVisibility() == View.VISIBLE);

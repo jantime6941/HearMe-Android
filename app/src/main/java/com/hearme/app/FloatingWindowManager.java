@@ -430,9 +430,9 @@ public class FloatingWindowManager {
         InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
         if (cfg != null && ("source".equals(field) || "target".equals(field))) {
             String code = "source".equals(field) ? cfg.source : cfg.target;
-            if ("source".equals(field) && "auto".equals(code)) return MainActivity.AUTO_SOURCE;
+            if ("source".equals(field) && "auto".equals(code)) return 0;
             for (int i=0; i<MainActivity.LANGUAGES.length; i++)
-                if (MainActivity.LANGUAGES[i][0].equals(code)) return i;
+                if (MainActivity.LANGUAGES[i][0].equals(code)) return "source".equals(field) ? MainActivity.internalSourcePosition(i) : i;
         }
         int value = "audio_source".equals(field) ? (InternalAudioService.isCaptureActive() ? 1 : 0) : languages().getInt(field,HearMeText.defaultLanguageIndex());
         return Math.max(0,Math.min(length-1,value));
@@ -460,7 +460,7 @@ public class FloatingWindowManager {
             item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             item.setOnClickListener(v -> {
                 if (selected == current) buildSettings();
-                else openMainSetting(field,selected);
+                else openMainSetting(field, "source".equals(field) && choices.length == MainActivity.LANGUAGES.length + 1 ? MainActivity.internalSourceCodeIndex(selected) : selected);
             });
             addFull(menuBody,item,4,44);
         }
@@ -496,8 +496,7 @@ public class FloatingWindowManager {
         choice(HearMeText.t("แหล่งเสียง"),"audio_source",new String[]{HearMeText.t("ไมโครโฟน"),HearMeText.t("ภายในเครื่อง")});
         String[] sources = languageNames();
         if (InternalAudioService.isCaptureActive()) {
-            sources = java.util.Arrays.copyOf(sources, MainActivity.AUTO_SOURCE + 1);
-            sources[MainActivity.AUTO_SOURCE] = HearMeText.t("ตรวจจับภาษาอัตโนมัติ");
+            sources = MainActivity.autoFirst(sources);
         }
         choice(HearMeText.t("ภาษาเสียง"),"source",sources);
         choice(HearMeText.t("ภาษาซับ"),"target",languageNames());
