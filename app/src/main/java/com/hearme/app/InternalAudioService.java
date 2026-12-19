@@ -60,6 +60,8 @@ public class InternalAudioService extends Service {
     private volatile long actualModelLoadMs = -1;
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
+    private final java.util.concurrent.atomic.AtomicInteger mixedEnhanced = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineMixedEnhanced;
     // Step 91: one speculative snapshot per Thai segment, never committed to history.
     private static final long PREVIEW_MAX_AGE_MS = 800L;
     private final java.util.concurrent.atomic.AtomicReference<AudioChunk> previewPending =
@@ -107,6 +109,7 @@ public class InternalAudioService extends Service {
         lastTranslationTarget = "";
         previewPublished = 0;
         previewLastMs = -1;
+        baselineMixedEnhanced = mixedEnhanced.get();
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
         baselineTranslationDropped = droppedTranslations.get();
@@ -114,11 +117,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 92 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 93 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 92 / AI Benchmark (translation context)");
+        StringBuilder out = new StringBuilder("Step 93 / AI Benchmark (mixed audio)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append(cfg.source.equals(cfg.target)
@@ -135,6 +138,7 @@ public class InternalAudioService extends Service {
         if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
+        out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
         out.append("\nซับชั่วคราว: ปิด (อ่านทีละบรรทัด)");
         if (floatingManager != null) out.append("\nซับลอยข้ามบรรทัดเพราะคิวเต็ม ").append(floatingManager.getReadingSkippedLines());
         if (previewLastMs >= 0) out.append(String.format(Locale.US,
@@ -626,11 +630,15 @@ public class InternalAudioService extends Service {
                     long adaptiveStart = SystemClock.elapsedRealtime();
                     float[] recognitionAudio = cleaned;
                     if (musicGate.mixedMusic && filters.hasDenoiser()) {
-                        recognitionAudio = filters.attenuateNonSpeech(cleaned);
+                        // Only apply the new spectral filter when music AND speech
+                        // are present and the ASR queue is not already backed up.
+                        recognitionAudio = filters.attenuateNonSpeech(cleaned, chunks.isEmpty());
+                        if (filters.spectralApplied) mixedEnhanced.incrementAndGet();
                     }
                     long adaptiveMs = SystemClock.elapsedRealtime() - adaptiveStart;
-                    filterStatus += recognitionAudio != cleaned
-                            ? " | ลดเพลงอัตโนมัติ: ทำงาน"
+                    filterStatus += musicGate.mixedMusic && filters.hasDenoiser() && filters.spectralApplied
+                            ? " | ลดเพลงอัตโนมัติ: กรองความถี่"
+                            : recognitionAudio != cleaned ? " | ลดเพลงอัตโนมัติ: ทำงาน"
                             : " | ลดเพลงอัตโนมัติ: ใช้เสียงเดิม";
                     if (!isCurrent(epoch)) continue;
                     aiStatus = "AI กำลังถอดเสียง...";
@@ -993,6 +1001,7 @@ public class InternalAudioService extends Service {
     private static final class SpeechFilters {
         private static final String PKG = "com.k2fsa.sherpa.onnx.";
         private Object denoiser, vad;
+        boolean spectralApplied;
         private String gtcrnError = "ยังไม่พร้อม", vadError = "ยังไม่พร้อม";
         private java.lang.reflect.Method denoiseRun, vadCompute, vadReset;
         private static final int VAD_WINDOW = 512;
@@ -1105,6 +1114,10 @@ public class InternalAudioService extends Service {
         // Preserve ~160 ms on each side of plausible speech and taper gain.
         // Fail open when VAD is unavailable, uncertain, or no attenuation is needed.
         float[] attenuateNonSpeech(float[] input) {
+            return attenuateNonSpeech(input, false);
+        }
+        float[] attenuateNonSpeech(float[] input, boolean allowSpectral) {
+            spectralApplied = false;
             if (vad == null || input == null || input.length < ASR_RATE) return input;
             try {
                 vadReset.invoke(vad);
@@ -1122,6 +1135,15 @@ public class InternalAudioService extends Service {
                     if (p >= VAD_STRONG) hasReliableSpeech = true;
                 }
                 if (!hasReliableSpeech) return input;
+                float[] enhanced = input;
+                if (allowSpectral) {
+                    try {
+                        enhanced = MixedAudioEnhancer.reduce(input, probabilities);
+                        spectralApplied = enhanced != input;
+                    } catch (RuntimeException | OutOfMemoryError e) {
+                        android.util.Log.w("VoxSilaMusic", "Optional spectral filter failed; using prior mask", e);
+                    }
+                }
                 float[] gains = new float[count];
                 boolean reduced = false;
                 for (int i = 0; i < count; i++) {
@@ -1134,18 +1156,19 @@ public class InternalAudioService extends Service {
                             0.40f + 0.60f * Math.min(1f, nearby / 0.30f);
                     if (gains[i] < 0.95f) reduced = true;
                 }
-                if (!reduced) return input;
+                if (!reduced) return enhanced;
                 float[] out = new float[input.length];
                 for (int i = 0; i < input.length; i++) {
                     int frame = i / VAD_WINDOW;
                     float fraction = (i % VAD_WINDOW) / (float) VAD_WINDOW;
                     float next = gains[Math.min(frame + 1, count - 1)];
                     float gain = gains[frame] + (next - gains[frame]) * fraction;
-                    out[i] = input[i] * gain;
+                    out[i] = enhanced[i] * gain;
                 }
                 return out;
             } catch (Exception | LinkageError e) {
-                android.util.Log.w("VoxSilaMusic", "Adaptive mask failed; preserving Step 83 audio", e);
+                spectralApplied = false;
+                android.util.Log.w("VoxSilaMusic", "Adaptive mask failed; preserving original enhanced audio", e);
                 return input;
             }
         }

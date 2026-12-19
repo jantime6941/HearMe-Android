@@ -1,8 +1,8 @@
-name: Build VoxSila Step 92 Translation Context APK
+name: Build VoxSila Step 93 Mixed Audio APK
 
 on:
   push:
-    branches: [step-92-translation-context]
+    branches: [step-93-mixed-audio]
   workflow_dispatch:
 
 jobs:
@@ -18,6 +18,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Check mixed audio filter with synthetic signals
+        run: |
+          mkdir -p /tmp/voxsila-filter-test
+          javac -encoding UTF-8 -d /tmp/voxsila-filter-test app/src/main/java/com/hearme/app/MixedAudioEnhancer.java tools/MixedAudioEnhancerTest.java
+          java -cp /tmp/voxsila-filter-test com.hearme.app.MixedAudioEnhancerTest
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -98,6 +104,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step92-TranslationContext
+          name: VoxSila-Step93-MixedAudio
           path: dist/VoxSila.apk
           if-no-files-found: error
