@@ -1,8 +1,8 @@
-name: Build VoxSila Step 93 Mixed Audio APK
+name: Build VoxSila Step 93.1 Auto Language APK
 
 on:
   push:
-    branches: [step-93-mixed-audio]
+    branches: [step-93-1-auto-language]
   workflow_dispatch:
 
 jobs:
@@ -104,6 +104,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step93-MixedAudio
+          name: VoxSila-Step93.1-AutoLanguage
           path: dist/VoxSila.apk
           if-no-files-found: error

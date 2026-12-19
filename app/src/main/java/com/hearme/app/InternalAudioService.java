@@ -60,6 +60,9 @@ public class InternalAudioService extends Service {
     private volatile long actualModelLoadMs = -1;
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
+    private volatile String detectedLanguage = "";
+    private final java.util.concurrent.atomic.AtomicInteger unknownLanguage = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineUnknownLanguage;
     private final java.util.concurrent.atomic.AtomicInteger mixedEnhanced = new java.util.concurrent.atomic.AtomicInteger();
     private int baselineMixedEnhanced;
     // Step 91: one speculative snapshot per Thai segment, never committed to history.
@@ -110,6 +113,7 @@ public class InternalAudioService extends Service {
         previewPublished = 0;
         previewLastMs = -1;
         baselineMixedEnhanced = mixedEnhanced.get();
+        baselineUnknownLanguage = unknownLanguage.get();
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
         baselineTranslationDropped = droppedTranslations.get();
@@ -117,13 +121,15 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 93 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 93.1 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 93 / AI Benchmark (mixed audio)");
+        StringBuilder out = new StringBuilder("Step 93.1 / AI Benchmark (auto language)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
+        if ("auto".equals(cfg.source)) out.append("\nภาษาที่ตรวจล่าสุด: ").append(detectedLanguage.isEmpty() ? "ยังไม่ทราบ" : detectedLanguage)
+                .append(" | ไม่ทราบภาษา/ไม่รองรับ ").append(Math.max(0, unknownLanguage.get() - baselineUnknownLanguage));
         out.append(cfg.source.equals(cfg.target)
                 ? "\nช่วงเสียง: เหมือน Step 91.4"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
@@ -210,8 +216,9 @@ public class InternalAudioService extends Service {
         final LanguageConfig config;
         final long queuedAt = SystemClock.elapsedRealtime();
         final CaptionTiming timing;
-        TranslationChunk(String text, int epoch, LanguageConfig config, CaptionTiming timing) {
-            this.text = text; this.epoch = epoch; this.config = config; this.timing = timing;
+        final String spokenLanguage;
+        TranslationChunk(String text, int epoch, LanguageConfig config, CaptionTiming timing, String spokenLanguage) {
+            this.text = text; this.epoch = epoch; this.config = config; this.timing = timing; this.spokenLanguage = spokenLanguage;
         }
     }
     private final ArrayBlockingQueue<TranslationChunk> translations = new ArrayBlockingQueue<>(6);
@@ -241,8 +248,9 @@ public class InternalAudioService extends Service {
         return s != null && s.running ? s.languageConfig : null;
     }
     private static boolean supported(String source, String target) {
-        return source != null && target != null && !"eo".equals(source) && !"ga".equals(source)
-                && TranslateLanguage.getAllLanguages().contains(source)
+        return source != null && target != null
+                && ("auto".equals(source) || (!"eo".equals(source) && !"ga".equals(source)
+                && TranslateLanguage.getAllLanguages().contains(source)))
                 && TranslateLanguage.getAllLanguages().contains(target);
     }
     // Main-thread only. Never stop the MediaProjection or remove the floating window.
@@ -256,6 +264,7 @@ public class InternalAudioService extends Service {
             if (old.source.equals(source) && old.target.equals(target)) return true;
             targetChanged = !old.target.equals(target);
             s.languageConfig = new LanguageConfig(source, target, false);
+            s.detectedLanguage = "";
             s.translations.clear();
             s.previewPending.set(null);
             s.translationStatus = "";
@@ -290,8 +299,9 @@ public class InternalAudioService extends Service {
     }
     public static boolean changeLanguageIndex(String field, int index) {
         LanguageConfig c = getLanguageConfig();
-        if (c == null || index < 0 || index >= MainActivity.LANGUAGES.length) return false;
-        String code = MainActivity.LANGUAGES[index][0];
+        if (c == null || index < 0 || index > MainActivity.AUTO_SOURCE) return false;
+        if (index == MainActivity.AUTO_SOURCE && !"source".equals(field)) return false;
+        String code = index == MainActivity.AUTO_SOURCE ? "auto" : MainActivity.LANGUAGES[index][0];
         if (!"source".equals(field) && !"target".equals(field)) return false;
         return changeLanguages("source".equals(field) ? code : c.source,
                 "target".equals(field) ? code : c.target, c.both);
@@ -643,7 +653,18 @@ public class InternalAudioService extends Service {
                     if (!isCurrent(epoch)) continue;
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
-                    String text = engine.transcribe(recognitionAudio, ASR_RATE);
+                    WhisperEngine.Recognition recognized = engine.recognize(recognitionAudio, ASR_RATE);
+                    String text = recognized.text;
+                    String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
+                    if ("auto".equals(cfg.source) && !text.isEmpty()) {
+                        if (!isCurrent(epoch)) continue;
+                        detectedLanguage = spokenLanguage;
+                        if (!supported(spokenLanguage, cfg.target) || "auto".equals(spokenLanguage)) {
+                            unknownLanguage.incrementAndGet();
+                            aiStatus = "ตรวจภาษาไม่ได้ — ลองเลือกภาษาเสียงเอง";
+                            continue;
+                        }
+                    }
                     // Verify the recurring standalone false greeting against an
                     // independent model, not a blacklist of legitimate words.
                     if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
@@ -702,10 +723,12 @@ public class InternalAudioService extends Service {
                     CaptionTiming timing = new CaptionTiming(
                             Math.round(chunk.samples.length * 1000.0 / ASR_RATE), chunk.queuedAt,
                             queueMs, filterMs, taggingMs, adaptiveMs, decodeMs, 0, 0, 0);
-                    if (targetCfg.source.equals(targetCfg.target)) {
+                    if (!"auto".equals(targetCfg.source) && targetCfg.source.equals(targetCfg.target)) {
                         publishCaption(text, epoch, targetCfg, timing);
                     } else {
-                        enqueueTranslation(text, epoch, targetCfg, timing);
+                        // Automatic same-language results share the translation queue,
+                        // so they cannot overtake an earlier foreign-language caption.
+                        enqueueTranslation(text, epoch, targetCfg, timing, spokenLanguage);
                     }
                     aiStatus = "ถอดเสียงแล้ว";
                 } catch (Exception | LinkageError e) {
@@ -740,10 +763,10 @@ public class InternalAudioService extends Service {
     // Optional native speech enhancement and speech detection. The Android AAR
     // has changed API shape across releases, so probe the API at runtime.
     // Translation runs in order on a separate worker, so ASR never waits on ML Kit.
-    private void enqueueTranslation(String text, int epoch, LanguageConfig cfg, CaptionTiming timing) {
+    private void enqueueTranslation(String text, int epoch, LanguageConfig cfg, CaptionTiming timing, String spokenLanguage) {
         synchronized (captureLock) {
             if (!isCurrentLanguage(epoch, cfg)) return;
-            TranslationChunk item = new TranslationChunk(text, epoch, cfg, timing);
+            TranslationChunk item = new TranslationChunk(text, epoch, cfg, timing, spokenLanguage);
             if (!translations.offer(item)) {
                 if (translations.poll() != null) droppedTranslations.incrementAndGet();
                 translations.offer(item);
@@ -759,9 +782,9 @@ public class InternalAudioService extends Service {
     private static final class TranslationClient {
         final Translator translator;
         final Task<Void> download;
-        TranslationClient(LanguageConfig cfg) {
+        TranslationClient(String source, String target) {
             translator = Translation.getClient(new TranslatorOptions.Builder()
-                    .setSourceLanguage(cfg.source).setTargetLanguage(cfg.target).build());
+                    .setSourceLanguage(source).setTargetLanguage(target).build());
             try {
                 download = translator.downloadModelIfNeeded();
             } catch (RuntimeException e) {
@@ -777,6 +800,7 @@ public class InternalAudioService extends Service {
                 new java.util.LinkedHashMap<>(4, 0.75f, true);
         LanguageConfig lastConfig = null;
         long retryAt = 0;
+        String retryKey = "";
         try {
             while (running) {
                 LanguageConfig cfg = languageConfig;
@@ -789,10 +813,33 @@ public class InternalAudioService extends Service {
                     Thread.sleep(50);
                     continue;
                 }
-                String key = cfg.source + ":" + cfg.target;
+                final boolean automatic = "auto".equals(cfg.source);
+                TranslationChunk head = null;
+                String spoken = cfg.source;
+                if (automatic) {
+                    synchronized (captureLock) {
+                        if (!isCurrentLanguage(epoch, cfg)) { head = null; }
+                        else {
+                            head = translations.peek();
+                            if (head != null && (!isCurrentLanguage(head.epoch, head.config)
+                                    || SystemClock.elapsedRealtime() - head.queuedAt > MAX_TRANSLATION_AGE_MS)) {
+                                translations.poll(); droppedTranslations.incrementAndGet(); head = null;
+                            }
+                            if (head != null && head.spokenLanguage.equals(cfg.target)) {
+                                translations.poll();
+                                publishCaption(head.text, head.epoch, head.config, head.timing, head.text);
+                                translationStatus = "";
+                                continue;
+                            }
+                        }
+                    }
+                    if (head == null) { Thread.sleep(40); continue; }
+                    spoken = head.spokenLanguage;
+                }
+                String key = spoken + ":" + cfg.target;
                 TranslationClient client = clients.get(key);
                 if (client == null) {
-                    if (SystemClock.elapsedRealtime() < retryAt) {
+                    if (key.equals(retryKey) && SystemClock.elapsedRealtime() < retryAt) {
                         Thread.sleep(100);
                         continue;
                     }
@@ -803,9 +850,10 @@ public class InternalAudioService extends Service {
                             it.remove();
                             old.close();
                         }
-                        client = new TranslationClient(cfg);
+                        client = new TranslationClient(spoken, cfg.target);
                         clients.put(key, client);
                     } catch (RuntimeException e) {
+                        retryKey = key;
                         retryAt = SystemClock.elapsedRealtime() + 10000L;
                         if (running && languageConfig == cfg)
                             translationStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
@@ -822,7 +870,8 @@ public class InternalAudioService extends Service {
                 if (!client.download.isSuccessful()) {
                     clients.remove(key);
                     client.close();
-                    retryAt = SystemClock.elapsedRealtime() + 10000L;
+                    retryKey = key;
+                        retryAt = SystemClock.elapsedRealtime() + 10000L;
                     if (running && languageConfig == cfg)
                         translationStatus = "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต";
                     continue;
@@ -838,13 +887,14 @@ public class InternalAudioService extends Service {
                 TranslationChunk item;
                 synchronized (captureLock) {
                     if (!isCurrentLanguage(epoch, cfg)) continue;
+                    if (automatic && translations.peek() != head) continue;
                     item = translations.poll();
                 }
                 if (item == null) {
                     Thread.sleep(40);
                     continue;
                 }
-                if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                if (!isCurrentLanguage(item.epoch, item.config) || !spoken.equals(item.spokenLanguage)) continue;
                 if (SystemClock.elapsedRealtime() - item.queuedAt > MAX_TRANSLATION_AGE_MS) {
                     droppedTranslations.incrementAndGet();
                     continue;
@@ -1234,7 +1284,7 @@ public class InternalAudioService extends Service {
         captionText = "";
         String source = intent.getStringExtra(EXTRA_SOURCE);
         String target = intent.getStringExtra(EXTRA_TARGET);
-        if (source == null) source = "th";
+        if (source == null) source = "auto";
         if (target == null) target = source;
         if (!supported(source, target)) {
             fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");

@@ -430,6 +430,7 @@ public class FloatingWindowManager {
         InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
         if (cfg != null && ("source".equals(field) || "target".equals(field))) {
             String code = "source".equals(field) ? cfg.source : cfg.target;
+            if ("source".equals(field) && "auto".equals(code)) return MainActivity.AUTO_SOURCE;
             for (int i=0; i<MainActivity.LANGUAGES.length; i++)
                 if (MainActivity.LANGUAGES[i][0].equals(code)) return i;
         }
@@ -469,7 +470,7 @@ public class FloatingWindowManager {
         // Change language directly inside the active internal-audio session.
         if (InternalAudioService.isCaptureActive() && ("source".equals(field) || "target".equals(field))) {
             if (InternalAudioService.changeLanguageIndex(field,value)) {
-                languages().edit().putInt(field,value).apply();
+                languages().edit().putInt("source".equals(field) ? "internal_source_v931" : field,value).apply();
                 setExpanded(false);
             } else {
                 Toast.makeText(context,HearMeText.t("ภาษานี้ยังไม่รองรับ หรือเซสชันสิ้นสุดแล้ว"),Toast.LENGTH_SHORT).show();
@@ -493,7 +494,12 @@ public class FloatingWindowManager {
         if (menuBody == null) return;
         menuBody.removeAllViews();
         choice(HearMeText.t("แหล่งเสียง"),"audio_source",new String[]{HearMeText.t("ไมโครโฟน"),HearMeText.t("ภายในเครื่อง")});
-        choice(HearMeText.t("ภาษาเสียง"),"source",languageNames());
+        String[] sources = languageNames();
+        if (InternalAudioService.isCaptureActive()) {
+            sources = java.util.Arrays.copyOf(sources, MainActivity.AUTO_SOURCE + 1);
+            sources[MainActivity.AUTO_SOURCE] = HearMeText.t("ตรวจจับภาษาอัตโนมัติ");
+        }
+        choice(HearMeText.t("ภาษาเสียง"),"source",sources);
         choice(HearMeText.t("ภาษาซับ"),"target",languageNames());
         divider(menuBody);
         LinearLayout sizeRow = new LinearLayout(context);

@@ -160,7 +160,7 @@ public class WhisperEngine {
 
             whisper.setEncoder("whisper/base-encoder.int8.onnx");
             whisper.setDecoder("whisper/base-decoder.int8.onnx");
-            whisper.setLanguage(language);
+            whisper.setLanguage("auto".equals(language) ? "" : language);
             whisper.setTask("transcribe");
 
             model.setWhisper(whisper);
@@ -180,13 +180,21 @@ public class WhisperEngine {
                 context.getAssets(), config);
     }
 
-    public synchronized String transcribe(
-            float[] samples, int sampleRate) {
+    static final class Recognition {
+        final String text, language;
+        Recognition(String text, String language) { this.text = text; this.language = language; }
+    }
+
+    public synchronized String transcribe(float[] samples, int sampleRate) {
+        return recognize(samples, sampleRate).text;
+    }
+
+    synchronized Recognition recognize(float[] samples, int sampleRate) {
 
         if (recognizer == null ||
                 samples == null ||
                 samples.length == 0) {
-            return "";
+            return new Recognition("", "");
         }
 
         OfflineStream stream =
@@ -196,8 +204,21 @@ public class WhisperEngine {
             stream.acceptWaveform(samples, sampleRate);
             recognizer.decode(stream);
 
-            return recognizer.getResult(stream)
-                    .getText().trim();
+            OfflineRecognizerResult result = recognizer.getResult(stream);
+            String detected = "";
+            // Older native builds may not supply Whisper language metadata.
+            // Fail closed for automatic translation rather than guess a language.
+            try {
+                Object value = result.getClass().getMethod("getLang").invoke(result);
+                if (value instanceof String) detected = (String) value;
+            } catch (ReflectiveOperationException | RuntimeException ignored) { }
+            detected = detected.trim().toLowerCase(java.util.Locale.ROOT)
+                    .replace("<|", "").replace("|>", "");
+            if ("iw".equals(detected)) detected = "he";
+            if ("in".equals(detected)) detected = "id";
+            if ("fil".equals(detected)) detected = "tl";
+            if ("nn".equals(detected)) detected = "no";
+            return new Recognition(result.getText().trim(), detected);
 
         } finally {
             stream.release();

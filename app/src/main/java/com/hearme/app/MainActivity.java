@@ -170,6 +170,37 @@ public class MainActivity extends Activity {
         return 0;
     }
 
+    static final int AUTO_SOURCE = LANGUAGES.length;
+    private boolean sourceMenuInternal;
+    private int sourceIndex(String code) {
+        return "auto".equals(code) ? AUTO_SOURCE : languageIndex(code, 0);
+    }
+    private int safeInternalSource(int index) {
+        return index >= 0 && index <= AUTO_SOURCE ? index : AUTO_SOURCE;
+    }
+    private String selectedInternalSource() {
+        int i = safeInternalSource(languageSpinner.getSelectedItemPosition());
+        return i == AUTO_SOURCE ? "auto" : LANGUAGES[i][0];
+    }
+    // Keep microphone and internal source preferences separate. Auto is only
+    // offered for playback capture, not Android SpeechRecognizer.
+    private void updateSourceMenu(boolean internal) {
+        if (sourceMenuInternal == internal) return;
+        sourceMenuInternal = internal;
+        android.content.SharedPreferences prefs = getSharedPreferences("world_languages", MODE_PRIVATE);
+        String[] labels = languageLabels("");
+        if (internal) {
+            labels = java.util.Arrays.copyOf(labels, AUTO_SOURCE + 1);
+            labels[AUTO_SOURCE] = HearMeText.t("ตรวจจับภาษาอัตโนมัติ");
+        }
+        syncingLanguageViews = true;
+        try {
+            languageSpinner.setAdapter(makeSpinner(labels).getAdapter());
+            languageSpinner.setSelection(internal
+                    ? safeInternalSource(prefs.getInt("internal_source_v931", AUTO_SOURCE))
+                    : safeIndex(prefs.getInt("source", HearMeText.defaultLanguageIndex())));
+        } finally { syncingLanguageViews = false; }
+    }
     private int safeIndex(int index) {
         return index >= 0 && index < LANGUAGES.length ? index : 0;
     }
@@ -322,13 +353,16 @@ public class MainActivity extends Activity {
         translationSpinner.setSelection(safeIndex(choices.getInt("target", HearMeText.defaultLanguageIndex())));
         displaySwitch.setChecked(choices.getBoolean("both", false));
         audioSourceSpinner.setSelection(InternalAudioService.isCaptureActive() ? 1 : (choices.getInt("audio_source", 0) == 1 ? 1 : 0));
+        updateSourceMenu(internalMode());
         if (state != null) {
             switchingToMicrophone = state.getBoolean("switching_to_mic", false);
             if (switchingToMicrophone) audioSourceSpinner.setSelection(0);
             else if (!InternalAudioService.isCaptureActive()) audioSourceSpinner.setSelection(state.getInt("audio_source", 0) == 1 ? 1 : 0);
             internalRequestPending = state.getBoolean("internal_pending", false);
             internalStartDeadline = state.getLong("internal_deadline", 0);
-            languageSpinner.setSelection(safeIndex(state.getInt("world_source_index", languageSpinner.getSelectedItemPosition())));
+            updateSourceMenu(internalMode());
+            int restoredSource = state.getInt("world_source_index", languageSpinner.getSelectedItemPosition());
+            languageSpinner.setSelection(internalMode() ? safeInternalSource(restoredSource) : safeIndex(restoredSource));
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
             displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
@@ -464,8 +498,13 @@ public class MainActivity extends Activity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 if (syncingLanguageViews || parent.getSelectedItemPosition() != position) return;
                 InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
-                if (cfg == null || shownLanguageConfig != cfg) return;
-                int index = languageIndex("source".equals(field) ? cfg.source : cfg.target, 0);
+                if (cfg == null) {
+                    if ("source".equals(field)) getSharedPreferences("world_languages", MODE_PRIVATE).edit()
+                            .putInt(internalMode() ? "internal_source_v931" : "source", position).apply();
+                    return;
+                }
+                if (shownLanguageConfig != cfg) return;
+                int index = "source".equals(field) ? sourceIndex(cfg.source) : languageIndex(cfg.target, 0);
                 if (position == index) return;
                 if (!InternalAudioService.changeLanguageIndex(field, position)) {
                     Toast.makeText(MainActivity.this,HearMeText.t("ภาษานี้ยังไม่รองรับ"),Toast.LENGTH_SHORT).show();
@@ -482,12 +521,12 @@ public class MainActivity extends Activity {
         if (cfg == null) { shownLanguageConfig = null; return; }
         if (cfg == shownLanguageConfig) return;
         shownLanguageConfig = cfg;
-        int source = languageIndex(cfg.source, 0), target = languageIndex(cfg.target, 0);
+        int source = sourceIndex(cfg.source), target = languageIndex(cfg.target, 0);
         syncingLanguageViews = true;
         try {
             if (languageSpinner.getSelectedItemPosition() != source) languageSpinner.setSelection(source);
             if (translationSpinner.getSelectedItemPosition() != target) translationSpinner.setSelection(target);
-            getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("source",source)
+            getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt("internal_source_v931",source)
                     .putInt("target",target).apply();
         } finally { syncingLanguageViews = false; }
     }
@@ -517,7 +556,8 @@ public class MainActivity extends Activity {
         intent.removeExtra(EXTRA_SETTING_FIELD);
         intent.removeExtra(EXTRA_SETTING_VALUE);
         if (("audio_source".equals(field) && value >= 0 && value <= 1)
-                || (("source".equals(field) || "target".equals(field)) && value >= 0 && value < LANGUAGES.length)) {
+                || (("source".equals(field) || "target".equals(field)) && value >= 0 && value < LANGUAGES.length)
+                || ("source".equals(field) && value == AUTO_SOURCE && internalMode())) {
             pendingField = field;
             pendingValue = value;
             pendingConfirmed = false;
@@ -555,7 +595,8 @@ public class MainActivity extends Activity {
         if ("audio_source".equals(field)) audioSourceSpinner.setSelection(value);
         else if ("source".equals(field)) languageSpinner.setSelection(value);
         else if ("target".equals(field)) translationSpinner.setSelection(value);
-        getSharedPreferences("world_languages", MODE_PRIVATE).edit().putInt(field, value).apply();
+        getSharedPreferences("world_languages", MODE_PRIVATE).edit()
+                .putInt("source".equals(field) && internalMode() ? "internal_source_v931" : field, value).apply();
         setSettingsOpen(true);
         status.setText(HearMeText.t("กดเริ่มเพื่อใช้การตั้งค่าใหม่"));
     }
@@ -966,6 +1007,7 @@ public class MainActivity extends Activity {
             audioSourceSpinner.setSelection(1);
             internal = true;
         }
+        updateSourceMenu(internal);
         long now = android.os.SystemClock.elapsedRealtime();
         if (internalActive) {
             syncLiveLanguages();
@@ -996,7 +1038,7 @@ public class MainActivity extends Activity {
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
         if (activityVisible && idle) {
-            if (internal && "th".equals(LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0])) {
+            if (internal && "th".equals(selectedInternalSource())) {
                 WhisperEngine.prepareThai(this);
             } else {
                 WhisperEngine.discardThaiPreload();
@@ -1115,8 +1157,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, INTERNAL_NOTIFICATION_REQUEST);
             return;
         }
-        int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
-        String sourceCode = LANGUAGES[sourceIndex][0];
+        String sourceCode = selectedInternalSource();
         if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
             showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
@@ -1151,15 +1192,15 @@ public class MainActivity extends Activity {
         }
         if (service.isListening()) service.stopListening();
         service.hideFloatingWindow();
-        int sourceIndex = safeIndex(languageSpinner.getSelectedItemPosition());
+        int sourceIndex = safeInternalSource(languageSpinner.getSelectedItemPosition());
         int targetIndex = safeIndex(translationSpinner.getSelectedItemPosition());
         getSharedPreferences("world_languages", MODE_PRIVATE).edit()
-                .putInt("source", sourceIndex).putInt("target", targetIndex)
+                .putInt("internal_source_v931", sourceIndex).putInt("target", targetIndex)
                 .putInt("audio_source", 1).apply();
         Intent intent = new Intent(this, InternalAudioService.class)
                 .putExtra(InternalAudioService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(InternalAudioService.EXTRA_RESULT_DATA, data)
-                .putExtra(InternalAudioService.EXTRA_SOURCE, LANGUAGES[sourceIndex][0])
+                .putExtra(InternalAudioService.EXTRA_SOURCE, selectedInternalSource())
                 .putExtra(InternalAudioService.EXTRA_TARGET, LANGUAGES[targetIndex][0])
                 .putExtra(InternalAudioService.EXTRA_BOTH, false);
         try {
@@ -1280,6 +1321,7 @@ final class HearMeText {
         put("ไมโครโฟน", "Microphone", "マイク", "마이크", "麦克风");
         put("ภายในเครื่อง", "Device audio", "端末の音声", "기기 오디오", "设备音频");
         put("แหล่งเสียง", "Audio source", "音声ソース", "오디오 소스", "音频来源");
+        put("ตรวจจับภาษาอัตโนมัติ", "Automatic language detection", "言語を自動検出", "언어 자동 감지", "自动检测语言");
         put("ภาษาเสียง", "Spoken language", "音声言語", "음성 언어", "语音语言");
         put("ภาษาซับ", "Subtitle language", "字幕言語", "자막 언어", "字幕语言");
         put("แสดงต้นฉบับและคำแปล", "Show original and translation", "原文と翻訳を表示", "원문 및 번역 표시", "显示原文和译文");
