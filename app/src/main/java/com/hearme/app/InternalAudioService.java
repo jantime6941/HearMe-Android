@@ -55,6 +55,8 @@ public class InternalAudioService extends Service {
     public static boolean isCaptureActive() { return captureActive; }
     public static String getCaptureStatus() { return captureStatus; }
     private long lastUpdate;
+    private long lastNotificationUpdate;
+    private DevicePerformanceMonitor deviceMonitor;
     private long sessionStartedAt;
     private volatile long startupModelMs = -1;
     private volatile long actualModelLoadMs = -1;
@@ -128,11 +130,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 93.4 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 94 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 93.4 / AI Benchmark (auto latency)");
+        StringBuilder out = new StringBuilder("Step 94 / AI Benchmark (device performance)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         if ("auto".equals(cfg.source)) out.append("\nภาษาที่ตรวจล่าสุด: ").append(detectedLanguage.isEmpty() ? "ยังไม่ทราบ" : detectedLanguage)
@@ -172,6 +174,7 @@ public class InternalAudioService extends Service {
                 .append(" | แปลข้าม/ผิดพลาด ").append(Math.max(0, droppedTranslations.get() - baselineTranslationDropped));
         if (benchmarkFirstMs >= 0)
             out.append(String.format(Locale.US, "\nซับแรกหลังเริ่ม/เปลี่ยนภาษา %.2f วิ (รวมช่วงเงียบ)", benchmarkFirstMs / 1000.0));
+        if (deviceMonitor != null) out.append("\n\n").append(deviceMonitor.report()).append("\n");
         if (timings.isEmpty()) return out.append("\nรอซับจริงก่อนวัดผล").toString();
         long[] totals = new long[timings.size()];
         long audio=0, queue=0, filter=0, tag=0, mask=0, asr=0, twait=0, trans=0;
@@ -1420,6 +1423,8 @@ public class InternalAudioService extends Service {
             sessionStartedAt = SystemClock.elapsedRealtime();
             resetBenchmark();
             running = true;
+            deviceMonitor = new DevicePerformanceMonitor(this);
+            deviceMonitor.start();
             decodeThread = new Thread(this::decodeAudio, "HearMe-Whisper");
             decodeThread.start();
             translationThread = new Thread(this::translateAudio, "VoxSila-Translation");
@@ -1675,7 +1680,12 @@ public class InternalAudioService extends Service {
                                     (emptyRecognitions.get() == 0 ? "" : "\nAI ไม่พบข้อความ " + emptyRecognitions.get() + " ช่วงเสียง") +
                                     (translationStatus.isEmpty() ? "" : "\n" + translationStatus) +
                                     (droppedTranslations.get() == 0 ? "" : "\nแปลไม่ทันหรือไม่สำเร็จ " + droppedTranslations.get() + " ช่วงข้อความ");
-                            getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
+                            // Status text remains live; refresh only the ongoing notification less often.
+                            long notificationNow = SystemClock.elapsedRealtime();
+                            if (notificationNow - lastNotificationUpdate >= 3000L) {
+                                lastNotificationUpdate = notificationNow;
+                                getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(captureStatus, level));
+                            }
                         }
                     });
                     sum = 0; samples = 0; windowStart = now;
@@ -1704,6 +1714,7 @@ public class InternalAudioService extends Service {
     @Override public void onTaskRemoved(Intent rootIntent) { running = false; stopSelf(); }
     @Override public void onDestroy() {
         running = false;
+        if (deviceMonitor != null) deviceMonitor.stop();
         if (decodeThread != null) decodeThread.interrupt();
         if (translationThread != null) translationThread.interrupt();
         chunks.clear();
