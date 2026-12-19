@@ -1,8 +1,8 @@
-name: Build VoxSila Step 93.2 Auto Speed APK
+name: Build VoxSila Step 93.3 Auto Thai APK
 
 on:
   push:
-    branches: [step-93-2-auto-speed]
+    branches: [step-93-3-auto-thai]
   workflow_dispatch:
 
 jobs:
@@ -104,6 +104,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step93.2-AutoSpeed
+          name: VoxSila-Step93.3-AutoThai
           path: dist/VoxSila.apk
           if-no-files-found: error

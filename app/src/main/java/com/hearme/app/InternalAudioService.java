@@ -61,6 +61,11 @@ public class InternalAudioService extends Service {
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
     private volatile String detectedLanguage = "";
+    private volatile long autoWhisperMs = -1, autoThaiLoadMs = -1, autoThaiDecodeMs = -1;
+    private volatile String autoThaiStatus = "ยังไม่ได้ใช้";
+    private final java.util.concurrent.atomic.AtomicInteger autoThaiCount = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger autoThaiUnavailable = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineAutoThai, baselineAutoThaiUnavailable;
     private final java.util.concurrent.atomic.AtomicInteger unknownLanguage = new java.util.concurrent.atomic.AtomicInteger();
     private int baselineUnknownLanguage;
     private final java.util.concurrent.atomic.AtomicInteger mixedEnhanced = new java.util.concurrent.atomic.AtomicInteger();
@@ -114,6 +119,8 @@ public class InternalAudioService extends Service {
         previewLastMs = -1;
         baselineMixedEnhanced = mixedEnhanced.get();
         baselineUnknownLanguage = unknownLanguage.get();
+        baselineAutoThai = autoThaiCount.get();
+        baselineAutoThaiUnavailable = autoThaiUnavailable.get();
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
         baselineTranslationDropped = droppedTranslations.get();
@@ -121,15 +128,23 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 93.2 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 93.3 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 93.2 / AI Benchmark (auto speed)");
+        StringBuilder out = new StringBuilder("Step 93.3 / AI Benchmark (auto Thai routing)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         if ("auto".equals(cfg.source)) out.append("\nภาษาที่ตรวจล่าสุด: ").append(detectedLanguage.isEmpty() ? "ยังไม่ทราบ" : detectedLanguage)
                 .append(" | ไม่ทราบภาษา/ไม่รองรับ ").append(Math.max(0, unknownLanguage.get() - baselineUnknownLanguage));
+        if ("auto".equals(cfg.source)) {
+            out.append("\nAI ไทยเฉพาะทาง: ").append(autoThaiStatus)
+                    .append(" | ใช้สำเร็จ ").append(Math.max(0, autoThaiCount.get() - baselineAutoThai))
+                    .append(" | ไม่พร้อม/ล้มเหลว ").append(Math.max(0, autoThaiUnavailable.get() - baselineAutoThaiUnavailable));
+            if (autoWhisperMs >= 0) out.append(String.format(Locale.US, "\nWhisper ล่าสุด %.2f วิ", autoWhisperMs / 1000.0));
+            if (autoThaiLoadMs >= 0) out.append(String.format(Locale.US, " | โหลด Zipformer %.2f วิ", autoThaiLoadMs / 1000.0));
+            if (autoThaiDecodeMs >= 0) out.append(String.format(Locale.US, " | Zipformer ล่าสุด %.2f วิ", autoThaiDecodeMs / 1000.0));
+        }
         out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
                 ? "\nช่วงเสียง: เหมือน Step 91.4"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
@@ -497,6 +512,10 @@ public class InternalAudioService extends Service {
     private void decodeAudio() {
         WhisperEngine engine = null;
         WhisperEngine verifier = null;
+        // At most one additional Thai specialist in auto mode. Never share a
+        // recognizer between workers or switch languages based on transcript script.
+        WhisperEngine autoThai = null;
+        long autoThaiRetryAt = 0L;
         boolean verifierUnavailable = false;
         SpeechFilters filters = null;
         MusicGate musicGate = null;
@@ -596,6 +615,12 @@ public class InternalAudioService extends Service {
                         aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                         if (engine != null) { engine.close(); engine = null; }
                         if (verifier != null) { verifier.close(); verifier = null; }
+                        if (autoThai != null) { autoThai.close(); autoThai = null; }
+                        autoThaiRetryAt = 0;
+                        autoThaiStatus = "ยังไม่ได้ใช้";
+                        autoThaiLoadMs = -1;
+                        autoThaiDecodeMs = -1;
+                        autoWhisperMs = -1;
                         verifierUnavailable = false;
                         engineSource = null;
                         engine = new WhisperEngine(this, cfg.source);
@@ -656,13 +681,64 @@ public class InternalAudioService extends Service {
                     WhisperEngine.Recognition recognized = engine.recognize(recognitionAudio, ASR_RATE);
                     String text = recognized.text;
                     String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
-                    if ("auto".equals(cfg.source) && !text.isEmpty()) {
+                    if ("auto".equals(cfg.source)) {
+                        autoWhisperMs = SystemClock.elapsedRealtime() - decodeStart;
                         if (!isCurrent(epoch)) continue;
                         detectedLanguage = spokenLanguage;
                         if (!supported(spokenLanguage, cfg.target) || "auto".equals(spokenLanguage)) {
-                            unknownLanguage.incrementAndGet();
+                            if (text.isEmpty()) emptyRecognitions.incrementAndGet();
+                            else unknownLanguage.incrementAndGet();
                             aiStatus = "ตรวจภาษาไม่ได้ — ลองเลือกภาษาเสียงเอง";
                             continue;
+                        }
+                        // Use Whisper's acoustic language metadata, not its Thai text,
+                        // to route to the same Zipformer used by manual Thai mode.
+                        if ("th".equals(spokenLanguage)) {
+                            if (autoThai == null && SystemClock.elapsedRealtime() >= autoThaiRetryAt) {
+                                android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+                                android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                                if (am != null) am.getMemoryInfo(memory);
+                                if (am != null && !memory.lowMemory && memory.availMem >= 512L * 1024 * 1024) {
+                                    try {
+                                        long start = SystemClock.elapsedRealtime();
+                                        autoThaiStatus = "กำลังโหลด Zipformer";
+                                        autoThai = new WhisperEngine(this, "th");
+                                        autoThaiLoadMs = SystemClock.elapsedRealtime() - start;
+                                        autoThaiStatus = "พร้อม";
+                                    } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                        autoThaiRetryAt = SystemClock.elapsedRealtime() + 30000L;
+                                        autoThaiStatus = "โหลดไม่สำเร็จ — เลือกไทยเอง";
+                                        android.util.Log.w("VoxSilaAutoThai", "Thai specialist unavailable", error);
+                                    }
+                                } else {
+                                    autoThaiRetryAt = SystemClock.elapsedRealtime() + 30000L;
+                                    autoThaiStatus = "RAM ไม่พอ — เลือกไทยเอง";
+                                }
+                            }
+                            if (!isCurrent(epoch)) continue;
+                            if (autoThai == null) {
+                                autoThaiUnavailable.incrementAndGet();
+                                aiStatus = "AI ไทยเฉพาะทางไม่พร้อม — ลองเลือกภาษาไทยเอง";
+                                continue; // Do not silently show the known weaker Thai result.
+                            }
+                            try {
+                                long start = SystemClock.elapsedRealtime();
+                                text = autoThai.transcribe(recognitionAudio, ASR_RATE);
+                                autoThaiDecodeMs = SystemClock.elapsedRealtime() - start;
+                                if (!isCurrent(epoch)) continue;
+                                if (!text.isEmpty()) autoThaiCount.incrementAndGet();
+                                autoThaiStatus = "Zipformer ทำงาน";
+                                filterStatus += " | ตรวจพบไทย: ใช้ Zipformer";
+                            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                android.util.Log.w("VoxSilaAutoThai", "Thai specialist inference failed", error);
+                                autoThai.close();
+                                autoThai = null;
+                                autoThaiRetryAt = SystemClock.elapsedRealtime() + 30000L;
+                                autoThaiUnavailable.incrementAndGet();
+                                autoThaiStatus = "ถอดเสียงไม่สำเร็จ — เลือกไทยเอง";
+                                aiStatus = "AI ไทยเฉพาะทางไม่พร้อม — ลองเลือกภาษาไทยเอง";
+                                continue;
+                            }
                         }
                     }
                     // Verify the recurring standalone false greeting against an
@@ -750,6 +826,7 @@ public class InternalAudioService extends Service {
             if (musicGate != null) musicGate.close();
             if (filters != null) filters.close();
             if (verifier != null) verifier.close();
+            if (autoThai != null) autoThai.close();
             if (engine != null) engine.close();
         }
     }
