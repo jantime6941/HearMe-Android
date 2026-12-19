@@ -110,11 +110,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 91.3 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 91.4 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 91.3 / AI Benchmark (single caption)");
+        StringBuilder out = new StringBuilder("Step 91.4 / AI Benchmark (paced single-line captions)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nโหลด AI: ").append(preloadState);
@@ -123,7 +123,8 @@ public class InternalAudioService extends Service {
         if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
-        out.append("\nซับชั่วคราว ").append(previewPublished);
+        out.append("\nซับชั่วคราว: ปิด (อ่านทีละบรรทัด)");
+        if (floatingManager != null) out.append("\nซับลอยข้ามบรรทัดเพราะคิวเต็ม ").append(floatingManager.getReadingSkippedLines());
         if (previewLastMs >= 0) out.append(String.format(Locale.US,
                 " | ล่าสุดจากต้นช่วงโดยประมาณ %.2f วิ", previewLastMs / 1000.0));
         out.append("\nซับที่แสดง ").append(benchmarkPublished)
@@ -250,14 +251,15 @@ public class InternalAudioService extends Service {
             }
         }
         s.clearPreview();
+        // Discard pending display lines on either language change.
+        if (s.floatingManager != null) {
+            try { s.floatingManager.updateReadingCaption(""); }
+            catch (RuntimeException e) { s.hideOverlay(); }
+        }
         if (targetChanged) {
             // Main thread: clear old-language captions; config identity rejects stale results.
             s.history.clear();
             captionText = "";
-            if (s.floatingManager != null) {
-                try { s.floatingManager.updateReadingCaption(""); }
-                catch (RuntimeException e) { s.hideOverlay(); }
-            }
         }
         s.resetBenchmark();
         s.aiStatus = isCapturePaused() ? "หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว"
@@ -349,7 +351,7 @@ public class InternalAudioService extends Service {
                 floatingManager = new FloatingWindowManager(context);
             }
             if (!floatingManager.show()) return false;
-            floatingManager.updateReadingCaption(readingOverlayText());
+            floatingManager.showReadingCaption(history.isEmpty() ? "" : history.peekLast());
             return true;
         } catch (RuntimeException e) { return false; }
     }
@@ -365,23 +367,13 @@ public class InternalAudioService extends Service {
                 .replace('๘', '8').replace('๙', '9');
     }
 
-    // Step 91.3: show only the latest caption in the floating window.
-    // Keep the complete confirmed transcript in the main screen.
-    // Long captions may wrap naturally so words are not truncated.
-    private String readingOverlayText() {
-        if (!previewText.isEmpty()) return previewText;
-        return history.isEmpty() ? "" : history.peekLast();
-    }
-
+    // Step 91.4: drafts are not displayed. Clearing an old draft must not
+    // enqueue the previous confirmed caption a second time.
     private void clearPreview() {
         if (previewText.isEmpty()) return;
         previewText = "";
         previewShownId = -1;
         captionText = android.text.TextUtils.join("\n", history);
-        if (floatingManager != null) {
-            try { floatingManager.updateReadingCaption(readingOverlayText()); }
-            catch (RuntimeException e) { hideOverlay(); }
-        }
     }
 
     private boolean previewCurrent(AudioChunk item) {
@@ -402,8 +394,7 @@ public class InternalAudioService extends Service {
             previewLastMs = Math.round(item.samples.length * 1000.0 / ASR_RATE)
                     + SystemClock.elapsedRealtime() - item.queuedAt;
             if (floatingManager != null) {
-                try { floatingManager.updateReadingCaption(readingOverlayText()); }
-                catch (RuntimeException e) { hideOverlay(); }
+                // Provisional results are not sent to the paced overlay.
             }
             // If the final chunk is rejected/dropped, don't leave a draft indefinitely.
             main.postDelayed(() -> {
@@ -432,7 +423,7 @@ public class InternalAudioService extends Service {
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
-                try { floatingManager.updateReadingCaption(readingOverlayText()); }
+                try { floatingManager.updateReadingCaption(text); }
                 catch (RuntimeException e) { hideOverlay(); }
             }
         });
@@ -1435,7 +1426,7 @@ public class InternalAudioService extends Service {
                     int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples,
                             (audio, id) -> enqueue(audio, epoch, id),
-                            thai ? (audio, id) -> enqueuePreview(audio, epoch, id) : null);
+                            null); // No speculative preview: stable confirmed captions only.
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);

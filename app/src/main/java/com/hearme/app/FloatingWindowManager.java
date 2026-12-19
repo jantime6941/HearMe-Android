@@ -51,6 +51,18 @@ public class FloatingWindowManager {
     private int savedX, savedY;
     private String latest = HearMeText.t("กำลังรอเสียงพูด...");
 
+    // Step 91.4: display scheduling is independent from recognition/history.
+    private static final long READING_HOLD_MS = 2000L;
+    private static final int MAX_WAITING_LINES = 4;
+    private final Handler readingHandler = new Handler(Looper.getMainLooper());
+    private final java.util.ArrayDeque<String> readingLines = new java.util.ArrayDeque<>();
+    private boolean readingMode;
+    private long readingShownAt;
+    private int readingSkipped;
+    private String readingLine = "";
+    private final Runnable advanceReading = this::advanceReadingLine;
+    public int getReadingSkippedLines() { return readingSkipped; }
+
     public FloatingWindowManager(Context context) {
         this.context = context;
         wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
@@ -143,6 +155,7 @@ public class FloatingWindowManager {
         if (old != null && wm != null) {
             try { wm.removeViewImmediate(old); } catch (RuntimeException ignored) { }
         }
+        resetReading();
         captionPanel = null; controls = null; menuBody = null; caption = null;
         captionScroll = null; settingsScroll = null; opacityLabel = null;
         arrow = null; params = null; panelBackground = null;
@@ -158,28 +171,115 @@ public class FloatingWindowManager {
         }
     }
 
-    // Step 91.2: internal audio retains recent caption chunks. Follow the
-    // newest line only if the reader is already near the bottom; a manual
-    // upward scroll must not be overridden on every ASR update.
+    // Only used by internal audio; microphone overlay keeps its existing path.
+    public void showReadingCaption(String text) {
+        if (!readingMode) updateReadingCaption(text);
+    }
     public void updateReadingCaption(String text) {
-        latest = text == null ? "" : text;
-        if (caption == null) return;
-        String visible = latest.isEmpty() ? HearMeText.t("กำลังรอซับ...") : latest;
-        if (visible.contentEquals(caption.getText())) return;
-        final ScrollView scroll = captionScroll;
-        boolean follow = scroll != null && (latest.isEmpty()
-                || !scroll.canScrollVertically(1)
-                || caption.getBottom() - scroll.getHeight() - scroll.getScrollY() <= dp(24));
-        final int oldY = scroll == null ? 0 : scroll.getScrollY();
-        caption.setText(visible);
-        if (scroll != null) {
-            scroll.post(() -> {
-                if (captionScroll != scroll) return;
-                if (follow) scroll.scrollTo(0, Math.max(0,
-                        caption.getHeight() - scroll.getHeight()));
-                else if (scroll.getScrollY() > oldY) scroll.scrollTo(0, oldY);
-            });
+        if (caption == null || root == null) return;
+        if (!readingMode) {
+            readingMode = true;
+            caption.setSingleLine(true);
+            caption.setMaxLines(1);
+            caption.setHorizontallyScrolling(false);
+            caption.setEllipsize(null);
+            readingLine = "";
         }
+        if (text == null || text.trim().isEmpty()) {
+            readingHandler.removeCallbacks(advanceReading);
+            readingLines.clear();
+            readingLine = "";
+            readingShownAt = 0;
+            readingSkipped = 0;
+            latest = "";
+            caption.setText(HearMeText.t("กำลังรอซับ..."));
+            return;
+        }
+        // Break at the actual font width, preserving all characters. The
+        // Android text layout engine finds word/cluster boundaries (Thai too).
+        java.util.ArrayList<String> lines = splitReadingLines(text);
+        for (String line : lines) {
+            if (readingLines.size() >= MAX_WAITING_LINES) {
+                readingLines.removeFirst();
+                readingSkipped++;
+            }
+            readingLines.addLast(line);
+        }
+        advanceReadingLine();
+    }
+    private int readingWidth() {
+        int width = panelWidth();
+        if (captionPanel != null) width -= captionPanel.getPaddingLeft() + captionPanel.getPaddingRight();
+        if (caption != null) width -= caption.getPaddingLeft() + caption.getPaddingRight();
+        return Math.max(1, width - dp(4));
+    }
+    private java.util.ArrayList<String> splitReadingLines(String text) {
+        java.util.ArrayList<String> lines = new java.util.ArrayList<>();
+        String remaining = text.replaceAll("[\\r\\n\\t]+", " ").trim();
+        while (!remaining.isEmpty()) {
+            android.text.StaticLayout layout = android.text.StaticLayout.Builder.obtain(
+                    remaining, 0, remaining.length(), caption.getPaint(), readingWidth())
+                    .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build();
+            int end = layout.getLineEnd(0);
+            // Defensive progress for extremely narrow layouts.
+            if (end <= 0) end = Character.charCount(remaining.codePointAt(0));
+            if (end < remaining.length() && Character.isHighSurrogate(remaining.charAt(end - 1))
+                    && Character.isLowSurrogate(remaining.charAt(end))) end++;
+            String line = remaining.substring(0, end).trim();
+            if (!line.isEmpty()) lines.add(line);
+            remaining = remaining.substring(end).trim();
+        }
+        return lines;
+    }
+    private void advanceReadingLine() {
+        readingHandler.removeCallbacks(advanceReading);
+        if (!readingMode || caption == null || root == null || readingLines.isEmpty()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long wait = readingLine.isEmpty() ? 0L : READING_HOLD_MS - (now - readingShownAt);
+        if (wait > 0) {
+            readingHandler.postDelayed(advanceReading, wait);
+            return;
+        }
+        String next = readingLines.removeFirst();
+        // The display width or font may have changed while this line waited.
+        java.util.ArrayList<String> fit = splitReadingLines(next);
+        if (fit.isEmpty()) { advanceReadingLine(); return; }
+        for (int i = fit.size() - 1; i > 0; i--) readingLines.addFirst(fit.get(i));
+        while (readingLines.size() > MAX_WAITING_LINES) {
+            readingLines.removeLast();
+            readingSkipped++;
+        }
+        readingLine = fit.get(0);
+        latest = readingLine;
+        caption.setText(readingLine);
+        readingShownAt = now;
+        if (!readingLines.isEmpty()) readingHandler.postDelayed(advanceReading, READING_HOLD_MS);
+    }
+    private void reflowReadingLine() {
+        if (!readingMode || caption == null || readingLine.isEmpty()) return;
+        java.util.ArrayList<String> fit = splitReadingLines(readingLine);
+        if (fit.size() <= 1) return;
+        for (int i = fit.size() - 1; i > 0; i--) readingLines.addFirst(fit.get(i));
+        while (readingLines.size() > MAX_WAITING_LINES) {
+            readingLines.removeLast();
+            readingSkipped++;
+        }
+        readingLine = fit.get(0);
+        latest = readingLine;
+        caption.setText(readingLine);
+        readingShownAt = android.os.SystemClock.elapsedRealtime();
+        advanceReadingLine();
+    }
+    private void resetReading() {
+        readingHandler.removeCallbacks(advanceReading);
+        readingLines.clear();
+        if (readingMode) latest = "";
+        readingMode = false;
+        readingLine = "";
+        readingShownAt = 0;
+        readingSkipped = 0;
     }
 
     private GradientDrawable shape(int color, int radius, int stroke) {
@@ -406,7 +506,7 @@ public class FloatingWindowManager {
         font.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b,int progress,boolean user) {
                 fontSize = progress+14;
-                if (caption != null) caption.setTextSize(fontSize);
+                if (caption != null) { caption.setTextSize(fontSize); reflowReadingLine(); }
             }
             @Override public void onStartTrackingTouch(SeekBar b) { }
             @Override public void onStopTrackingTouch(SeekBar b) { prefs().edit().putInt("overlay_font",fontSize).apply(); }
@@ -448,7 +548,9 @@ public class FloatingWindowManager {
         savedX=Math.max(0,Math.min(savedX,Math.max(0,m.widthPixels-width)));
         savedY=Math.max(0,Math.min(savedY,Math.max(0,m.heightPixels-root.getHeight())));
         if(params.x==savedX && params.y==savedY && params.width==width) return;
+        boolean widthChanged = params.width != width;
         params.x=savedX; params.y=savedY; params.width=width;
+        if (widthChanged) reflowReadingLine();
         try { wm.updateViewLayout(root,params); }
         catch(RuntimeException e) { android.util.Log.w("HearMeOverlay","Cannot move",e); }
     }
