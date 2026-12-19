@@ -1,8 +1,8 @@
-name: Build VoxSila Step 93.3 Auto Thai APK
+name: Build VoxSila Step 93.4 Auto Latency APK
 
 on:
   push:
-    branches: [step-93-3-auto-thai]
+    branches: [step-93-4-auto-latency]
   workflow_dispatch:
 
 jobs:
@@ -104,6 +104,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step93.3-AutoThai
+          name: VoxSila-Step93.4-AutoLatency
           path: dist/VoxSila.apk
           if-no-files-found: error

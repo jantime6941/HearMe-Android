@@ -54,6 +54,12 @@ public class FloatingWindowManager {
     // Step 91.4: display scheduling is independent from recognition/history.
     private static final long READING_HOLD_MS = 2000L;
     private static final int MAX_WAITING_LINES = 4;
+    private static final int AUTO_WAITING_LINES = 2;
+    private boolean lowLatencyReading;
+    private int waitingLimit() { return lowLatencyReading ? AUTO_WAITING_LINES : MAX_WAITING_LINES; }
+    public int getReadingPendingLines() { return readingLines.size(); }
+    public void setLowLatencyReading(boolean enabled) { lowLatencyReading = enabled; }
+
     private final Handler readingHandler = new Handler(Looper.getMainLooper());
     private final java.util.ArrayDeque<String> readingLines = new java.util.ArrayDeque<>();
     private boolean readingMode;
@@ -199,7 +205,7 @@ public class FloatingWindowManager {
         // Android text layout engine finds word/cluster boundaries (Thai too).
         java.util.ArrayList<String> lines = splitReadingLines(text);
         for (String line : lines) {
-            if (readingLines.size() >= MAX_WAITING_LINES) {
+            if (readingLines.size() >= waitingLimit()) {
                 readingLines.removeFirst();
                 readingSkipped++;
             }
@@ -247,7 +253,7 @@ public class FloatingWindowManager {
         java.util.ArrayList<String> fit = splitReadingLines(next);
         if (fit.isEmpty()) { advanceReadingLine(); return; }
         for (int i = fit.size() - 1; i > 0; i--) readingLines.addFirst(fit.get(i));
-        while (readingLines.size() > MAX_WAITING_LINES) {
+        while (readingLines.size() > waitingLimit()) {
             readingLines.removeLast();
             readingSkipped++;
         }
@@ -262,7 +268,7 @@ public class FloatingWindowManager {
         java.util.ArrayList<String> fit = splitReadingLines(readingLine);
         if (fit.size() <= 1) return;
         for (int i = fit.size() - 1; i > 0; i--) readingLines.addFirst(fit.get(i));
-        while (readingLines.size() > MAX_WAITING_LINES) {
+        while (readingLines.size() > waitingLimit()) {
             readingLines.removeLast();
             readingSkipped++;
         }

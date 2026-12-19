@@ -128,11 +128,11 @@ public class InternalAudioService extends Service {
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running) return "Step 93.3 — กดเริ่มเสียงภายในเครื่องก่อน";
+        if (s == null || !s.running) return "Step 93.4 — กดเริ่มเสียงภายในเครื่องก่อน";
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 93.3 / AI Benchmark (auto Thai routing)");
+        StringBuilder out = new StringBuilder("Step 93.4 / AI Benchmark (auto latency)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         if ("auto".equals(cfg.source)) out.append("\nภาษาที่ตรวจล่าสุด: ").append(detectedLanguage.isEmpty() ? "ยังไม่ทราบ" : detectedLanguage)
@@ -161,7 +161,8 @@ public class InternalAudioService extends Service {
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
         out.append("\nซับชั่วคราว: ปิด (อ่านทีละบรรทัด)");
-        if (floatingManager != null) out.append("\nซับลอยข้ามบรรทัดเพราะคิวเต็ม ").append(floatingManager.getReadingSkippedLines());
+        if (floatingManager != null) out.append("\nซับลอยรอแสดง ").append(floatingManager.getReadingPendingLines())
+                .append(" | ข้ามบรรทัดเพราะคิวเต็ม ").append(floatingManager.getReadingSkippedLines());
         if (previewLastMs >= 0) out.append(String.format(Locale.US,
                 " | ล่าสุดจากต้นช่วงโดยประมาณ %.2f วิ", previewLastMs / 1000.0));
         out.append("\nซับที่แสดง ").append(benchmarkPublished)
@@ -395,6 +396,7 @@ public class InternalAudioService extends Service {
                 floatingManager = new FloatingWindowManager(context);
             }
             if (!floatingManager.show()) return false;
+            floatingManager.setLowLatencyReading("auto".equals(languageConfig.source));
             floatingManager.showReadingCaption(history.isEmpty() ? "" : history.peekLast());
             return true;
         } catch (RuntimeException e) { return false; }
@@ -475,7 +477,10 @@ public class InternalAudioService extends Service {
             while (history.size() > 100) history.removeFirst();
             captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
-                try { floatingManager.updateReadingCaption(text); }
+                try {
+                    floatingManager.setLowLatencyReading("auto".equals(cfg.source));
+                    floatingManager.updateReadingCaption(text);
+                }
                 catch (RuntimeException e) { hideOverlay(); }
             }
         });
@@ -857,6 +862,7 @@ public class InternalAudioService extends Service {
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
     private static final long AUTO_MODEL_WAIT_MS = 900L;
+    private static final long AUTO_TRANSLATION_BACKLOG_MS = 2500L;
     private static final class TranslationClient {
         final Translator translator;
         final Task<Void> download;
@@ -905,7 +911,8 @@ public class InternalAudioService extends Service {
                             }
                             if (head != null && head.spokenLanguage.equals(cfg.target)) {
                                 translations.poll();
-                                publishCaption(head.text, head.epoch, head.config, head.timing, head.text);
+                                publishCaption(head.text, head.epoch, head.config,
+                                        head.timing.translated(SystemClock.elapsedRealtime() - head.queuedAt, 0), head.text);
                                 translationStatus = "";
                                 continue;
                             }
@@ -995,12 +1002,21 @@ public class InternalAudioService extends Service {
                     Task<String> result = client.translator.translate(item.text);
                     long deadline = Math.min(item.queuedAt + MAX_TRANSLATION_AGE_MS,
                             SystemClock.elapsedRealtime() + 15000L);
+                    // Preserve the longer deadline for isolated speech. Under
+                    // automatic-mode backlog, stop waiting on older inference
+                    // so the next caption can proceed. Manual mode is unchanged.
+                    boolean expiredForBacklog = false;
                     while (isCurrentLanguage(item.epoch, item.config) && !result.isComplete()
                             && SystemClock.elapsedRealtime() < deadline) {
+                        if (automatic && !translations.isEmpty()
+                                && SystemClock.elapsedRealtime() - item.queuedAt >= AUTO_TRANSLATION_BACKLOG_MS) {
+                            expiredForBacklog = true;
+                            break;
+                        }
                         Thread.sleep(20);
                     }
                     if (!isCurrentLanguage(item.epoch, item.config)) continue;
-                    if (!result.isComplete() || SystemClock.elapsedRealtime() > deadline) {
+                    if (expiredForBacklog || !result.isComplete() || SystemClock.elapsedRealtime() > deadline) {
                         droppedTranslations.incrementAndGet();
                         translationStatus = "แปลไม่ทัน — ข้ามข้อความเก่า";
                         // Do not enqueue more work on a client with a timed-out inference.
