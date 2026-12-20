@@ -238,6 +238,20 @@ public class MainActivity extends Activity {
     private android.widget.EditText typingInput;
     private ScrollView transcriptScroll;
     private final java.util.ArrayList<String> typedMessages = new java.util.ArrayList<>();
+    private final java.util.ArrayDeque<TypedTranslation> typedQueue = new java.util.ArrayDeque<>();
+    private TypedTranslation activeTyped;
+    private com.google.mlkit.nl.translate.Translator typedTranslator;
+    private Runnable typedTimeout;
+    private boolean typedDisposed;
+    private static final class TypedTranslation {
+        final String original, source, target;
+        final boolean both;
+        final TextView bubble;
+        TypedTranslation(String original, String source, String target, boolean both, TextView bubble) {
+            this.original = original; this.source = source; this.target = target;
+            this.both = both; this.bubble = bubble;
+        }
+    }
     private String savedText = "";
 
     // Compact only the displayed transcript; keep original microphone history
@@ -871,7 +885,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 105)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 106)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1175,8 +1189,22 @@ public class MainActivity extends Activity {
             typedMessages.remove(0);
             typedMessageList.removeViewAt(0);
         }
-        typedMessages.add(message);
-        addTypedBubble(message);
+        String source = internalMode() ? selectedInternalSource()
+                : LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0];
+        String target = LANGUAGES[safeIndex(translationSpinner.getSelectedItemPosition())][0];
+        boolean both = !internalMode() && displaySwitch.isChecked();
+        boolean translate = !source.equals(target);
+        String display = translate ? message + "\n" + HearMeText.t("กำลังแปลข้อความ...") : message;
+        typedMessages.add(display);
+        TextView bubble = addTypedBubble(display);
+        if (translate) {
+            TypedTranslation job = new TypedTranslation(message, source, target, both, bubble);
+            if (typedQueue.size() >= 8) updateTypedBubble(job, typedFailure(job, "คิวแปลข้อความเต็ม กรุณาส่งใหม่"));
+            else {
+                typedQueue.addLast(job);
+                drainTypedQueue();
+            }
+        }
         typingInput.setText("");
         typingDraft = "";
         typingInput.requestFocus();
@@ -1184,7 +1212,7 @@ public class MainActivity extends Activity {
         scrollTranscriptToEnd();
     }
 
-    private void addTypedBubble(String message) {
+    private TextView addTypedBubble(String message) {
         TextView bubble = label(message, mainFontSize, INK, false);
         bubble.setBackground(shape(0xFFEAE1FF, 0xFFEAE1FF, 16));
         bubble.setPadding(dp(12),dp(8),dp(12),dp(8));
@@ -1194,6 +1222,111 @@ public class MainActivity extends Activity {
         p.gravity = Gravity.RIGHT;
         p.topMargin = dp(6);
         typedMessageList.addView(bubble,p);
+        return bubble;
+    }
+
+    private String typedFailure(TypedTranslation job, String reason) {
+        return job.original + "\n" + HearMeText.t(reason);
+    }
+
+    private void updateTypedBubble(TypedTranslation job, String value) {
+        if (typedDisposed || typedMessageList == null) return;
+        int index = typedMessageList.indexOfChild(job.bubble);
+        if (index < 0 || index >= typedMessages.size()) return;
+        boolean follow = nearTranscriptBottom();
+        typedMessages.set(index, value);
+        job.bubble.setText(value);
+        if (follow) scrollTranscriptToEnd();
+    }
+
+    // A single independent typed-text translation client at a time. Capture and
+    // floating captions keep their own state and never receive typed messages.
+    private void drainTypedQueue() {
+        if (typedDisposed || activeTyped != null) return;
+        TypedTranslation job;
+        while ((job = typedQueue.pollFirst()) != null) {
+            if (typedMessageList.indexOfChild(job.bubble) < 0) continue;
+            final TypedTranslation next = job;
+            if (!com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(next.source)
+                    || !com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(next.target)) {
+                updateTypedBubble(next, typedFailure(next, "ภาษานี้ยังไม่รองรับ"));
+                continue;
+            }
+            activeTyped = next;
+            try {
+                final com.google.mlkit.nl.translate.Translator client =
+                        com.google.mlkit.nl.translate.Translation.getClient(
+                                new com.google.mlkit.nl.translate.TranslatorOptions.Builder()
+                                        .setSourceLanguage(next.source).setTargetLanguage(next.target).build());
+                typedTranslator = client;
+                armTypedTimeout(next, "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต", 90000L);
+                client.downloadModelIfNeeded().addOnCompleteListener(task -> {
+                    if (!currentTyped(next, client)) return;
+                    if (!task.isSuccessful()) {
+                        finishTyped(next, typedFailure(next, "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต"));
+                        return;
+                    }
+                    armTypedTimeout(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา", 15000L);
+                    try {
+                        client.translate(next.original).addOnCompleteListener(result -> {
+                            if (!currentTyped(next, client)) return;
+                            String translated = result.isSuccessful() ? result.getResult() : null;
+                            if (translated == null || translated.trim().isEmpty()) {
+                                finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"));
+                            } else {
+                                String output = next.both ? next.original + "\n" + translated : translated;
+                                finishTyped(next, output);
+                            }
+                        });
+                    } catch (RuntimeException ex) {
+                        finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"));
+                    }
+                });
+            } catch (RuntimeException ex) {
+                finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"));
+            }
+            return;
+        }
+    }
+
+    private boolean currentTyped(TypedTranslation job, com.google.mlkit.nl.translate.Translator client) {
+        return !typedDisposed && activeTyped == job && typedTranslator == client;
+    }
+
+    private void armTypedTimeout(TypedTranslation job, String reason, long ms) {
+        if (typedTimeout != null) uiHandler.removeCallbacks(typedTimeout);
+        typedTimeout = () -> {
+            if (!typedDisposed && activeTyped == job) finishTyped(job, typedFailure(job, reason));
+        };
+        uiHandler.postDelayed(typedTimeout, ms);
+    }
+
+    private void closeTypedClient() {
+        if (typedTimeout != null) { uiHandler.removeCallbacks(typedTimeout); typedTimeout = null; }
+        if (typedTranslator != null) {
+            try { typedTranslator.close(); } catch (RuntimeException ignored) { }
+            typedTranslator = null;
+        }
+    }
+
+    private void finishTyped(TypedTranslation job, String output) {
+        if (typedDisposed || activeTyped != job) return;
+        activeTyped = null;
+        closeTypedClient();
+        updateTypedBubble(job, output);
+        drainTypedQueue();
+    }
+
+    private java.util.ArrayList<String> typedSnapshot() {
+        java.util.ArrayList<String> snapshot = new java.util.ArrayList<>(typedMessages);
+        java.util.ArrayList<TypedTranslation> pending = new java.util.ArrayList<>(typedQueue);
+        if (activeTyped != null) pending.add(activeTyped);
+        for (TypedTranslation job : pending) {
+            int index = typedMessageList.indexOfChild(job.bubble);
+            if (index >= 0 && index < snapshot.size())
+                snapshot.set(index, typedFailure(job, "การแปลถูกขัดจังหวะ กรุณาส่งใหม่"));
+        }
+        return snapshot;
     }
 
     private boolean nearTranscriptBottom() {
@@ -1659,7 +1792,7 @@ public class MainActivity extends Activity {
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
         outState.putString("typing_draft", typingInput == null ? "" : typingInput.getText().toString());
-        outState.putStringArrayList("typed_messages", new java.util.ArrayList<>(typedMessages));
+        outState.putStringArrayList("typed_messages", typedSnapshot());
         outState.putBoolean("typing_bar_open", typingBar != null && typingBar.getVisibility() == View.VISIBLE);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
         outState.putBoolean("switching_to_mic", switchingToMicrophone);
@@ -1676,6 +1809,10 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        typedDisposed = true;
+        activeTyped = null;
+        typedQueue.clear();
+        closeTypedClient();
         uiHandler.removeCallbacks(finishSplashTask);
         if (service != null) service.clearListener(listener);
         if (bound) { unbindService(connection); bound = false; }
@@ -1737,6 +1874,8 @@ final class HearMeText {
         putExtra("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Nhấn Bắt đầu và cấp quyền cần thiết.", "Ketuk Mulai dan berikan izin yang diperlukan.", "Tekan Mula dan berikan kebenaran yang diperlukan.", "Pulsa Iniciar y concede los permisos necesarios.", "Appuyez sur Démarrer et accordez les autorisations nécessaires.", "Starten antippen und erforderliche Berechtigungen erteilen.", "Toque em Iniciar e conceda as permissões necessárias.", "Нажмите «Начать» и предоставьте необходимые разрешения.", "Tocca Avvia e concedi le autorizzazioni necessarie.", "Başlat’a dokunun ve gerekli izinleri verin.", "Tik op Start en geef de vereiste machtigingen.", "Dotknij Rozpocznij i przyznaj wymagane uprawnienia.", "Натисніть Почати та надайте необхідні дозволи.", "اضغط بدء وامنح الأذونات المطلوبة.", "शुरू करें पर टैप करें और आवश्यक अनुमतियाँ दें।", "শুরু করুন চাপুন এবং প্রয়োজনীয় অনুমতি দিন।", "I-tap ang Simulan at ibigay ang mga kinakailangang pahintulot.", "Tryck på Starta och ge nödvändiga behörigheter.", "தொடங்கு என்பதைத் தட்டி தேவையான அனுமதிகளை வழங்கவும்.", "شروع کریں پر ٹیپ کریں اور ضروری اجازتیں دیں۔");
         put("แป้นพิมพ์", "Keyboard", "キーボード", "키보드", "键盘");
         put("ส่ง", "Send", "送信", "보내기", "发送");
+        put("คิวแปลข้อความเต็ม กรุณาส่งใหม่", "Translation queue full. Please resend.", "翻訳キューがいっぱいです。再送してください。", "번역 대기열이 가득 찼습니다. 다시 보내세요.", "翻译队列已满，请重新发送。");
+        put("การแปลถูกขัดจังหวะ กรุณาส่งใหม่", "Translation interrupted. Please resend.", "翻訳が中断されました。再送してください。", "번역이 중단되었습니다. 다시 보내세요.", "翻译已中断，请重新发送。");
         put("พิมพ์ข้อความ", "Type a message", "メッセージを入力", "메시지 입력", "输入消息");
         put("แสดงข้อความ", "Show message", "メッセージを表示", "메시지 표시", "显示消息");
         put("แก้ไขข้อความ", "Edit message", "メッセージを編集", "메시지 수정", "编辑消息");
