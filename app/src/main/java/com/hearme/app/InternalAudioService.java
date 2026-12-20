@@ -149,7 +149,7 @@ public class InternalAudioService extends Service {
             if (autoThaiLoadMs >= 0) out.append(String.format(Locale.US, " | โหลด Zipformer %.2f วิ", autoThaiLoadMs / 1000.0));
             if (autoThaiDecodeMs >= 0) out.append(String.format(Locale.US, " | Zipformer ล่าสุด %.2f วิ", autoThaiDecodeMs / 1000.0));
         }
-        out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
+        out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ (เกาหลีแปลภาษา 2.6 วิ)" : cfg.source.equals(cfg.target)
                 ? "\nช่วงเสียง: เหมือน Step 91.4"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
         if (!lastTranslationSource.isEmpty()) {
@@ -525,6 +525,9 @@ public class InternalAudioService extends Service {
         // At most one additional Thai specialist in auto mode. Never share a
         // recognizer between workers or switch languages based on transcript script.
         WhisperEngine autoThai = null;
+        // Korean and Thai specialists are mutually exclusive to limit native RAM.
+        WhisperEngine autoKorean = null;
+        long autoKoreanRetryAt = 0L;
         long autoThaiRetryAt = 0L;
         boolean verifierUnavailable = false;
         SpeechFilters filters = null;
@@ -631,6 +634,8 @@ public class InternalAudioService extends Service {
                         if (engine != null) { engine.close(); engine = null; }
                         if (verifier != null) { verifier.close(); verifier = null; }
                         if (autoThai != null) { autoThai.close(); autoThai = null; }
+                        if (autoKorean != null) { autoKorean.close(); autoKorean = null; }
+                        autoKoreanRetryAt = 0;
                         autoThaiRetryAt = 0;
                         autoThaiStatus = "ยังไม่ได้ใช้";
                         autoThaiLoadMs = -1;
@@ -694,7 +699,7 @@ public class InternalAudioService extends Service {
                     aiStatus = "AI กำลังถอดเสียง...";
                     long decodeStart = SystemClock.elapsedRealtime();
                     WhisperEngine.Recognition recognized = engine.recognize(recognitionAudio, ASR_RATE);
-                    String text = recognized.text;
+                    String text = CaptionQuality.clean(recognized.text);
                     String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
                     if ("auto".equals(cfg.source)) {
                         autoWhisperMs = SystemClock.elapsedRealtime() - decodeStart;
@@ -709,6 +714,7 @@ public class InternalAudioService extends Service {
                         // Use Whisper's acoustic language metadata, not its Thai text,
                         // to route to the same Zipformer used by manual Thai mode.
                         if ("th".equals(spokenLanguage)) {
+                            if (autoKorean != null) { autoKorean.close(); autoKorean = null; }
                             if (autoThai == null && SystemClock.elapsedRealtime() >= autoThaiRetryAt) {
                                 android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
                                 android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
@@ -742,7 +748,7 @@ public class InternalAudioService extends Service {
                                 filterStatus += " | ใช้ Whisper สำรอง (ความแม่นยำอาจลดลง)";
                             } else try {
                                 long start = SystemClock.elapsedRealtime();
-                                String thaiText = autoThai.transcribe(recognitionAudio, ASR_RATE);
+                                String thaiText = CaptionQuality.clean(autoThai.transcribe(recognitionAudio, ASR_RATE));
                                 autoThaiDecodeMs = SystemClock.elapsedRealtime() - start;
                                 if (!isCurrent(epoch)) continue;
                                 if (!thaiText.trim().isEmpty()) {
@@ -769,6 +775,43 @@ public class InternalAudioService extends Service {
                                 }
                                 filterStatus += " | ใช้ Whisper สำรอง (ความแม่นยำอาจลดลง)";
                             }
+                        } else if ("ko".equals(spokenLanguage)) {
+                            // Base still detects the language. Re-decode the same audio with
+                            // the existing stronger Small model explicitly set to Korean.
+                            if (autoThai != null) { autoThai.close(); autoThai = null; autoThaiStatus = "ยังไม่ได้ใช้"; }
+                            if (autoKorean == null && SystemClock.elapsedRealtime() >= autoKoreanRetryAt) {
+                                android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+                                android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                                if (am != null) am.getMemoryInfo(memory);
+                                if (am != null && !memory.lowMemory && memory.availMem >= 768L * 1024 * 1024) {
+                                    try {
+                                        autoKorean = new WhisperEngine(this, "ko");
+                                    } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                        autoKoreanRetryAt = SystemClock.elapsedRealtime() + 30000L;
+                                        android.util.Log.w("VoxSilaKorean", "Korean model load failed", error);
+                                    }
+                                } else autoKoreanRetryAt = SystemClock.elapsedRealtime() + 30000L;
+                            }
+                            if (!isCurrent(epoch)) continue;
+                            boolean refined = false;
+                            if (autoKorean != null) {
+                                try {
+                                    String candidate = CaptionQuality.clean(autoKorean.transcribe(recognitionAudio, ASR_RATE));
+                                    if (CaptionQuality.hasKorean(candidate)) { text = candidate; refined = true; }
+                                } catch (Exception | LinkageError | OutOfMemoryError error) {
+                                    android.util.Log.w("VoxSilaKorean", "Korean decode failed", error);
+                                    try { autoKorean.close(); } catch (RuntimeException | LinkageError ignored) { }
+                                    autoKorean = null;
+                                    autoKoreanRetryAt = SystemClock.elapsedRealtime() + 30000L;
+                                }
+                            }
+                            if (!isCurrent(epoch)) continue;
+                            if (!CaptionQuality.hasKorean(text)) {
+                                emptyRecognitions.incrementAndGet();
+                                aiStatus = "ตรวจพบเกาหลี แต่ไม่พบข้อความเกาหลี";
+                                continue;
+                            }
+                            filterStatus += refined ? " | เกาหลี: Whisper Small" : " | เกาหลี: Whisper Base สำรอง";
                         }
                     }
                     // Verify the recurring standalone false greeting against an
@@ -818,6 +861,7 @@ public class InternalAudioService extends Service {
                     filterStatus += String.format(Locale.US,
                             "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | ตรวจเพลง %.2f วิ | ลดเพลง %.2f วิ | AI ใช้ %.2f วิ",
                             recognitionAudio.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, taggingMs / 1000.0, adaptiveMs / 1000.0, decodeMs / 1000.0);
+                    text = CaptionQuality.clean(text);
                     if (text.isEmpty()) {
                         emptyRecognitions.incrementAndGet();
                         aiStatus = "กำลังรอเสียงพูด"; continue;
@@ -868,6 +912,7 @@ public class InternalAudioService extends Service {
             if (filters != null) filters.close();
             if (verifier != null) verifier.close();
             if (autoThai != null) autoThai.close();
+            if (autoKorean != null) autoKorean.close();
             if (engine != null) engine.close();
         }
     }
@@ -1070,8 +1115,8 @@ public class InternalAudioService extends Service {
                         continue;
                     }
                     if (!result.isSuccessful()) throw new IllegalStateException("Translation unavailable");
-                    String translated = result.getResult();
-                    if (translated != null && !translated.trim().isEmpty()) {
+                    String translated = CaptionQuality.clean(result.getResult());
+                    if (!translated.isEmpty()) {
                         publishCaption(translated, item.epoch, item.config, item.timing.translated(
                                 translateStart - item.queuedAt, SystemClock.elapsedRealtime() - translateStart), item.text);
                         translationStatus = "";
@@ -1727,7 +1772,11 @@ public class InternalAudioService extends Service {
                             (audio, id) -> enqueue(audio, epoch, id),
                             null, () -> {
                                 LanguageConfig current = languageConfig;
-                                return !"auto".equals(current.source) && !current.source.equals(current.target);
+                                // Keep Thai auto latency unchanged. Once Korean is detected,
+                                // allow the existing extra context for cross-language clauses.
+                                return "auto".equals(current.source)
+                                        ? "ko".equals(detectedLanguage) && !"ko".equals(current.target)
+                                        : !current.source.equals(current.target);
                             }); // No speculative preview: stable confirmed captions only.
                 }
                 if (!isCurrent(epoch)) continue;

@@ -1,8 +1,8 @@
-name: Build VoxSila Step 98 Auto Response
+name: Build VoxSila Step 98.1 Korean Accuracy
 
 on:
   push:
-    branches: [step-98-auto-response]
+    branches: [step-98-1-korean-accuracy]
   workflow_dispatch:
 
 jobs:
@@ -24,6 +24,12 @@ jobs:
           mkdir -p /tmp/voxsila-filter-test
           javac -encoding UTF-8 -d /tmp/voxsila-filter-test app/src/main/java/com/hearme/app/MixedAudioEnhancer.java tools/MixedAudioEnhancerTest.java
           java -cp /tmp/voxsila-filter-test com.hearme.app.MixedAudioEnhancerTest
+
+      - name: Test caption marker cleanup
+        run: |
+          mkdir -p /tmp/voxsila-caption-test
+          javac -encoding UTF-8 -d /tmp/voxsila-caption-test app/src/main/java/com/hearme/app/CaptionQuality.java tools/CaptionQualityTest.java
+          java -cp /tmp/voxsila-caption-test com.hearme.app.CaptionQualityTest
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -127,6 +133,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step98-AutoResponse
+          name: VoxSila-Step98-1-KoreanAccuracy
           path: dist/VoxSila.apk
           if-no-files-found: error
