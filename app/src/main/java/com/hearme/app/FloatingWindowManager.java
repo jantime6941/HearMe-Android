@@ -436,7 +436,7 @@ public class FloatingWindowManager {
         InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
         if (cfg != null && ("source".equals(field) || "target".equals(field))) {
             String code = "source".equals(field) ? cfg.source : cfg.target;
-            if ("source".equals(field) && "auto".equals(code)) return 0;
+            if ("source".equals(field) && "auto".equals(code)) return MainActivity.internalSourcePosition(MainActivity.AUTO_SOURCE);
             for (int i=0; i<MainActivity.LANGUAGES.length; i++)
                 if (MainActivity.LANGUAGES[i][0].equals(code)) return "source".equals(field) ? MainActivity.internalSourcePosition(i) : i;
         }

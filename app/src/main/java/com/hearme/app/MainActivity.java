@@ -171,10 +171,20 @@ public class MainActivity extends Activity {
     }
 
     static final int AUTO_SOURCE = LANGUAGES.length;
-    // Stable persisted/service indexes; only the internal source menu is reordered.
-    static int internalSourcePosition(int codeIndex) { return codeIndex == AUTO_SOURCE ? 0 : codeIndex + 1; }
-    static int internalSourceCodeIndex(int position) { return position <= 0 || position > AUTO_SOURCE ? AUTO_SOURCE : position - 1; }
+    // Release gate only: keep automatic-language engine and stable saved indexes.
+    static final boolean AUTO_SOURCE_ENABLED = false;
+    static int internalSourcePosition(int codeIndex) {
+        if (!AUTO_SOURCE_ENABLED) return codeIndex >= 0 && codeIndex < LANGUAGES.length
+                ? codeIndex : HearMeText.defaultLanguageIndex();
+        return codeIndex == AUTO_SOURCE ? 0 : codeIndex + 1;
+    }
+    static int internalSourceCodeIndex(int position) {
+        if (!AUTO_SOURCE_ENABLED) return position >= 0 && position < LANGUAGES.length
+                ? position : HearMeText.defaultLanguageIndex();
+        return position <= 0 || position > AUTO_SOURCE ? AUTO_SOURCE : position - 1;
+    }
     static String[] autoFirst(String[] manual) {
+        if (!AUTO_SOURCE_ENABLED) return manual;
         String[] list = new String[manual.length + 1];
         list[0] = HearMeText.t("ตรวจจับภาษาอัตโนมัติ");
         System.arraycopy(manual, 0, list, 1, manual.length);
@@ -185,6 +195,8 @@ public class MainActivity extends Activity {
         return "auto".equals(code) ? AUTO_SOURCE : languageIndex(code, 0);
     }
     private int safeInternalSource(int index) {
+        if (!AUTO_SOURCE_ENABLED) return index >= 0 && index < LANGUAGES.length
+                ? index : HearMeText.defaultLanguageIndex();
         return index >= 0 && index <= AUTO_SOURCE ? index : AUTO_SOURCE;
     }
     private String selectedInternalSource() {
@@ -567,7 +579,7 @@ public class MainActivity extends Activity {
         intent.removeExtra(EXTRA_SETTING_VALUE);
         if (("audio_source".equals(field) && value >= 0 && value <= 1)
                 || (("source".equals(field) || "target".equals(field)) && value >= 0 && value < LANGUAGES.length)
-                || ("source".equals(field) && value == AUTO_SOURCE && internalMode())) {
+                || (AUTO_SOURCE_ENABLED && "source".equals(field) && value == AUTO_SOURCE && internalMode())) {
             pendingField = field;
             pendingValue = value;
             pendingConfirmed = false;

@@ -282,7 +282,7 @@ public class InternalAudioService extends Service {
     }
     private static boolean supported(String source, String target) {
         return source != null && target != null
-                && ("auto".equals(source) || (!"eo".equals(source) && !"ga".equals(source)
+                && ((MainActivity.AUTO_SOURCE_ENABLED && "auto".equals(source)) || (!"eo".equals(source) && !"ga".equals(source)
                 && TranslateLanguage.getAllLanguages().contains(source)))
                 && TranslateLanguage.getAllLanguages().contains(target);
     }
@@ -333,7 +333,7 @@ public class InternalAudioService extends Service {
     public static boolean changeLanguageIndex(String field, int index) {
         LanguageConfig c = getLanguageConfig();
         if (c == null || index < 0 || index > MainActivity.AUTO_SOURCE) return false;
-        if (index == MainActivity.AUTO_SOURCE && !"source".equals(field)) return false;
+        if (index == MainActivity.AUTO_SOURCE && (!MainActivity.AUTO_SOURCE_ENABLED || !"source".equals(field))) return false;
         String code = index == MainActivity.AUTO_SOURCE ? "auto" : MainActivity.LANGUAGES[index][0];
         if (!"source".equals(field) && !"target".equals(field)) return false;
         return changeLanguages("source".equals(field) ? code : c.source,
@@ -1447,7 +1447,9 @@ public class InternalAudioService extends Service {
         captionText = "";
         String source = intent.getStringExtra(EXTRA_SOURCE);
         String target = intent.getStringExtra(EXTRA_TARGET);
-        if (source == null) source = "auto";
+        if (!MainActivity.AUTO_SOURCE_ENABLED && (source == null || "auto".equals(source)))
+            source = MainActivity.LANGUAGES[HearMeText.defaultLanguageIndex()][0];
+        else if (source == null) source = "auto";
         if (target == null) target = source;
         if (!supported(source, target)) {
             fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");
