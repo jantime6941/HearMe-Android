@@ -51,10 +51,11 @@ public class FloatingService extends Service {
 
     private static final class Entry {
         final String text;
+        final long id;
         String translation = "";
         boolean requested;
         boolean provisional;
-        Entry(String text) { this.text = text; }
+        Entry(String text, long id) { this.text = text; this.id = id; }
     }
 
     private final LocalBinder binder = new LocalBinder();
@@ -70,6 +71,8 @@ public class FloatingService extends Service {
     private int generation, partialId, consecutiveErrors;
     private String source = "th-TH", target = "en";
     private String partial = "", partialTranslation = "", restoredText = "";
+    private long partialRowId;
+    private final ArrayList<ConversationRow> restoredRows = new ArrayList<>();
     private String status = "พร้อมรับเสียง 🎤";
     private String translationWarning = "";
     private String lastOverlay = null;
@@ -92,9 +95,14 @@ public class FloatingService extends Service {
         if (listener == value) listener = null;
     }
 
-    public void restoreIdleSnapshot(String text) {
+    public void restoreIdleSnapshot(String text) { restoreIdleSnapshot(text, null); }
+
+    void restoreIdleSnapshot(String text, java.util.List<ConversationRow> rows) {
         if (!hasState && !listening && text != null && !text.isEmpty()) {
             restoredText = text;
+            restoredRows.clear();
+            if (rows != null && !rows.isEmpty()) restoredRows.addAll(rows);
+            else restoredRows.add(new ConversationRow(ConversationRow.nextId(), text));
             hasState = true;
             status = "⏹ หยุดรับเสียงแล้ว";
         }
@@ -170,7 +178,9 @@ public class FloatingService extends Service {
         generation++;
         partialId++;
         entries.clear();
+        restoredRows.clear();
         restoredText = "";
+        partialRowId = 0;
         partial = partialTranslation = "";
         translationWarning = "";
         consecutiveErrors = 0;
@@ -261,7 +271,7 @@ public class FloatingService extends Service {
 
     private void addEntry(String text, String existingTranslation, boolean provisional) {
         if (text == null || text.trim().isEmpty()) return;
-        Entry entry = new Entry(text.trim());
+        Entry entry = new Entry(text.trim(), partialRowId != 0 ? partialRowId : ConversationRow.nextId());
         entry.translation = existingTranslation;
         entry.provisional = provisional;
         entries.add(entry);
@@ -270,6 +280,7 @@ public class FloatingService extends Service {
     }
 
     private void clearPartial() {
+        partialRowId = 0;
         partial = partialTranslation = "";
         partialId++;
     }
@@ -332,6 +343,7 @@ public class FloatingService extends Service {
                 if (!valid()) return;
                 String text = firstResult(results);
                 if (text.isEmpty() || text.equals(partial)) return;
+                if (partialRowId == 0) partialRowId = ConversationRow.nextId();
                 partial = text;
                 partialTranslation = "";
                 partialId++;
@@ -401,6 +413,15 @@ public class FloatingService extends Service {
         if (!translated.isEmpty()) return translated + suffix;
         if ("en".equals(target)) return listening ? "Translating…" : "Translation unavailable";
         return listening ? "กำลังแปล…" : "ยังไม่มีคำแปล";
+    }
+
+    java.util.List<ConversationRow> getConversationRows() {
+        ArrayList<ConversationRow> rows = new ArrayList<>(restoredRows);
+        for (Entry entry : entries)
+            rows.add(new ConversationRow(entry.id, displayCaption(entry.text, entry.translation, entry.provisional)));
+        if (!partial.isEmpty() && partialRowId != 0)
+            rows.add(new ConversationRow(partialRowId, displayCaption(partial, partialTranslation, false)));
+        return rows;
     }
 
     public String getText() {

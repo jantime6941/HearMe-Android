@@ -234,7 +234,12 @@ public class MainActivity extends Activity {
     private IconControl start;
     private Button keyboardButton, floatingButton;
     private String typingDraft = "";
-    private LinearLayout typingBar, typedMessageList, transcriptBody;
+    private LinearLayout typingBar, transcriptBody;
+    private final java.util.ArrayList<TextView> typedViews = new java.util.ArrayList<>();
+    private final java.util.ArrayList<Long> typedIds = new java.util.ArrayList<>();
+    private final java.util.TreeMap<Long, TextView> speechViews = new java.util.TreeMap<>();
+    private final java.util.ArrayList<ConversationRow> restoredSpeechRows = new java.util.ArrayList<>();
+    private boolean restoredInternal;
     private android.widget.EditText typingInput;
     private ScrollView transcriptScroll;
     private final java.util.ArrayList<String> typedMessages = new java.util.ArrayList<>();
@@ -266,11 +271,7 @@ public class MainActivity extends Activity {
         String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
             : "") : compactTranscript(text);
         if (!internalMode() || listening) {
-            if (!visible.contentEquals(captions.getText())) {
-                boolean follow = nearTranscriptBottom();
-                captions.setText(visible);
-                if (listening && follow) scrollTranscriptToEnd();
-            }
+            if (service != null) syncSpeechRows(service.getConversationRows(), text.isEmpty() ? visible : "");
             status.setText(HearMeText.status(message));
         }
         if (listening && service != null) {
@@ -288,7 +289,8 @@ public class MainActivity extends Activity {
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((FloatingService.LocalBinder) binder).getService();
-            service.restoreIdleSnapshot(savedText);
+            service.restoreIdleSnapshot(restoredInternal ? "" : savedText,
+                    restoredInternal ? null : restoredSpeechRows);
             service.setListener(listener);
             refreshButtons();
         }
@@ -417,10 +419,8 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) {
                 mainFontSize = progress + 14;
                 if (captions != null) captions.setTextSize(mainFontSize);
-                if (typedMessageList != null) for (int i=0; i<typedMessageList.getChildCount(); i++) {
-                    View child = typedMessageList.getChildAt(i);
-                    if (child instanceof TextView) ((TextView) child).setTextSize(mainFontSize);
-                }
+                for (TextView child : typedViews) child.setTextSize(mainFontSize);
+                for (TextView child : speechViews.values()) child.setTextSize(mainFontSize);
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -458,6 +458,21 @@ public class MainActivity extends Activity {
             typingDraft = state.getString("typing_draft", "");
             java.util.ArrayList<String> restoredTyped = state.getStringArrayList("typed_messages");
             if (restoredTyped != null) typedMessages.addAll(restoredTyped);
+            long[] ids = state.getLongArray("typed_ids");
+            if (ids != null) for (long id : ids) ConversationRow.observe(id);
+            long[] speechIds = state.getLongArray("speech_ids");
+            java.util.ArrayList<String> speechTexts = state.getStringArrayList("speech_rows");
+            if (speechIds != null && speechTexts != null && speechIds.length == speechTexts.size()) {
+                for (int i=0; i<speechIds.length; i++) {
+                    ConversationRow.observe(speechIds[i]);
+                    restoredSpeechRows.add(new ConversationRow(speechIds[i], speechTexts.get(i)));
+                }
+            } else if (!savedText.isEmpty()) {
+                restoredSpeechRows.add(new ConversationRow(ConversationRow.nextId(), compactTranscript(savedText)));
+            }
+            restoredInternal = state.getInt("audio_source",0) == 1;
+            for (int i=0; i<typedMessages.size(); i++)
+                typedIds.add(ids != null && ids.length == typedMessages.size() ? ids[i] : ConversationRow.nextId());
             setSettingsOpen(state.getBoolean("settings_open", false));
             pendingField = state.getString("pending_field");
             pendingValue = state.getInt("pending_value", 0);
@@ -488,15 +503,13 @@ public class MainActivity extends Activity {
         transcriptScroll.setFillViewport(true);
         transcriptBody = new LinearLayout(this);
         transcriptBody.setOrientation(LinearLayout.VERTICAL);
-        captions = label(compactTranscript(savedText), mainFontSize, INK, false);
-        captions.setLineSpacing(dp(1), 1.0f);
-        captions.setPadding(dp(8), dp(10), dp(8), dp(10));
+        transcriptBody.setPadding(dp(8), dp(4), dp(8), dp(8));
+        captions = label("", mainFontSize, INK, false);
+        captions.setPadding(0, dp(4), 0, dp(4));
+        captions.setVisibility(View.GONE);
         transcriptBody.addView(captions, new LinearLayout.LayoutParams(-1,-2));
-        typedMessageList = new LinearLayout(this);
-        typedMessageList.setOrientation(LinearLayout.VERTICAL);
-        typedMessageList.setPadding(dp(8), 0, dp(8), dp(8));
-        transcriptBody.addView(typedMessageList, new LinearLayout.LayoutParams(-1,-2));
-        for (String message : typedMessages) addTypedBubble(message);
+        for (int i=0; i<typedMessages.size(); i++) addTypedBubble(typedMessages.get(i), typedIds.get(i));
+        syncSpeechRows(restoredSpeechRows, "");
         transcriptScroll.addView(transcriptBody, new ScrollView.LayoutParams(-1,-2));
         transcriptCard.addView(transcriptScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         createTypingBar(transcriptCard);
@@ -557,7 +570,10 @@ public class MainActivity extends Activity {
                 if (internalMode()) {
                     status.setText(HearMeText.t("พร้อมรับเสียงภายในเครื่อง"));
                     String text = InternalAudioService.getCaptionText();
-                    captions.setText(text.isEmpty() ? HearMeText.t("กดเริ่มเพื่อถอดเสียงภายในเครื่อง") : text);
+                    java.util.List<ConversationRow> rows = InternalAudioService.getConversationRows();
+                    if (rows.isEmpty() && restoredInternal && !InternalAudioService.isCaptureActive()
+                            && !restoredSpeechRows.isEmpty()) rows = restoredSpeechRows;
+                    syncSpeechRows(rows, text.isEmpty() ? HearMeText.t("กดเริ่มเพื่อถอดเสียงภายในเครื่อง") : "");
                     if (service != null && !service.isListening()) service.hideFloatingWindow();
                 } else if (service != null) {
                     service.setListener(listener);
@@ -885,7 +901,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 106)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 107)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1187,7 +1203,8 @@ public class MainActivity extends Activity {
         if (message.isEmpty()) return;
         if (typedMessages.size() >= 30) {
             typedMessages.remove(0);
-            typedMessageList.removeViewAt(0);
+            typedIds.remove(0);
+            transcriptBody.removeView(typedViews.remove(0));
         }
         String source = internalMode() ? selectedInternalSource()
                 : LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0];
@@ -1196,7 +1213,9 @@ public class MainActivity extends Activity {
         boolean translate = !source.equals(target);
         String display = translate ? message + "\n" + HearMeText.t("กำลังแปลข้อความ...") : message;
         typedMessages.add(display);
-        TextView bubble = addTypedBubble(display);
+        long id = ConversationRow.nextId();
+        typedIds.add(id);
+        TextView bubble = addTypedBubble(display, id);
         if (translate) {
             TypedTranslation job = new TypedTranslation(message, source, target, both, bubble);
             if (typedQueue.size() >= 8) updateTypedBubble(job, typedFailure(job, "คิวแปลข้อความเต็ม กรุณาส่งใหม่"));
@@ -1212,7 +1231,7 @@ public class MainActivity extends Activity {
         scrollTranscriptToEnd();
     }
 
-    private TextView addTypedBubble(String message) {
+    private TextView addTypedBubble(String message, long id) {
         TextView bubble = label(message, mainFontSize, INK, false);
         bubble.setBackground(shape(0xFFEAE1FF, 0xFFEAE1FF, 16));
         bubble.setPadding(dp(12),dp(8),dp(12),dp(8));
@@ -1221,7 +1240,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
         p.gravity = Gravity.RIGHT;
         p.topMargin = dp(6);
-        typedMessageList.addView(bubble,p);
+        typedViews.add(bubble);
+        insertConversationView(bubble, id, p);
+        captions.setVisibility(View.GONE);
         return bubble;
     }
 
@@ -1230,8 +1251,8 @@ public class MainActivity extends Activity {
     }
 
     private void updateTypedBubble(TypedTranslation job, String value) {
-        if (typedDisposed || typedMessageList == null) return;
-        int index = typedMessageList.indexOfChild(job.bubble);
+        if (typedDisposed || transcriptBody == null) return;
+        int index = typedViews.indexOf(job.bubble);
         if (index < 0 || index >= typedMessages.size()) return;
         boolean follow = nearTranscriptBottom();
         typedMessages.set(index, value);
@@ -1245,7 +1266,7 @@ public class MainActivity extends Activity {
         if (typedDisposed || activeTyped != null) return;
         TypedTranslation job;
         while ((job = typedQueue.pollFirst()) != null) {
-            if (typedMessageList.indexOfChild(job.bubble) < 0) continue;
+            if (!typedViews.contains(job.bubble)) continue;
             final TypedTranslation next = job;
             if (!com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(next.source)
                     || !com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(next.target)) {
@@ -1322,11 +1343,57 @@ public class MainActivity extends Activity {
         java.util.ArrayList<TypedTranslation> pending = new java.util.ArrayList<>(typedQueue);
         if (activeTyped != null) pending.add(activeTyped);
         for (TypedTranslation job : pending) {
-            int index = typedMessageList.indexOfChild(job.bubble);
+            int index = typedViews.indexOf(job.bubble);
             if (index >= 0 && index < snapshot.size())
                 snapshot.set(index, typedFailure(job, "การแปลถูกขัดจังหวะ กรุณาส่งใหม่"));
         }
         return snapshot;
+    }
+
+    // One ordered conversation container. Speech revisions update their existing
+    // row; a new row uses a new id. No parsing of repeated text or translations.
+    private void insertConversationView(TextView view, long id, LinearLayout.LayoutParams p) {
+        view.setTag(Long.valueOf(id));
+        int index = transcriptBody.getChildCount();
+        for (int i=1; i<transcriptBody.getChildCount(); i++) {
+            Object tag = transcriptBody.getChildAt(i).getTag();
+            if (tag instanceof Long && ((Long)tag) > id) { index=i; break; }
+        }
+        transcriptBody.addView(view,index,p);
+    }
+
+    private void syncSpeechRows(java.util.List<ConversationRow> rows, String placeholder) {
+        if (transcriptBody == null || captions == null) return;
+        boolean follow = nearTranscriptBottom();
+        boolean changed = false;
+        java.util.HashSet<Long> keep = new java.util.HashSet<>();
+        for (ConversationRow row : rows) keep.add(row.id);
+        java.util.Iterator<java.util.Map.Entry<Long,TextView>> it = speechViews.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Long,TextView> e = it.next();
+            if (!keep.contains(e.getKey())) {
+                transcriptBody.removeView(e.getValue()); it.remove(); changed=true;
+            }
+        }
+        for (ConversationRow row : rows) {
+            TextView view = speechViews.get(row.id);
+            if (view == null) {
+                view = label(row.text, mainFontSize, INK, false);
+                view.setLineSpacing(dp(1),1.0f);
+                view.setPadding(0,dp(6),dp(8),dp(6));
+                view.setTextIsSelectable(true);
+                speechViews.put(row.id,view);
+                insertConversationView(view,row.id,new LinearLayout.LayoutParams(-1,-2));
+                changed=true;
+            } else if (!row.text.contentEquals(view.getText())) {
+                view.setText(row.text); changed=true;
+            }
+        }
+        if (!placeholder.contentEquals(captions.getText())) captions.setText(placeholder);
+        int visibility = rows.isEmpty() && typedViews.isEmpty() && !placeholder.isEmpty()
+                ? View.VISIBLE : View.GONE;
+        if (captions.getVisibility() != visibility) { captions.setVisibility(visibility); changed=true; }
+        if (follow && changed) scrollTranscriptToEnd();
     }
 
     private boolean nearTranscriptBottom() {
@@ -1558,7 +1625,9 @@ public class MainActivity extends Activity {
             internalStartDeadline = 0;
             shownLanguageConfig = null;
             status.setText(HearMeText.t("พร้อมรับเสียงไมโครโฟน"));
-            captions.setText("");
+            restoredInternal = false;
+            restoredSpeechRows.clear();
+            syncSpeechRows(java.util.Collections.emptyList(), "");
         }
         if (internalActive && !internal) {
             audioSourceSpinner.setSelection(1);
@@ -1572,21 +1641,15 @@ public class MainActivity extends Activity {
             internalWasActive = true;
             String currentStatus = HearMeText.status(InternalAudioService.getCaptureStatus());
             if (!currentStatus.contentEquals(status.getText())) status.setText(currentStatus);
-            String text = InternalAudioService.getCaptionText();
-            String visible = text.isEmpty() ? HearMeText.t("กำลังรอซับจากเสียงภายในเครื่อง...") : text;
-            if (!visible.contentEquals(captions.getText())) {
-                // Follow live captions only when the reader is already near the bottom.
-                // Someone scrolling back to read must not be pulled to the latest line.
-                boolean follow = nearTranscriptBottom();
-                captions.setText(visible);
-                if (follow) scrollTranscriptToEnd();
-            }
+            restoredInternal = false;
+            restoredSpeechRows.clear();
+            syncSpeechRows(InternalAudioService.getConversationRows(),
+                    HearMeText.t("กำลังรอซับจากเสียงภายในเครื่อง..."));
         } else if (internal && (internalWasActive || (internalStartDeadline != 0 && now >= internalStartDeadline))) {
             internalWasActive = false;
             internalStartDeadline = 0;
             status.setText(HearMeText.status(InternalAudioService.getCaptureStatus()));
-            String text = InternalAudioService.getCaptionText();
-            if (!text.isEmpty()) captions.setText(text);
+            syncSpeechRows(InternalAudioService.getConversationRows(), "");
         }
         if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
@@ -1762,7 +1825,9 @@ public class MainActivity extends Activity {
         try {
             internalStartDeadline = android.os.SystemClock.elapsedRealtime() + 5000;
             status.setText(HearMeText.t("กำลังเตรียมจับเสียงภายในเครื่อง..."));
-            captions.setText(HearMeText.t("กำลังเตรียม AI ถอดเสียงภายในเครื่อง..."));
+            restoredInternal = false;
+            restoredSpeechRows.clear();
+            syncSpeechRows(java.util.Collections.emptyList(), HearMeText.t("กำลังเตรียม AI ถอดเสียงภายในเครื่อง..."));
             startForegroundService(intent);
         } catch (RuntimeException e) {
             internalStartDeadline = 0;
@@ -1793,6 +1858,23 @@ public class MainActivity extends Activity {
         outState.putString("saved_transcript", text);
         outState.putString("typing_draft", typingInput == null ? "" : typingInput.getText().toString());
         outState.putStringArrayList("typed_messages", typedSnapshot());
+        long[] ids = new long[typedIds.size()];
+        for (int i=0; i<ids.length; i++) ids[i] = typedIds.get(i);
+        outState.putLongArray("typed_ids", ids);
+        // Bound the combined snapshot size; restore the most recent speech rows.
+        java.util.ArrayList<String> speechTexts = new java.util.ArrayList<>();
+        java.util.ArrayList<Long> speechIds = new java.util.ArrayList<>();
+        int remaining = 50000;
+        for (java.util.Map.Entry<Long,TextView> e : speechViews.descendingMap().entrySet()) {
+            String value = e.getValue().getText().toString();
+            if (value.length() > remaining) break;
+            remaining -= value.length();
+            speechTexts.add(0,value); speechIds.add(0,e.getKey());
+        }
+        long[] savedIds = new long[speechIds.size()];
+        for (int i=0;i<savedIds.length;i++) savedIds[i]=speechIds.get(i);
+        outState.putLongArray("speech_ids",savedIds);
+        outState.putStringArrayList("speech_rows",speechTexts);
         outState.putBoolean("typing_bar_open", typingBar != null && typingBar.getVisibility() == View.VISIBLE);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
         outState.putBoolean("switching_to_mic", switchingToMicrophone);

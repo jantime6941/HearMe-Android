@@ -1,8 +1,8 @@
-name: Build VoxSila Step 106 Typed Translation
+name: Build VoxSila Step 107 Chat Order
 
 on:
   push:
-    branches: [step-106-typed-translation]
+    branches: [step-107-chat-order]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step106-TypedTranslation
+          name: VoxSila-Step107-ChatOrder
           path: dist/VoxSila.apk
           if-no-files-found: error

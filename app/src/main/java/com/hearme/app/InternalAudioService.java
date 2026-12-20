@@ -281,6 +281,9 @@ public class InternalAudioService extends Service {
     private final java.util.concurrent.atomic.AtomicInteger translationRecovered = new java.util.concurrent.atomic.AtomicInteger();
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
+    // Main-thread committed display rows; immutable snapshots for the activity.
+    private static volatile java.util.List<ConversationRow> conversationRows = java.util.Collections.emptyList();
+    static java.util.List<ConversationRow> getConversationRows() { return conversationRows; }
     private static InternalAudioService activeInstance; // main-thread only
     private FloatingWindowManager floatingManager;
     private Thread decodeThread;
@@ -342,6 +345,7 @@ public class InternalAudioService extends Service {
             // Main thread: clear old-language captions; config identity rejects stale results.
             s.history.clear();
             captionText = "";
+            conversationRows = java.util.Collections.emptyList();
         }
         s.resetBenchmark();
         s.aiStatus = isCapturePaused() ? "หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว"
@@ -401,6 +405,7 @@ public class InternalAudioService extends Service {
         } else {
             history.clear();
             captionText = "";
+            conversationRows = java.util.Collections.emptyList();
             sessionStartedAt = SystemClock.elapsedRealtime();
             firstCaptionMs = -1;
             resetBenchmark();
@@ -513,6 +518,10 @@ public class InternalAudioService extends Service {
             previewShownId = -1;
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
+            java.util.ArrayList<ConversationRow> rows = new java.util.ArrayList<>(conversationRows);
+            rows.add(new ConversationRow(ConversationRow.nextId(), text));
+            while (rows.size() > 100) rows.remove(0);
+            conversationRows = java.util.Collections.unmodifiableList(rows);
             captionText = android.text.TextUtils.join("\n", history);
             if (floatingManager != null) {
                 try {
@@ -1513,6 +1522,7 @@ public class InternalAudioService extends Service {
         captureActive = true;
         activeInstance = this;
         captionText = "";
+        conversationRows = java.util.Collections.emptyList();
         String source = intent.getStringExtra(EXTRA_SOURCE);
         String target = intent.getStringExtra(EXTRA_TARGET);
         if (!MainActivity.AUTO_SOURCE_ENABLED && (source == null || "auto".equals(source)))
