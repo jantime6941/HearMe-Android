@@ -1,8 +1,8 @@
-name: Build VoxSila Step 97 Play Preparation
+name: Build VoxSila Step 98 Auto Response
 
 on:
   push:
-    branches: [step-97-play-preparation]
+    branches: [step-98-auto-response]
   workflow_dispatch:
 
 jobs:
@@ -49,6 +49,15 @@ jobs:
           curl -fL --retry 3 https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx -o app/src/main/assets/whisper/base-encoder.int8.onnx
           curl -fL --retry 3 https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx -o app/src/main/assets/whisper/base-decoder.int8.onnx
           curl -fL --retry 3 https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt -o app/src/main/assets/whisper/base-tokens.txt
+
+      - name: Download lighter multilingual Whisper Base for auto mode
+        run: |
+          mkdir -p app/src/main/assets/whisper_auto
+          MODEL=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main
+          for file in base-encoder.int8.onnx base-decoder.int8.onnx base-tokens.txt; do
+            curl -fL --retry 3 "$MODEL/$file" -o "app/src/main/assets/whisper_auto/$file"
+            test -s "app/src/main/assets/whisper_auto/$file"
+          done
 
       - name: Download Thai Zipformer Model
         run: |
@@ -115,28 +124,9 @@ jobs:
           fi
           mkdir -p dist
           cp "$APK" dist/VoxSila.apk
-      - name: Build unsigned release bundle
-        run: |
-          gradle bundleRelease "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
-          test -s app/build/outputs/bundle/release/app-release.aab
-          cp app/build/outputs/bundle/release/app-release.aab dist/VoxSila-UNSIGNED.aab
-          unzip -tq dist/VoxSila-UNSIGNED.aab
-          du -h dist/VoxSila-UNSIGNED.aab
-      - name: Inspect native library alignment and bundle assets
-        shell: bash
-        run: |
-          python3 tools/check_release_bundle.py dist/VoxSila-UNSIGNED.aab | tee dist/release-checks.txt
-      - name: Upload unsigned AAB for developer inspection only
-        uses: actions/upload-artifact@v4
-        with:
-          name: VoxSila-Step97-UNSIGNED-AAB
-          path: |
-            dist/VoxSila-UNSIGNED.aab
-            dist/release-checks.txt
-          if-no-files-found: error
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step97-TestAPK
+          name: VoxSila-Step98-AutoResponse
           path: dist/VoxSila.apk
           if-no-files-found: error

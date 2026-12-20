@@ -165,13 +165,16 @@ public class WhisperEngine {
             OfflineWhisperModelConfig whisper =
                     new OfflineWhisperModelConfig();
 
-            whisper.setEncoder("whisper/base-encoder.int8.onnx");
-            whisper.setDecoder("whisper/base-decoder.int8.onnx");
+            // Step 98: use the lighter multilingual Base only in auto mode.
+            // Keep the proven Small model for manual languages and Thai verification.
+            String modelDir = "auto".equals(language) ? "whisper_auto/" : "whisper/";
+            whisper.setEncoder(modelDir + "base-encoder.int8.onnx");
+            whisper.setDecoder(modelDir + "base-decoder.int8.onnx");
             whisper.setLanguage("auto".equals(language) ? "" : language);
             whisper.setTask("transcribe");
 
             model.setWhisper(whisper);
-            model.setTokens("whisper/base-tokens.txt");
+            model.setTokens(modelDir + "base-tokens.txt");
         }
 
         // Keep Thai and manual models unchanged. Auto uses one extra worker

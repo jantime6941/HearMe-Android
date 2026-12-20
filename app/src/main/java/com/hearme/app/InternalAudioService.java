@@ -531,6 +531,7 @@ public class InternalAudioService extends Service {
         MusicGate musicGate = null;
         String engineSource = null;
         LanguageConfig failedConfig = null;
+        long autoEngineRetryAt = 0L;
         try {
             filters = new SpeechFilters(this);
             musicGate = new MusicGate(this);
@@ -619,7 +620,11 @@ public class InternalAudioService extends Service {
                     }
                     cfg = languageConfig;
                 }
-                if (failedConfig == cfg) continue;
+                if (failedConfig == cfg) {
+                    if (!"auto".equals(cfg.source)
+                            || SystemClock.elapsedRealtime() < autoEngineRetryAt) continue;
+                    failedConfig = null;
+                }
                 try {
                     if (engine == null || !cfg.source.equals(engineSource)) {
                         aiStatus = "กำลังโหลด AI ภาษาใหม่...";
@@ -728,17 +733,29 @@ public class InternalAudioService extends Service {
                             if (!isCurrent(epoch)) continue;
                             if (autoThai == null) {
                                 autoThaiUnavailable.incrementAndGet();
-                                aiStatus = "AI ไทยเฉพาะทางไม่พร้อม — ลองเลือกภาษาไทยเอง";
-                                continue; // Do not silently show the known weaker Thai result.
-                            }
-                            try {
+                                // Keep a usable Thai result instead of leaving the screen blank.
+                                // The acoustic language must already be Thai; do not guess from script.
+                                if (!hasThaiText(text)) {
+                                    aiStatus = "AI ไทยเฉพาะทางไม่พร้อม — ลองเลือกภาษาไทยเอง";
+                                    continue;
+                                }
+                                filterStatus += " | ใช้ Whisper สำรอง (ความแม่นยำอาจลดลง)";
+                            } else try {
                                 long start = SystemClock.elapsedRealtime();
-                                text = autoThai.transcribe(recognitionAudio, ASR_RATE);
+                                String thaiText = autoThai.transcribe(recognitionAudio, ASR_RATE);
                                 autoThaiDecodeMs = SystemClock.elapsedRealtime() - start;
                                 if (!isCurrent(epoch)) continue;
-                                if (!text.isEmpty()) autoThaiCount.incrementAndGet();
-                                autoThaiStatus = "Zipformer ทำงาน";
-                                filterStatus += " | ตรวจพบไทย: ใช้ Zipformer";
+                                if (!thaiText.trim().isEmpty()) {
+                                    text = thaiText;
+                                    autoThaiCount.incrementAndGet();
+                                    autoThaiStatus = "Zipformer ทำงาน";
+                                    filterStatus += " | ตรวจพบไทย: ใช้ Zipformer";
+                                } else {
+                                    autoThaiUnavailable.incrementAndGet();
+                                    autoThaiStatus = "Zipformer ไม่พบข้อความ";
+                                    if (!hasThaiText(text)) continue;
+                                    filterStatus += " | ใช้ Whisper สำรอง (ความแม่นยำอาจลดลง)";
+                                }
                             } catch (Exception | LinkageError | OutOfMemoryError error) {
                                 android.util.Log.w("VoxSilaAutoThai", "Thai specialist inference failed", error);
                                 autoThai.close();
@@ -746,8 +763,11 @@ public class InternalAudioService extends Service {
                                 autoThaiRetryAt = SystemClock.elapsedRealtime() + 30000L;
                                 autoThaiUnavailable.incrementAndGet();
                                 autoThaiStatus = "ถอดเสียงไม่สำเร็จ — เลือกไทยเอง";
-                                aiStatus = "AI ไทยเฉพาะทางไม่พร้อม — ลองเลือกภาษาไทยเอง";
-                                continue;
+                                if (!hasThaiText(text)) {
+                                    aiStatus = "AI ไทยเฉพาะทางไม่พร้อม — ลองเลือกภาษาไทยเอง";
+                                    continue;
+                                }
+                                filterStatus += " | ใช้ Whisper สำรอง (ความแม่นยำอาจลดลง)";
                             }
                         }
                     }
@@ -821,6 +841,17 @@ public class InternalAudioService extends Service {
                     android.util.Log.e("HearMeWhisper", "Language engine failed", e);
                     if (!isCurrentLanguage(epoch, cfg)) continue;
                     failedConfig = cfg;
+                    if ("auto".equals(cfg.source)) {
+                        // A transient ASR failure must not disable the entire automatic session.
+                        autoEngineRetryAt = SystemClock.elapsedRealtime() + 2000L;
+                        if (engine != null) {
+                            try { engine.close(); } catch (RuntimeException | LinkageError ignored) { }
+                            engine = null;
+                        }
+                        engineSource = null;
+                        aiStatus = "AI ตรวจภาษาไม่พร้อม — กำลังลองใหม่เมื่อมีเสียง";
+                        continue;
+                    }
                     aiStatus = "เปิด AI ภาษานี้ไม่ได้ — กรุณาเลือกภาษาอื่น";
                     main.post(() -> {
                         if (isCurrentLanguage(epoch, cfg)) Toast.makeText(this, HearMeText.status(aiStatus), Toast.LENGTH_LONG).show();
@@ -839,6 +870,15 @@ public class InternalAudioService extends Service {
             if (autoThai != null) autoThai.close();
             if (engine != null) engine.close();
         }
+    }
+
+    private static boolean hasThaiText(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= '\u0e01' && c <= '\u0e2e') return true;
+        }
+        return false;
     }
 
     private static boolean isGreetingCandidate(String text) {
