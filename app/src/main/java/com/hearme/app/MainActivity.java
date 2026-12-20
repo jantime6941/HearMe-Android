@@ -234,6 +234,10 @@ public class MainActivity extends Activity {
     private IconControl start;
     private Button keyboardButton, floatingButton;
     private String typingDraft = "";
+    private LinearLayout typingBar, typedMessageList, transcriptBody;
+    private android.widget.EditText typingInput;
+    private ScrollView transcriptScroll;
+    private final java.util.ArrayList<String> typedMessages = new java.util.ArrayList<>();
     private String savedText = "";
 
     // Compact only the displayed transcript; keep original microphone history
@@ -249,11 +253,9 @@ public class MainActivity extends Activity {
             : "") : compactTranscript(text);
         if (!internalMode() || listening) {
             if (!visible.contentEquals(captions.getText())) {
+                boolean follow = nearTranscriptBottom();
                 captions.setText(visible);
-                if (listening && captions.getParent() instanceof ScrollView) {
-                    ScrollView scroll = (ScrollView) captions.getParent();
-                    scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-                }
+                if (listening && follow) scrollTranscriptToEnd();
             }
             status.setText(HearMeText.status(message));
         }
@@ -287,6 +289,8 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         HearMeText.initLanguage(this);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         // Native views, no external UI libraries or image assets.
         getWindow().setStatusBarColor(0xFFF0E9FF);
         getWindow().setNavigationBarColor(0xFFE4EEFF);
@@ -399,6 +403,10 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) {
                 mainFontSize = progress + 14;
                 if (captions != null) captions.setTextSize(mainFontSize);
+                if (typedMessageList != null) for (int i=0; i<typedMessageList.getChildCount(); i++) {
+                    View child = typedMessageList.getChildAt(i);
+                    if (child instanceof TextView) ((TextView) child).setTextSize(mainFontSize);
+                }
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -433,6 +441,9 @@ public class MainActivity extends Activity {
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
             displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
+            typingDraft = state.getString("typing_draft", "");
+            java.util.ArrayList<String> restoredTyped = state.getStringArrayList("typed_messages");
+            if (restoredTyped != null) typedMessages.addAll(restoredTyped);
             setSettingsOpen(state.getBoolean("settings_open", false));
             pendingField = state.getString("pending_field");
             pendingValue = state.getInt("pending_value", 0);
@@ -459,13 +470,23 @@ public class MainActivity extends Activity {
         TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
         transcriptHeader.addView(transcriptHeading, new LinearLayout.LayoutParams(0,-2,1f));
         transcriptCard.addView(transcriptHeader, fullRow(0));
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setFillViewport(true);
+        transcriptScroll = new ScrollView(this);
+        transcriptScroll.setFillViewport(true);
+        transcriptBody = new LinearLayout(this);
+        transcriptBody.setOrientation(LinearLayout.VERTICAL);
         captions = label(compactTranscript(savedText), mainFontSize, INK, false);
         captions.setLineSpacing(dp(1), 1.0f);
         captions.setPadding(dp(8), dp(10), dp(8), dp(10));
-        scrollView.addView(captions, new ScrollView.LayoutParams(-1, -2));
-        transcriptCard.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        transcriptBody.addView(captions, new LinearLayout.LayoutParams(-1,-2));
+        typedMessageList = new LinearLayout(this);
+        typedMessageList.setOrientation(LinearLayout.VERTICAL);
+        typedMessageList.setPadding(dp(8), 0, dp(8), dp(8));
+        transcriptBody.addView(typedMessageList, new LinearLayout.LayoutParams(-1,-2));
+        for (String message : typedMessages) addTypedBubble(message);
+        transcriptScroll.addView(transcriptBody, new ScrollView.LayoutParams(-1,-2));
+        transcriptCard.addView(transcriptScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        createTypingBar(transcriptCard);
+        if (state != null && state.getBoolean("typing_bar_open", false)) typingBar.setVisibility(View.VISIBLE);
 
         // Three icon-only controls, with accessible names and existing click handlers.
         LinearLayout buttonRow = new LinearLayout(this);
@@ -506,7 +527,7 @@ public class MainActivity extends Activity {
                 refreshButtons();
             } else startListening();
         });
-        keyboardButton.setOnClickListener(v -> showTypingDialog());
+        keyboardButton.setOnClickListener(v -> toggleTypingBar());
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
                 if (parent.getSelectedItemPosition() != position) return;
@@ -850,7 +871,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 104)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 105)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1084,52 +1105,106 @@ public class MainActivity extends Activity {
         parent.addView(row, fullRow(0));
     }
 
-    // Typed communication stays separate from live captions and never changes capture state.
-    private void showTypingDialog() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(20), dp(8), dp(20), dp(8));
-        android.widget.EditText input = new android.widget.EditText(this);
-        input.setTextColor(INK);
-        input.setTextSize(22);
-        input.setGravity(Gravity.TOP | Gravity.START);
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        input.setMinLines(3);
-        input.setMaxLines(6);
-        input.setHint(HearMeText.t("พิมพ์ข้อความ"));
-        input.setText(typingDraft);
-        input.setSelection(input.length());
-        body.addView(input, new LinearLayout.LayoutParams(-1,-2));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(HearMeText.t("แป้นพิมพ์"))
-                .setView(body)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(HearMeText.t("แสดงข้อความ"), null)
-                .create();
-        dialog.setOnDismissListener(d -> typingDraft = input.getText().toString());
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                if (text.isEmpty()) { input.setError(HearMeText.t("พิมพ์ข้อความ")); return; }
-                typingDraft = input.getText().toString();
-                dialog.dismiss();
-                ScrollView scroll = new ScrollView(this);
-                TextView message = label(text, 32, INK, true);
-                message.setPadding(dp(24), dp(20), dp(24), dp(20));
-                message.setTextIsSelectable(true);
-                scroll.addView(message);
-                new AlertDialog.Builder(this)
-                        .setView(scroll)
-                        .setPositiveButton(android.R.string.ok, null)
-                        .setNeutralButton(HearMeText.t("แก้ไขข้อความ"), (a,b) -> showTypingDialog())
-                        .show();
+    // The typed messages are a separate, bounded UI history in the same caption card.
+    // Never write user-entered text into recognition or translation service state.
+    private void createTypingBar(LinearLayout parent) {
+        typingBar = new LinearLayout(this);
+        typingBar.setOrientation(LinearLayout.HORIZONTAL);
+        typingBar.setGravity(Gravity.CENTER_VERTICAL);
+        typingBar.setPadding(dp(8), dp(4), dp(4), dp(4));
+        typingBar.setBackground(shape(0xFFF8F5FF, 0xFFD5C9FA, 24));
+        typingBar.setVisibility(View.GONE);
+        typingInput = new android.widget.EditText(this);
+        typingInput.setHint(HearMeText.t("พิมพ์ข้อความ"));
+        typingInput.setText(typingDraft);
+        typingInput.setTextColor(INK);
+        typingInput.setHintTextColor(0xFF776C95);
+        typingInput.setTextSize(17);
+        typingInput.setBackground(null);
+        typingInput.setPadding(dp(8), dp(8), dp(8), dp(8));
+        typingInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        typingInput.setMinLines(1);
+        typingInput.setMaxLines(3);
+        typingInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1000)});
+        typingBar.addView(typingInput, new LinearLayout.LayoutParams(0,-2,1f));
+        Button send = new Button(this);
+        send.setText("➤");
+        send.setTextColor(Color.WHITE);
+        send.setTextSize(21);
+        send.setAllCaps(false);
+        send.setPadding(0,0,0,0);
+        send.setMinWidth(0); send.setMinimumWidth(0);
+        send.setMinHeight(0); send.setMinimumHeight(0);
+        send.setContentDescription(HearMeText.t("ส่ง"));
+        send.setTooltipText(HearMeText.t("ส่ง"));
+        send.setBackgroundTintList(null);
+        send.setBackground(shape(PURPLE, PURPLE, 24));
+        send.setOnClickListener(v -> sendTypedMessage());
+        typingBar.addView(send, new LinearLayout.LayoutParams(dp(48),dp(48)));
+        parent.addView(typingBar, fullRow(4));
+    }
+
+    private void toggleTypingBar() {
+        if (typingBar == null) return;
+        boolean show = typingBar.getVisibility() != View.VISIBLE;
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+        if (show) {
+            setSettingsOpen(false);
+            typingBar.setVisibility(View.VISIBLE);
+            typingInput.requestFocus();
+            typingInput.setSelection(typingInput.length());
+            typingInput.post(() -> {
+                if (imm != null && typingBar.getVisibility() == View.VISIBLE)
+                    imm.showSoftInput(typingInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
             });
-        });
-        input.requestFocus();
-        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        dialog.show();
+            scrollTranscriptToEnd();
+        } else {
+            if (imm != null) imm.hideSoftInputFromWindow(typingInput.getWindowToken(),0);
+            typingInput.clearFocus();
+            typingBar.setVisibility(View.GONE);
+        }
+    }
+
+    private void sendTypedMessage() {
+        String message = typingInput.getText().toString().trim();
+        if (message.isEmpty()) return;
+        if (typedMessages.size() >= 30) {
+            typedMessages.remove(0);
+            typedMessageList.removeViewAt(0);
+        }
+        typedMessages.add(message);
+        addTypedBubble(message);
+        typingInput.setText("");
+        typingDraft = "";
+        typingInput.requestFocus();
+        // Keep the composer and keyboard open for the next message.
+        scrollTranscriptToEnd();
+    }
+
+    private void addTypedBubble(String message) {
+        TextView bubble = label(message, mainFontSize, INK, false);
+        bubble.setBackground(shape(0xFFEAE1FF, 0xFFEAE1FF, 16));
+        bubble.setPadding(dp(12),dp(8),dp(12),dp(8));
+        bubble.setMaxWidth(Math.max(dp(100), getResources().getDisplayMetrics().widthPixels - dp(100)));
+        bubble.setTextIsSelectable(true);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
+        p.gravity = Gravity.RIGHT;
+        p.topMargin = dp(6);
+        typedMessageList.addView(bubble,p);
+    }
+
+    private boolean nearTranscriptBottom() {
+        return transcriptScroll != null && transcriptBody != null &&
+                transcriptBody.getHeight() - transcriptScroll.getHeight() - transcriptScroll.getScrollY() <= dp(48);
+    }
+
+    private void scrollTranscriptToEnd() {
+        if (transcriptScroll != null && transcriptBody != null)
+            transcriptScroll.post(() -> transcriptScroll.scrollTo(0,
+                    Math.max(0, transcriptBody.getHeight() - transcriptScroll.getHeight())));
     }
 
     private void addControl(LinearLayout row, Button button, int size) {
@@ -1369,12 +1444,9 @@ public class MainActivity extends Activity {
             if (!visible.contentEquals(captions.getText())) {
                 // Follow live captions only when the reader is already near the bottom.
                 // Someone scrolling back to read must not be pulled to the latest line.
-                ScrollView scroll = captions.getParent() instanceof ScrollView
-                        ? (ScrollView) captions.getParent() : null;
-                boolean follow = scroll != null &&
-                        captions.getBottom() - scroll.getHeight() - scroll.getScrollY() <= dp(48);
+                boolean follow = nearTranscriptBottom();
                 captions.setText(visible);
-                if (follow) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                if (follow) scrollTranscriptToEnd();
             }
         } else if (internal && (internalWasActive || (internalStartDeadline != 0 && now >= internalStartDeadline))) {
             internalWasActive = false;
@@ -1586,6 +1658,9 @@ public class MainActivity extends Activity {
         // Limit the saved UI snapshot to avoid oversized Android state transactions.
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
+        outState.putString("typing_draft", typingInput == null ? "" : typingInput.getText().toString());
+        outState.putStringArrayList("typed_messages", new java.util.ArrayList<>(typedMessages));
+        outState.putBoolean("typing_bar_open", typingBar != null && typingBar.getVisibility() == View.VISIBLE);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
         outState.putBoolean("switching_to_mic", switchingToMicrophone);
         outState.putBoolean("internal_pending", internalRequestPending);
@@ -1661,6 +1736,7 @@ final class HearMeText {
         put("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Tap Start and grant the required permissions.", "開始を押し、必要な権限を許可します。", "시작을 누르고 필요한 권한을 허용하세요.", "点击开始并授予所需权限。");
         putExtra("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Nhấn Bắt đầu và cấp quyền cần thiết.", "Ketuk Mulai dan berikan izin yang diperlukan.", "Tekan Mula dan berikan kebenaran yang diperlukan.", "Pulsa Iniciar y concede los permisos necesarios.", "Appuyez sur Démarrer et accordez les autorisations nécessaires.", "Starten antippen und erforderliche Berechtigungen erteilen.", "Toque em Iniciar e conceda as permissões necessárias.", "Нажмите «Начать» и предоставьте необходимые разрешения.", "Tocca Avvia e concedi le autorizzazioni necessarie.", "Başlat’a dokunun ve gerekli izinleri verin.", "Tik op Start en geef de vereiste machtigingen.", "Dotknij Rozpocznij i przyznaj wymagane uprawnienia.", "Натисніть Почати та надайте необхідні дозволи.", "اضغط بدء وامنح الأذونات المطلوبة.", "शुरू करें पर टैप करें और आवश्यक अनुमतियाँ दें।", "শুরু করুন চাপুন এবং প্রয়োজনীয় অনুমতি দিন।", "I-tap ang Simulan at ibigay ang mga kinakailangang pahintulot.", "Tryck på Starta och ge nödvändiga behörigheter.", "தொடங்கு என்பதைத் தட்டி தேவையான அனுமதிகளை வழங்கவும்.", "شروع کریں پر ٹیپ کریں اور ضروری اجازتیں دیں۔");
         put("แป้นพิมพ์", "Keyboard", "キーボード", "키보드", "键盘");
+        put("ส่ง", "Send", "送信", "보내기", "发送");
         put("พิมพ์ข้อความ", "Type a message", "メッセージを入力", "메시지 입력", "输入消息");
         put("แสดงข้อความ", "Show message", "メッセージを表示", "메시지 표시", "显示消息");
         put("แก้ไขข้อความ", "Edit message", "メッセージを編集", "메시지 수정", "编辑消息");
