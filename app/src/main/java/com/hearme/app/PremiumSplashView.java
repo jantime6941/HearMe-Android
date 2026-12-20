@@ -11,7 +11,7 @@ import android.graphics.RectF;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
-/** The original launcher art and the approved purple script wordmark, animated independently. */
+/** The approved high-resolution V emblem and purple wordmark, animated independently. */
 final class PremiumSplashView extends View {
     private final Bitmap logo;
     private final Bitmap wordmark;
@@ -21,29 +21,9 @@ final class PremiumSplashView extends View {
 
     PremiumSplashView(Context context) {
         super(context);
-        logo = cleanLogo(BitmapFactory.decodeResource(getResources(), R.drawable.voxsila_launcher_source));
+        logo = BitmapFactory.decodeResource(getResources(), R.drawable.voxsila_splash_hd);
         wordmark = BitmapFactory.decodeResource(getResources(), R.drawable.voxsila_premium_wordmark);
         setContentDescription("VoxSila");
-    }
-
-    // Keep the original colored V, waveform and chat bubble. Only normalize
-    // the white launcher tile to the white splash and remove the tiny corner artifact.
-    private static Bitmap cleanLogo(Bitmap original) {
-        if (original == null) return null;
-        Bitmap copy = original.copy(Bitmap.Config.ARGB_8888, true);
-        if (copy == null) return original;
-        int w = copy.getWidth(), h = copy.getHeight();
-        int[] p = new int[w*h];
-        copy.getPixels(p, 0, w, 0, 0, w, h);
-        for (int y=0; y<h; y++) for (int x=0; x<w; x++) {
-            int i=y*w+x, c=p[i];
-            int r=Color.red(c), g=Color.green(c), b=Color.blue(c);
-            int min=Math.min(r,Math.min(g,b)), max=Math.max(r,Math.max(g,b));
-            if ((min>232 && max-min<15) || (x<w*0.16f && y<h*0.16f))
-                p[i]=Color.WHITE;
-        }
-        copy.setPixels(p,0,w,0,0,w,h);
-        return copy;
     }
 
     @Override protected void onAttachedToWindow() {
@@ -74,7 +54,7 @@ final class PremiumSplashView extends View {
         float logoW=titleW*.72f;
         float titleH=titleW*wordmark.getHeight()/wordmark.getWidth();
         float logoH=logoW*logo.getHeight()/logo.getWidth();
-        float gap=-logoW*.035f;
+        float gap=logoW*.035f;
         float top=(h-logoH-titleH-gap)/2f;
         float logoP=ease(progress/.60f);
         float titleP=ease((progress-.18f)/.62f);

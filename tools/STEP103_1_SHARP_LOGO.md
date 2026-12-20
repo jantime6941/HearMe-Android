@@ -1,0 +1,2 @@
+# Step 103.1
+Use the approved sharper V emblem extracted from the user-approved splash artwork. 512 × 497 pixel WebP instead of the previous 176 × 176 launcher source; crop the launcher tile and clean background before encoding. Verify the exact binary blob SHA. Preserve launcher icon, wordmark, animation timing, manual language selection, AI and translation. Slight positive spacing to avoid overlap now that logo margins are cropped. Test on a real phone for clarity and visible edges.
