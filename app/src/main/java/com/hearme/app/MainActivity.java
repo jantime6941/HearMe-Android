@@ -231,7 +231,9 @@ public class MainActivity extends Activity {
     private int safeIndex(int index) {
         return index >= 0 && index < LANGUAGES.length ? index : 0;
     }
-    private Button start, stop, floatingButton;
+    private IconControl start;
+    private Button keyboardButton, floatingButton;
+    private String typingDraft = "";
     private String savedText = "";
 
     // Compact only the displayed transcript; keep original microphone history
@@ -484,33 +486,27 @@ public class MainActivity extends Activity {
         styleIconControl(floatingButton, HearMeText.t("เปิดซับหน้าจอลอย"), side, 0);
         start = new IconControl(this, 1);
         styleIconControl(start, HearMeText.t("▶  เริ่ม"), center, 1);
-        stop = new IconControl(this, 2);
-        styleIconControl(stop, HearMeText.t("■  หยุด"), side, 2);
+        keyboardButton = new IconControl(this, 2);
+        styleIconControl(keyboardButton, HearMeText.t("แป้นพิมพ์"), side, 2);
         addControl(buttonRow, floatingButton, side);
         addControl(buttonRow, start, center);
-        addControl(buttonRow, stop, side);
+        addControl(buttonRow, keyboardButton, side);
         start.setOnClickListener(v -> {
             setSettingsOpen(false);
             if (internalMode()) {
                 if (InternalAudioService.isCaptureActive()) {
-                    if (InternalAudioService.isCapturePaused()
-                            && !InternalAudioService.resumeCapture()) {
-                        status.setText(HearMeText.t("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่"));
-                    }
+                    boolean ok = InternalAudioService.isCapturePaused()
+                            ? InternalAudioService.resumeCapture()
+                            : InternalAudioService.pauseCapture();
+                    if (!ok) status.setText(HearMeText.t("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่"));
                     refreshButtons();
                 } else requestInternalAudio();
+            } else if (service != null && service.isListening()) {
+                service.stopListening();
+                refreshButtons();
             } else startListening();
         });
-        stop.setOnClickListener(v -> {
-            if (internalMode()) {
-                if (InternalAudioService.isCaptureActive()) {
-                    if (!InternalAudioService.pauseCapture()) {
-                        status.setText(HearMeText.t("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่"));
-                    }
-                    refreshButtons();
-                }
-            } else if (service != null) service.stopListening();
-        });
+        keyboardButton.setOnClickListener(v -> showTypingDialog());
         audioSourceSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
                 if (parent.getSelectedItemPosition() != position) return;
@@ -854,7 +850,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 103.3)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 104)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1088,6 +1084,54 @@ public class MainActivity extends Activity {
         parent.addView(row, fullRow(0));
     }
 
+    // Typed communication stays separate from live captions and never changes capture state.
+    private void showTypingDialog() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(8), dp(20), dp(8));
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setTextColor(INK);
+        input.setTextSize(22);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        input.setHint(HearMeText.t("พิมพ์ข้อความ"));
+        input.setText(typingDraft);
+        input.setSelection(input.length());
+        body.addView(input, new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(HearMeText.t("แป้นพิมพ์"))
+                .setView(body)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(HearMeText.t("แสดงข้อความ"), null)
+                .create();
+        dialog.setOnDismissListener(d -> typingDraft = input.getText().toString());
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String text = input.getText().toString().trim();
+                if (text.isEmpty()) { input.setError(HearMeText.t("พิมพ์ข้อความ")); return; }
+                typingDraft = input.getText().toString();
+                dialog.dismiss();
+                ScrollView scroll = new ScrollView(this);
+                TextView message = label(text, 32, INK, true);
+                message.setPadding(dp(24), dp(20), dp(24), dp(20));
+                message.setTextIsSelectable(true);
+                scroll.addView(message);
+                new AlertDialog.Builder(this)
+                        .setView(scroll)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .setNeutralButton(HearMeText.t("แก้ไขข้อความ"), (a,b) -> showTypingDialog())
+                        .show();
+            });
+        });
+        input.requestFocus();
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
+    }
+
     private void addControl(LinearLayout row, Button button, int size) {
         android.widget.FrameLayout slot = new android.widget.FrameLayout(this);
         row.addView(slot, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1129,7 +1173,16 @@ public class MainActivity extends Activity {
     private final class IconControl extends Button {
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int kind;
+        private boolean stopGlyph;
         IconControl(Context context, int kind) { super(context); this.kind = kind; }
+        void setStopGlyph(boolean value) {
+            if (stopGlyph == value) return;
+            stopGlyph = value;
+            String description = HearMeText.t(value ? "■  หยุด" : "▶  เริ่ม");
+            setContentDescription(description);
+            setTooltipText(description);
+            invalidate();
+        }
         @Override protected void onDraw(Canvas c) {
             super.onDraw(c);
             float side = Math.min(getWidth(), getHeight());
@@ -1140,11 +1193,22 @@ public class MainActivity extends Activity {
             ink.setColor(isEnabled() ? Color.WHITE : 0xFF8582A7);
             ink.setStyle(Paint.Style.FILL);
             if (kind == 1) {
-                Path p = new Path();
-                p.moveTo(39,29); p.lineTo(72,50); p.lineTo(39,71); p.close();
-                c.drawPath(p,ink);
+                if (stopGlyph) c.drawRoundRect(new RectF(34,34,66,66),5,5,ink);
+                else {
+                    Path p = new Path();
+                    p.moveTo(39,29); p.lineTo(72,50); p.lineTo(39,71); p.close();
+                    c.drawPath(p,ink);
+                }
             } else if (kind == 2) {
-                c.drawRoundRect(new RectF(34,34,66,66),5,5,ink);
+                ink.setStyle(Paint.Style.STROKE);
+                ink.setStrokeWidth(4);
+                c.drawRoundRect(new RectF(19,28,81,72),7,7,ink);
+                ink.setStyle(Paint.Style.FILL);
+                for (int row=0; row<2; row++) for (int col=0; col<5; col++) {
+                    float x=27+col*10, y=36+row*10;
+                    c.drawRoundRect(new RectF(x,y,x+6,y+6),1,1,ink);
+                }
+                c.drawRoundRect(new RectF(36,58,64,64),2,2,ink);
             } else {
                 ink.setStyle(Paint.Style.STROKE);
                 ink.setStrokeWidth(4.5f);
@@ -1272,8 +1336,8 @@ public class MainActivity extends Activity {
         if (switchingToMicrophone) {
             if (internalActive) {
                 status.setText(HearMeText.t("กำลังเปลี่ยนเป็นไมโครโฟน..."));
+                start.setStopGlyph(false);
                 start.setEnabled(false);
-                stop.setEnabled(false);
                 floatingButton.setEnabled(false);
                 audioSourceSpinner.setEnabled(false);
                 languageSpinner.setEnabled(false);
@@ -1329,8 +1393,9 @@ public class MainActivity extends Activity {
                 WhisperEngine.discardThaiPreload();
             }
         }
-        start.setEnabled(idle || (internal && paused));
-        stop.setEnabled(internal ? (internalActive && !paused) : connected && listening);
+        boolean canStop = internal ? (internalActive && !paused) : connected && listening;
+        start.setStopGlyph(canStop);
+        start.setEnabled(canStop || idle || (internal && paused));
         audioSourceSpinner.setEnabled(idle || paused);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
         boolean liveLanguage = internalActive && InternalAudioService.getLanguageConfig() != null;
@@ -1595,6 +1660,10 @@ final class HearMeText {
         putExtra("เลือกภาษาเสียงและภาษาซับในการตั้งค่า", "Chọn ngôn ngữ nói và phụ đề trong Cài đặt.", "Pilih bahasa lisan dan takarir di Pengaturan.", "Pilih bahasa pertuturan dan sari kata dalam Tetapan.", "Elige el idioma hablado y de subtítulos en Ajustes.", "Choisissez les langues parlée et des sous-titres dans les paramètres.", "Gesprochene Sprache und Untertitelsprache in den Einstellungen wählen.", "Escolha os idiomas da fala e das legendas nas configurações.", "Выберите язык речи и субтитров в настройках.", "Scegli la lingua parlata e quella dei sottotitoli nelle impostazioni.", "Ayarlardan konuşma ve altyazı dillerini seçin.", "Kies de gesproken taal en ondertitelingstaal in Instellingen.", "Wybierz język mowy i napisów w ustawieniach.", "Виберіть мови мовлення та субтитрів у налаштуваннях.", "اختر لغة الكلام والترجمة النصية في الإعدادات.", "सेटिंग्स में बोली और उपशीर्षक की भाषाएँ चुनें।", "সেটিংসে কথা ও সাবটাইটেলের ভাষা বেছে নিন।", "Piliin ang wika ng pagsasalita at subtitle sa mga setting.", "Välj tal- och undertextspråk i inställningarna.", "அமைப்புகளில் பேச்சு மற்றும் வசன மொழிகளைத் தேர்வுசெய்யவும்.", "ترتیبات میں بولی اور سب ٹائٹل کی زبانیں منتخب کریں۔");
         put("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Tap Start and grant the required permissions.", "開始を押し、必要な権限を許可します。", "시작을 누르고 필요한 권한을 허용하세요.", "点击开始并授予所需权限。");
         putExtra("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Nhấn Bắt đầu và cấp quyền cần thiết.", "Ketuk Mulai dan berikan izin yang diperlukan.", "Tekan Mula dan berikan kebenaran yang diperlukan.", "Pulsa Iniciar y concede los permisos necesarios.", "Appuyez sur Démarrer et accordez les autorisations nécessaires.", "Starten antippen und erforderliche Berechtigungen erteilen.", "Toque em Iniciar e conceda as permissões necessárias.", "Нажмите «Начать» и предоставьте необходимые разрешения.", "Tocca Avvia e concedi le autorizzazioni necessarie.", "Başlat’a dokunun ve gerekli izinleri verin.", "Tik op Start en geef de vereiste machtigingen.", "Dotknij Rozpocznij i przyznaj wymagane uprawnienia.", "Натисніть Почати та надайте необхідні дозволи.", "اضغط بدء وامنح الأذونات المطلوبة.", "शुरू करें पर टैप करें और आवश्यक अनुमतियाँ दें।", "শুরু করুন চাপুন এবং প্রয়োজনীয় অনুমতি দিন।", "I-tap ang Simulan at ibigay ang mga kinakailangang pahintulot.", "Tryck på Starta och ge nödvändiga behörigheter.", "தொடங்கு என்பதைத் தட்டி தேவையான அனுமதிகளை வழங்கவும்.", "شروع کریں پر ٹیپ کریں اور ضروری اجازتیں دیں۔");
+        put("แป้นพิมพ์", "Keyboard", "キーボード", "키보드", "键盘");
+        put("พิมพ์ข้อความ", "Type a message", "メッセージを入力", "메시지 입력", "输入消息");
+        put("แสดงข้อความ", "Show message", "メッセージを表示", "메시지 표시", "显示消息");
+        put("แก้ไขข้อความ", "Edit message", "メッセージを編集", "메시지 수정", "编辑消息");
         put("กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย", "Tap Stop to stop listening, or open floating captions while listening.", "停止で聞き取りを停止、または聞き取り中にフローティング字幕を開きます。", "중지로 듣기를 멈추거나 듣는 중에 플로팅 자막을 여세요.", "点击停止结束监听，或在监听时打开悬浮字幕。");
         putExtra("กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย", "Nhấn Dừng để ngừng nghe hoặc mở phụ đề nổi khi đang nghe.", "Ketuk Berhenti untuk berhenti mendengarkan, atau buka takarir mengambang saat mendengarkan.", "Tekan Henti untuk berhenti mendengar atau buka sari kata terapung semasa mendengar.", "Pulsa Detener para dejar de escuchar o abre subtítulos flotantes mientras escuchas.", "Appuyez sur Arrêter pour cesser l’écoute ou ouvrez les sous-titres flottants pendant l’écoute.", "Stoppen beendet das Zuhören; schwebende Untertitel können während des Zuhörens geöffnet werden.", "Toque em Parar para interromper a escuta ou abra legendas flutuantes durante a escuta.", "Нажмите «Остановить» или откройте плавающие субтитры во время прослушивания.", "Tocca Ferma per interrompere l’ascolto oppure apri i sottotitoli mobili durante l’ascolto.", "Dinlemeyi durdurmak için Durdur’a dokunun veya dinlerken yüzen altyazıları açın.", "Tik op Stop om te stoppen met luisteren of open zwevende ondertitels tijdens het luisteren.", "Dotknij Zatrzymaj, aby zakończyć słuchanie, lub otwórz pływające napisy podczas słuchania.", "Натисніть Зупинити або відкрийте плаваючі субтитри під час прослуховування.", "اضغط إيقاف لإيقاف الاستماع أو افتح الترجمة العائمة أثناء الاستماع.", "सुनना बंद करने के लिए रोकें दबाएँ, या सुनते समय फ़्लोटिंग कैप्शन खोलें।", "শোনা থামাতে থামান চাপুন বা শোনার সময় ভাসমান ক্যাপশন খুলুন।", "I-tap ang Ihinto upang tumigil sa pakikinig, o buksan ang lumulutang na caption habang nakikinig.", "Tryck på Stoppa för att sluta lyssna eller öppna flytande undertexter medan du lyssnar.", "கேட்பதை நிறுத்த நிறுத்து என்பதைத் தட்டவும் அல்லது கேட்கும்போது மிதக்கும் வசனங்களைத் திறக்கவும்.", "سننا بند کرنے کے لیے روکیں دبائیں یا سنتے وقت تیرتے کیپشن کھولیں۔");
         put("เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง", "Device audio works only with apps that allow audio capture.", "端末音声は音声キャプチャを許可するアプリのみ対応します。", "기기 오디오는 오디오 캡처를 허용하는 앱에서만 작동합니다.", "设备音频仅适用于允许音频捕获的应用。");

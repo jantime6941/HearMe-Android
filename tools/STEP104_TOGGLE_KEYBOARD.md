@@ -1,0 +1,2 @@
+# Step 104
+Android only. Central icon switches between play and stop using existing service state and handlers. Internal stop pauses existing capture, resume retains permission behavior; microphone uses existing stop. Right button draws a keyboard glyph, opens editable message dialog and optional large-text display for face-to-face communication. Draft in activity memory only; no TTS or translation and no changes to caption history or capture. Test both sources, permissions, pause/resume, keyboard while capturing, and rotation.
