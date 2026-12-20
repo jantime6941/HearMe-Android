@@ -1,8 +1,8 @@
-name: Build VoxSila Step 102 Help Settings
+name: Build VoxSila Step 103 Premium Splash
 
 on:
   push:
-    branches: [step-102-help-settings]
+    branches: [step-103-premium-splash]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step102-HelpSettings
+          name: VoxSila-Step103-PremiumSplash
           path: dist/VoxSila.apk
           if-no-files-found: error

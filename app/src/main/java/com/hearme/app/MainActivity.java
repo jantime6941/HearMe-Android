@@ -53,6 +53,11 @@ public class MainActivity extends Activity {
     private ScrollView optionsScroll;
     private static final String PREF_DEVELOPER = "developer_diagnostics_enabled";
     private Button settingsButton;
+    private android.widget.FrameLayout splashLayer;
+    private boolean guideDeferred;
+    private int versionTaps;
+    private long lastVersionTap;
+    private final Runnable finishSplashTask = this::finishPremiumSplash;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
     private String pendingField;
@@ -376,9 +381,8 @@ public class MainActivity extends Activity {
         });
         addDivider(options);
         addHelpRow(options, "วิธีใช้งาน", this::showUsageGuide);
-        addHelpRow(options, "แจ้งปัญหา", this::showIssueReport);
-        addHelpRow(options, "นโยบายความเป็นส่วนตัว", this::showPrivacyNotice);
-        addHelpRow(options, "เกี่ยวกับ VoxSila", this::showAbout);
+        // Keep support/privacy/about implementations for the release checklist,
+        // but remove their standalone rows from the test UI.
         setSettingsOpen(false);
         settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
@@ -514,12 +518,39 @@ public class MainActivity extends Activity {
         // Internal audio always publishes the selected target language.
         floatingButton.setOnClickListener(v -> showFloatingWindow());
 
-        setContentView(layout);
+        TextView version = label(packageVersion(), 11, 0xFF635B81, false);
+        version.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        version.setMinHeight(dp(28));
+        version.setContentDescription(helpText("เวอร์ชัน ", "Version ") + packageVersion());
+        version.setOnClickListener(v -> onVersionTap());
+        version.setOnLongClickListener(v -> {
+            if (!developerEnabled()) return false;
+            new AlertDialog.Builder(this)
+                    .setTitle(HearMeText.t("ปิดโหมดนักพัฒนา"))
+                    .setNegativeButton(HearMeText.t("ยกเลิก"), null)
+                    .setPositiveButton(android.R.string.ok, (d,w) ->
+                            getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean(PREF_DEVELOPER, false).apply())
+                    .show();
+            return true;
+        });
+        layout.addView(version, fullRow(0));
+
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(layout, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        boolean freshLauncher = state == null && getIntent() != null
+                && Intent.ACTION_MAIN.equals(getIntent().getAction())
+                && getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)
+                && !InternalAudioService.isCaptureActive();
+        if (freshLauncher && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            guideDeferred = true;
+            showPremiumSplash(root, layout);
+        }
         if (state == null) readSettingIntent(getIntent());
         refreshButtons();
         bound = bindService(new Intent(this, FloatingService.class), connection, Context.BIND_AUTO_CREATE);
         if (!bound) showStatusMessage(HearMeText.t("เชื่อมต่อระบบรับเสียงไม่ได้"));
-        showFirstLaunch();
+        if (!guideDeferred) showFirstLaunch();
     }
 
     private android.widget.AdapterView.OnItemSelectedListener languageListener(String field) {
@@ -791,12 +822,65 @@ public class MainActivity extends Activity {
         parent.addView(row, fullRow(4));
     }
 
-    private String appVersionLabel() {
+    private String packageVersion() {
         try {
             String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return (name == null ? "" : name) + " (Step 102)";
+            return name == null ? "" : "v" + name;
         } catch (PackageManager.NameNotFoundException e) {
-            return "Step 102";
+            return "";
+        }
+    }
+
+    private String appVersionLabel() { return packageVersion() + " (Step 103)"; }
+
+    private void onVersionTap() {
+        if (developerEnabled()) { showDiagnostics(); return; }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastVersionTap > 3000L) versionTaps = 0;
+        lastVersionTap = now;
+        if (++versionTaps >= 7) {
+            versionTaps = 0;
+            getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean(PREF_DEVELOPER, true).apply();
+            Toast.makeText(this, helpText("เปิดโหมดนักพัฒนาแล้ว", "Developer mode enabled"), Toast.LENGTH_SHORT).show();
+            showDiagnostics();
+        }
+    }
+
+    private void showPremiumSplash(android.widget.FrameLayout root, View content) {
+        splashLayer = new android.widget.FrameLayout(this);
+        splashLayer.setBackgroundColor(Color.WHITE);
+        splashLayer.setClickable(true);
+        splashLayer.setFocusable(true);
+        content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        splashLayer.addView(new PremiumSplashView(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
+        TextView version = label(packageVersion(), 12, 0xFF480C78, false);
+        version.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+        android.widget.FrameLayout.LayoutParams vp = new android.widget.FrameLayout.LayoutParams(
+                -2, -2, Gravity.BOTTOM | Gravity.RIGHT);
+        vp.rightMargin = dp(12);
+        vp.bottomMargin = dp(10);
+        splashLayer.addView(version, vp);
+        root.addView(splashLayer, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        getWindow().setStatusBarColor(Color.WHITE);
+        getWindow().setNavigationBarColor(Color.WHITE);
+        uiHandler.postDelayed(finishSplashTask, 1550L);
+    }
+
+    private void finishPremiumSplash() {
+        if (splashLayer != null) {
+            android.widget.FrameLayout root = (android.widget.FrameLayout) splashLayer.getParent();
+            if (root != null) {
+                root.removeView(splashLayer);
+                if (root.getChildCount() > 0)
+                    root.getChildAt(0).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            }
+            splashLayer = null;
+            getWindow().setStatusBarColor(0xFFF0E9FF);
+            getWindow().setNavigationBarColor(0xFFE4EEFF);
+        }
+        if (guideDeferred && activityVisible && !isFinishing() && !isDestroyed()) {
+            guideDeferred = false;
+            showFirstLaunch();
         }
     }
 
@@ -1257,6 +1341,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         activityVisible = true;
+        if (guideDeferred && splashLayer == null) finishPremiumSplash();
         uiHandler.removeCallbacks(internalUiTask);
         uiHandler.post(internalUiTask);
     }
@@ -1428,6 +1513,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        uiHandler.removeCallbacks(finishSplashTask);
         if (service != null) service.clearListener(listener);
         if (bound) { unbindService(connection); bound = false; }
         service = null;
