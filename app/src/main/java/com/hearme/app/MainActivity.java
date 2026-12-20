@@ -317,6 +317,30 @@ public class MainActivity extends Activity {
                 dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
         gearParams.topMargin = 0;
         header.addView(settingsButton, gearParams);
+
+        // Guide is always reachable beside Settings, using a plain letter, not emoji.
+        Button guideButton = new Button(this);
+        guideButton.setText("i");
+        guideButton.setTextSize(25);
+        guideButton.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        guideButton.setTextColor(PURPLE);
+        guideButton.setAllCaps(false);
+        guideButton.setGravity(Gravity.CENTER);
+        guideButton.setPadding(0, 0, 0, 0);
+        guideButton.setMinWidth(0);
+        guideButton.setMinimumWidth(0);
+        guideButton.setMinHeight(0);
+        guideButton.setMinimumHeight(0);
+        guideButton.setBackgroundTintList(null);
+        guideButton.setBackground(shape(0xFFFCFAFF, 0xFFD5C9FA, 26));
+        guideButton.setElevation(dp(4));
+        guideButton.setContentDescription(HearMeText.t("วิธีใช้งาน"));
+        guideButton.setOnClickListener(v -> showUsageGuide());
+        android.widget.FrameLayout.LayoutParams guideParams = new android.widget.FrameLayout.LayoutParams(
+                dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
+        guideParams.rightMargin = dp(56);
+        header.addView(guideButton, guideParams);
+
         layout.addView(header, new LinearLayout.LayoutParams(-1, dp(48)));
 
         options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
@@ -379,8 +403,7 @@ public class MainActivity extends Activity {
                 getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt("main_font", mainFontSize).apply();
             }
         });
-        addDivider(options);
-        addHelpRow(options, "วิธีใช้งาน", this::showUsageGuide);
+        // Usage guide now lives beside Settings, not inside the options panel.
         // Keep support/privacy/about implementations for the release checklist,
         // but remove their standalone rows from the test UI.
         setSettingsOpen(false);
@@ -831,7 +854,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 103)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 103.2)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }

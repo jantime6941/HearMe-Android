@@ -1,0 +1,2 @@
+# Step 103.2
+Move the existing usage guide out of Settings to an always-visible 48dp plain letter i button immediately left of the gear. Match existing purple controls and retain localized accessibility label. Remove the duplicated guide row and its trailing divider. Preserve onboarding, HD splash, version diagnostics, audio capture and AI/translation. Verify both buttons, accessibility, rotation and splash on device.

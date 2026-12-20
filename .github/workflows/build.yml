@@ -1,8 +1,8 @@
-name: Build VoxSila Step 103.1 Sharp Logo
+name: Build VoxSila Step 103.2 Guide Button
 
 on:
   push:
-    branches: [step-103-1-sharp-logo]
+    branches: [step-103-2-guide-button]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step103-1-SharpLogo
+          name: VoxSila-Step103-2-GuideButton
           path: dist/VoxSila.apk
           if-no-files-found: error
