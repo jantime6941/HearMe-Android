@@ -127,6 +127,12 @@ public class InternalAudioService extends Service {
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
         baselineTranslationDropped = droppedTranslations.get();
+        translationOverflow.set(0);
+        translationExpired.set(0);
+        translationTimeout.set(0);
+        translationFailed.set(0);
+        translationEmpty.set(0);
+        translationRecovered.set(0);
     }
     // Called on main by the existing long-press Settings diagnostic dialog.
     public static String getBenchmarkReport() {
@@ -135,7 +141,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 99 / AI Benchmark (manual natural pause)");
+        StringBuilder out = new StringBuilder("Step 101 / AI Benchmark (translation recovery)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -176,6 +182,14 @@ public class InternalAudioService extends Service {
         out.append("\nข้ามเสียง ").append(Math.max(0, droppedChunks - baselineDropped))
                 .append(" | AI ไม่พบข้อความ ").append(Math.max(0, emptyRecognitions.get() - baselineEmpty))
                 .append(" | แปลข้าม/ผิดพลาด ").append(Math.max(0, droppedTranslations.get() - baselineTranslationDropped));
+        if (!"auto".equals(cfg.source) && !cfg.source.equals(cfg.target)) {
+            out.append("\nสาเหตุแปลข้าม: คิวเต็ม ").append(translationOverflow.get())
+                    .append(" | คิวหมดอายุ ").append(translationExpired.get())
+                    .append(" | แปลเกินเวลา ").append(translationTimeout.get())
+                    .append(" | AI แปลผิดพลาด ").append(translationFailed.get())
+                    .append(" | ผลว่าง ").append(translationEmpty.get())
+                    .append("\nกู้คืนด้วยการลองซ้ำสำเร็จ ").append(translationRecovered.get());
+        }
         if (benchmarkFirstMs >= 0)
             out.append(String.format(Locale.US, "\nซับแรกหลังเริ่ม/เปลี่ยนภาษา %.2f วิ (รวมช่วงเงียบ)", benchmarkFirstMs / 1000.0));
         if (deviceMonitor != null) out.append("\n\n").append(deviceMonitor.report()).append("\n");
@@ -258,6 +272,13 @@ public class InternalAudioService extends Service {
     private Thread translationThread;
     private volatile String translationStatus = "";
     private final java.util.concurrent.atomic.AtomicInteger droppedTranslations = new java.util.concurrent.atomic.AtomicInteger();
+    // Step 101: diagnostic counters for manual translation only.
+    private final java.util.concurrent.atomic.AtomicInteger translationOverflow = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger translationExpired = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger translationTimeout = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger translationFailed = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger translationEmpty = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger translationRecovered = new java.util.concurrent.atomic.AtomicInteger();
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
     private static InternalAudioService activeInstance; // main-thread only
@@ -907,7 +928,10 @@ public class InternalAudioService extends Service {
             if (!isCurrentLanguage(epoch, cfg)) return;
             TranslationChunk item = new TranslationChunk(text, epoch, cfg, timing, spokenLanguage);
             if (!translations.offer(item)) {
-                if (translations.poll() != null) droppedTranslations.incrementAndGet();
+                if (translations.poll() != null) {
+                    droppedTranslations.incrementAndGet();
+                    if (!"auto".equals(cfg.source)) translationOverflow.incrementAndGet();
+                }
                 translations.offer(item);
             }
         }
@@ -977,6 +1001,21 @@ public class InternalAudioService extends Service {
                     }
                     if (head == null) { Thread.sleep(40); continue; }
                     spoken = head.spokenLanguage;
+                }
+                // While a manual translation model is warming or retrying, remove
+                // already expired work instead of letting it fill the live queue.
+                if (!automatic) synchronized (captureLock) {
+                    if (!isCurrentLanguage(epoch, cfg)) continue;
+                    TranslationChunk pending;
+                    while ((pending = translations.peek()) != null
+                            && (!isCurrentLanguage(pending.epoch, pending.config)
+                            || SystemClock.elapsedRealtime() - pending.queuedAt > MAX_TRANSLATION_AGE_MS)) {
+                        translations.poll();
+                        if (isCurrentLanguage(pending.epoch, pending.config)) {
+                            droppedTranslations.incrementAndGet();
+                            translationExpired.incrementAndGet();
+                        }
+                    }
                 }
                 String key = spoken + ":" + cfg.target;
                 TranslationClient client = clients.get(key);
@@ -1051,6 +1090,7 @@ public class InternalAudioService extends Service {
                 if (!isCurrentLanguage(item.epoch, item.config) || !spoken.equals(item.spokenLanguage)) continue;
                 if (SystemClock.elapsedRealtime() - item.queuedAt > MAX_TRANSLATION_AGE_MS) {
                     droppedTranslations.incrementAndGet();
+                    if (!automatic) translationExpired.incrementAndGet();
                     continue;
                 }
                 try {
@@ -1073,8 +1113,25 @@ public class InternalAudioService extends Service {
                         Thread.sleep(20);
                     }
                     if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                    // Retry only a COMPLETED failure, at most once and within the
+                    // original deadline. Never duplicate a still-running task.
+                    boolean retried = false;
+                    if (!automatic && result.isComplete() && !result.isSuccessful()
+                            && deadline - SystemClock.elapsedRealtime() >= 700L
+                            && translations.size() <= 1) {
+                        retried = true;
+                        Thread.sleep(80);
+                        if (!isCurrentLanguage(item.epoch, item.config)) continue;
+                        if (deadline - SystemClock.elapsedRealtime() >= 500L) {
+                            result = client.translator.translate(item.text);
+                            while (isCurrentLanguage(item.epoch, item.config) && !result.isComplete()
+                                    && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20);
+                        } else retried = false;
+                    }
+                    if (!isCurrentLanguage(item.epoch, item.config)) continue;
                     if (expiredForBacklog || !result.isComplete() || SystemClock.elapsedRealtime() > deadline) {
                         droppedTranslations.incrementAndGet();
+                        if (!automatic) translationTimeout.incrementAndGet();
                         translationStatus = "แปลไม่ทัน — ข้ามข้อความเก่า";
                         // Do not enqueue more work on a client with a timed-out inference.
                         clients.remove(key);
@@ -1084,16 +1141,27 @@ public class InternalAudioService extends Service {
                     if (!result.isSuccessful()) throw new IllegalStateException("Translation unavailable");
                     String translated = result.getResult();
                     if (translated != null && !translated.trim().isEmpty()) {
+                        if (retried) translationRecovered.incrementAndGet();
                         publishCaption(translated, item.epoch, item.config, item.timing.translated(
                                 translateStart - item.queuedAt, SystemClock.elapsedRealtime() - translateStart), item.text);
                         translationStatus = "";
                     } else {
                         droppedTranslations.incrementAndGet();
+                        if (!automatic) translationEmpty.incrementAndGet();
                     }
                 } catch (InterruptedException e) { throw e; }
                 catch (Exception e) {
                     if (isCurrentLanguage(item.epoch, item.config)) {
                         droppedTranslations.incrementAndGet();
+                        if (!automatic) {
+                            translationFailed.incrementAndGet();
+                            // Retire a failing translator so the next fresh caption
+                            // can obtain a new client. Avoid repeated tight retries.
+                            clients.remove(key);
+                            try { client.close(); } catch (RuntimeException ignored) { }
+                            retryKey = key;
+                            retryAt = SystemClock.elapsedRealtime() + 500L;
+                        }
                         translationStatus = "แปลไม่ได้ — ตรวจสอบโมเดลภาษา";
                     }
                 }
