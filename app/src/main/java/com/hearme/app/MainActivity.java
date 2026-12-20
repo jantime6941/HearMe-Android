@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
     private Spinner languageSpinner, translationSpinner, audioSourceSpinner;
     private Switch displaySwitch;
     private LinearLayout options;
+    private ScrollView optionsScroll;
+    private static final String PREF_DEVELOPER = "developer_diagnostics_enabled";
     private Button settingsButton;
     private boolean switchingToMicrophone;
     private int mainFontSize = 22;
@@ -314,7 +316,18 @@ public class MainActivity extends Activity {
 
         options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
         options.setPadding(dp(12), dp(4), dp(12), dp(4));
-        layout.addView(options, fullRow(12));
+        // Keep settings usable on short screens without squeezing out the transcript.
+        optionsScroll = new ScrollView(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int limit = Math.max(dp(96), getResources().getDisplayMetrics().heightPixels / 2);
+                if (View.MeasureSpec.getMode(heightSpec) != View.MeasureSpec.UNSPECIFIED)
+                    limit = Math.min(limit, View.MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST));
+            }
+        };
+        optionsScroll.setClipToPadding(false);
+        optionsScroll.addView(options, new ScrollView.LayoutParams(-1, -2));
+        layout.addView(optionsScroll, fullRow(12));
         addAppLanguageChoice(options);
         addDivider(options);
         audioSourceSpinner = makeSpinner(new String[]{HearMeText.t("ไมโครโฟน"), HearMeText.t("ภายในเครื่อง")});
@@ -361,7 +374,12 @@ public class MainActivity extends Activity {
                 getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt("main_font", mainFontSize).apply();
             }
         });
-        options.setVisibility(View.GONE);
+        addDivider(options);
+        addHelpRow(options, "วิธีใช้งาน", this::showUsageGuide);
+        addHelpRow(options, "แจ้งปัญหา", this::showIssueReport);
+        addHelpRow(options, "นโยบายความเป็นส่วนตัว", this::showPrivacyNotice);
+        addHelpRow(options, "เกี่ยวกับ VoxSila", this::showAbout);
+        setSettingsOpen(false);
         settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
         // First launch: choose the device language if supported. Preserve existing user choices.
@@ -393,16 +411,7 @@ public class MainActivity extends Activity {
         }
 
         status = label(HearMeText.t("กำลังเชื่อมต่อระบบรับเสียง..."), 14, 0xFF145A47, true);
-        // Step 75.3: keep diagnostics out of the reading area. Long-press
-        // Settings to inspect the current status without stopping capture.
-        settingsButton.setOnLongClickListener(v -> {
-            new AlertDialog.Builder(this)
-                    .setTitle(getString(R.string.app_name))
-                    .setMessage(InternalAudioService.getBenchmarkReport() + "\n\n" + status.getText())
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
-            return true;
-        });
+        // Step 102: diagnostics are now accessible from About after seven version taps.
 
         LinearLayout transcriptCard = card(0xFFFFFFFF, 0xFFC8BDFF, 24);
         LinearLayout.LayoutParams transcriptParams = new LinearLayout.LayoutParams(-1, 0, 1f);
@@ -560,6 +569,7 @@ public class MainActivity extends Activity {
 
     private void setSettingsOpen(boolean open) {
         if (options != null) options.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (optionsScroll != null) optionsScroll.setVisibility(open ? View.VISIBLE : View.GONE);
         if (settingsButton != null) settingsButton.setContentDescription(open ? HearMeText.t("ปิดการตั้งค่า") : HearMeText.t("ตั้งค่า"));
     }
 
@@ -759,6 +769,152 @@ public class MainActivity extends Activity {
                         getSharedPreferences(PREF_UI, MODE_PRIVATE).edit()
                                 .putBoolean("onboarding_done_v1", true).apply())
                 .setCancelable(!first)
+                .show();
+    }
+
+    private String helpText(String thai, String english) {
+        return "th".equals(HearMeText.uiLanguage()) ? thai : english;
+    }
+
+    private void addHelpRow(LinearLayout parent, String title, Runnable action) {
+        Button row = new Button(this);
+        row.setAllCaps(false);
+        row.setText(HearMeText.t(title) + "  ›");
+        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.setTextColor(INK);
+        row.setTextSize(15);
+        row.setMinHeight(dp(48));
+        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        row.setBackgroundTintList(null);
+        row.setBackground(shape(0xFFFCFAFF, 0xFFE5DDF7, 12));
+        row.setOnClickListener(v -> action.run());
+        parent.addView(row, fullRow(4));
+    }
+
+    private String appVersionLabel() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return (name == null ? "" : name) + " (Step 102)";
+        } catch (PackageManager.NameNotFoundException e) {
+            return "Step 102";
+        }
+    }
+
+    private boolean developerEnabled() {
+        return getSharedPreferences(PREF_UI, MODE_PRIVATE).getBoolean(PREF_DEVELOPER, false);
+    }
+
+    private void showDiagnostics() {
+        if (!developerEnabled()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(helpText("ข้อมูลสำหรับนักพัฒนา", "Developer diagnostics"))
+                .setMessage(InternalAudioService.getBenchmarkReport() + "\n\n"
+                        + (status == null ? "" : status.getText().toString()))
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    private void showAbout() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(12), dp(24), dp(16));
+        body.addView(label("VoxSila", 24, INK, true), fullRow(0));
+        body.addView(label(helpText("ตัวช่วยอ่านซับและแปลภาษาจากเสียงพูด",
+                "Speech captions and translation for everyone"), 16, INK, false), fullRow(8));
+        TextView version = label(helpText("เวอร์ชัน ", "Version ") + appVersionLabel(), 16, PURPLE, true);
+        version.setMinHeight(dp(48));
+        version.setGravity(Gravity.CENTER_VERTICAL);
+        body.addView(version, fullRow(8));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(HearMeText.t("เกี่ยวกับ VoxSila"))
+                .setView(body)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        final int[] taps = {0};
+        version.setOnClickListener(v -> {
+            if (developerEnabled()) {
+                dialog.dismiss();
+                showDiagnostics();
+                return;
+            }
+            if (++taps[0] == 7) {
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean(PREF_DEVELOPER, true).apply();
+                Toast.makeText(this, helpText("เปิดโหมดนักพัฒนาแล้ว", "Developer mode enabled"), Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+                showDiagnostics();
+            }
+        });
+        if (developerEnabled()) {
+            addHelpRow(body, "ข้อมูลสำหรับนักพัฒนา", () -> { dialog.dismiss(); showDiagnostics(); });
+            addHelpRow(body, "ปิดโหมดนักพัฒนา", () -> {
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean(PREF_DEVELOPER, false).apply();
+                dialog.dismiss();
+            });
+        }
+        dialog.show();
+    }
+
+    private void showIssueReport() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(8), dp(20), dp(8));
+        body.addView(label(helpText(
+                "อธิบายปัญหาที่พบ แล้วเลือกแอปที่ต้องการใช้ส่งรายงานด้วยตนเอง กรุณาอย่าใส่ข้อมูลส่วนตัวหรือบทสนทนาที่เป็นความลับ",
+                "Describe the issue, then choose an app to share the report yourself. Do not include private or confidential conversations."),
+                15, INK, false), fullRow(0));
+        android.widget.EditText detail = new android.widget.EditText(this);
+        detail.setHint(helpText("รายละเอียดปัญหา", "Issue details"));
+        detail.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        detail.setMinLines(3);
+        detail.setMaxLines(6);
+        body.addView(detail, fullRow(8));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(HearMeText.t("แจ้งปัญหา"))
+                .setView(body)
+                .setNegativeButton(HearMeText.t("ยกเลิก"), null)
+                .setPositiveButton(helpText("แชร์รายงาน", "Share report"), null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String description = detail.getText().toString().trim();
+            if (description.isEmpty()) {
+                detail.setError(helpText("กรุณาระบุปัญหา", "Please describe the issue"));
+                return;
+            }
+            // No audio, transcript, device identifiers, logs or benchmark text are attached.
+            String report = "VoxSila " + appVersionLabel() + "\nAndroid " + Build.VERSION.RELEASE
+                    + "\n\n" + description;
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, "VoxSila issue report");
+            share.putExtra(Intent.EXTRA_TEXT, report);
+            try {
+                startActivity(Intent.createChooser(share, helpText("แชร์รายงานปัญหา", "Share issue report")));
+                dialog.dismiss();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, helpText("ไม่พบแอปสำหรับแชร์", "No sharing app available"), Toast.LENGTH_SHORT).show();
+            }
+        }));
+        dialog.show();
+    }
+
+    private void showPrivacyNotice() {
+        String message = helpText(
+                "ร่างสำหรับเวอร์ชันทดสอบ — ยังไม่ใช่นโยบายฉบับเผยแพร่\n\n"
+                + "การรับเสียง: คุณเป็นผู้กดเริ่มและหยุด แอปขอสิทธิ์ไมโครโฟนหรือจับเสียงภายในที่ Android และแอปต้นทางอนุญาต รวมถึงสิทธิ์ซับลอยและการแจ้งเตือนตามการใช้งาน\n\n"
+                + "การประมวลผล: เสียงภายในถอดเสียงบนเครื่อง ไมโครโฟนใช้บริการรู้จำเสียงของ Android ซึ่งอาจใช้เครือข่ายตามผู้ให้บริการ การแปล ML Kit ทำบนเครื่อง แต่อาจใช้อินเทอร์เน็ตดาวน์โหลดโมเดล และ SDK อาจส่งข้อมูลการใช้งานหรือวินิจฉัย\n\n"
+                + "การเก็บข้อมูล: โปรเจกต์ปัจจุบันไม่มีเซิร์ฟเวอร์ VoxSila สำหรับรับเสียงหรือข้อความ ไม่มีบัญชีผู้ใช้หรือ SDK โฆษณาที่ระบุไว้ ซับอยู่ในหน่วยความจำของเซสชันและอาจอยู่ในสถานะหน้าจอชั่วคราวของ Android การตั้งค่าและโมเดลเก็บบนเครื่อง ล้างได้ผ่านการตั้งค่า Android\n\n"
+                + "การแจ้งปัญหา: แอปไม่ส่งรายงานอัตโนมัติ ผู้ใช้เลือกแชร์รายละเอียดเองโดยไม่มีเสียงหรือข้อความซับแนบอัตโนมัติ\n\n"
+                + "ควรได้รับอนุญาตก่อนถอดเสียงการสนทนาส่วนตัว ข้อมูลผู้รับผิดชอบ ช่องทางติดต่อ วันที่มีผล และการตรวจสอบ SDK ต้องทำให้ครบก่อนเผยแพร่จริง",
+                "Test-version draft — not a published privacy policy.\n\n"
+                + "Audio: You start and stop capture. The app requests microphone or permitted Android playback capture, overlay and notification permissions as needed.\n\n"
+                + "Processing: Device audio is recognized locally. The Android speech recognition provider may use network processing. ML Kit translation runs on-device; model downloads and SDK usage or diagnostic metrics may use the network.\n\n"
+                + "Storage: The current project has no VoxSila server for audio or transcript uploads, user accounts or identified advertising SDK. Captions are in session memory and may appear in temporary Android UI state. Preferences and models are on the device and can be cleared in Android settings.\n\n"
+                + "Issue reports: Nothing is sent automatically. You choose to share your description; audio and transcripts are not attached automatically.\n\n"
+                + "Obtain permission when required before transcribing private conversations. Developer identity, contact details, effective date and SDK review must be completed before publication.");
+        new AlertDialog.Builder(this)
+                .setTitle(HearMeText.t("นโยบายความเป็นส่วนตัว"))
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
                 .show();
     }
 
@@ -1338,6 +1494,11 @@ final class HearMeText {
         put("ตามภาษาของเครื่อง", "System default", "システムの言語", "시스템 언어", "跟随系统");
         put("กรุณารอให้ระบบพร้อมก่อน", "Please wait until the audio system is ready.", "音声システムの準備が完了するまでお待ちください。", "오디오 시스템이 준비될 때까지 기다려 주세요.", "请等待音频系统就绪。");
         put("ตัวช่วยสื่อสารสำหรับทุกคน", "Communication for everyone", "すべての人のためのコミュニケーション", "모두를 위한 소통", "为每个人提供沟通帮助");
+        put("แจ้งปัญหา", "Report a problem", "問題を報告", "문제 신고", "反馈问题");
+        put("นโยบายความเป็นส่วนตัว", "Privacy policy", "プライバシーポリシー", "개인정보 처리방침", "隐私政策");
+        put("เกี่ยวกับ VoxSila", "About VoxSila", "VoxSilaについて", "VoxSila 정보", "关于 VoxSila");
+        put("ข้อมูลสำหรับนักพัฒนา", "Developer diagnostics", "開発者診断", "개발자 진단", "开发者诊断");
+        put("ปิดโหมดนักพัฒนา", "Disable developer mode", "開発者モードを無効にする", "개발자 모드 끄기", "关闭开发者模式");
         put("ตั้งค่า", "Settings", "設定", "설정", "设置");
         put("ปิดการตั้งค่า", "Close settings", "設定を閉じる", "설정 닫기", "关闭设置");
         put("ไมโครโฟน", "Microphone", "マイク", "마이크", "麦克风");
