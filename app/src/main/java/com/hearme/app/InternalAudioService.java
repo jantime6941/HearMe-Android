@@ -135,7 +135,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 95 / AI Benchmark (device compatibility)");
+        StringBuilder out = new StringBuilder("Step 99 / AI Benchmark (manual natural pause)");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -152,6 +152,8 @@ public class InternalAudioService extends Service {
         out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
                 ? "\nช่วงเสียง: เหมือน Step 91.4"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
+        if (!"auto".equals(cfg.source) && !"th".equals(cfg.source))
+            out.append("\nStep 99: เริ่มตัดที่จังหวะพักตั้งแต่ 1.4 วิ; ช่วงพูดต่อเนื่องใช้ขนาดเดิม");
         if (!lastTranslationSource.isEmpty()) {
             out.append("\n\nตัวอย่างคู่แปลล่าสุด (เฉพาะในหน่วยความจำ)");
             out.append("\nต้นฉบับ: ").append(lastTranslationSource);
@@ -179,14 +181,17 @@ public class InternalAudioService extends Service {
         if (deviceMonitor != null) out.append("\n\n").append(deviceMonitor.report()).append("\n");
         if (timings.isEmpty()) return out.append("\nรอซับจริงก่อนวัดผล").toString();
         long[] totals = new long[timings.size()];
+        long[] fromAudioStart = new long[timings.size()];
         long audio=0, queue=0, filter=0, tag=0, mask=0, asr=0, twait=0, trans=0;
         int i=0;
         for (CaptionTiming t : timings) {
-            totals[i++] = t.afterAudioMs();
+            totals[i] = t.afterAudioMs();
+            fromAudioStart[i++] = t.audioMs + t.afterAudioMs();
             audio += t.audioMs; queue += t.asrQueueMs; filter += t.filterMs; tag += t.tagMs;
             mask += t.maskMs; asr += t.asrMs; twait += t.translationQueueMs; trans += t.translateMs;
         }
         java.util.Arrays.sort(totals);
+        java.util.Arrays.sort(fromAudioStart);
         double n = totals.length * 1000.0;
         CaptionTiming latest = timings.peekLast();
         out.append(String.format(Locale.US,
@@ -194,6 +199,10 @@ public class InternalAudioService extends Service {
                 latest.afterAudioMs()/1000.0, totals[(int)Math.ceil(totals.length*.5)-1]/1000.0,
                 totals[(int)Math.ceil(totals.length*.9)-1]/1000.0,
                 audio/n, queue/n, filter/n, tag/n, mask/n, asr/n, twait/n, trans/n));
+        out.append(String.format(Locale.US,
+                "\nจากต้นช่วงเสียงถึงประวัติโดยประมาณ P50 %.2f วิ | P90 %.2f วิ",
+                fromAudioStart[(int)Math.ceil(totals.length*.5)-1]/1000.0,
+                fromAudioStart[(int)Math.ceil(totals.length*.9)-1]/1000.0));
         out.append("\nเวลาจากเสียงต้นช่วงโดยประมาณ = ความยาวช่วงเสียง + เวลาหลังเข้าคิว");
         out.append("\nตัวเลขเฉพาะผลสำเร็จ ไม่รวมคิวรออ่านในซับลอย; ตรวจคำผิดกับเสียงจริงแยกต่างหาก");
         return out.toString();
@@ -208,6 +217,9 @@ public class InternalAudioService extends Service {
     private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
     private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
+    // Manual non-Thai speech may end sooner at a natural pause.
+    // Keep the existing hard maximum and continuous-speech context.
+    private static final int MANUAL_OTHER_TARGET_SIZE = ASR_RATE * 14 / 10;
     // Step 92: give cross-language ASR/translation a little more continuous
     // context. Keep the first segment, pauses and same-language limits intact.
     private static final int TRANSLATION_CONTEXT_EXTRA = ASR_RATE * 6 / 10;
@@ -1722,7 +1734,8 @@ public class InternalAudioService extends Service {
                 if (segmenter == null) {
                     boolean thai = "th".equals(languageConfig.source);
                     int maxSamples = thai ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
-                    int targetSamples = thai ? THAI_TARGET_SIZE : OTHER_CHUNK_SIZE;
+                    int targetSamples = thai ? THAI_TARGET_SIZE
+                            : "auto".equals(languageConfig.source) ? OTHER_CHUNK_SIZE : MANUAL_OTHER_TARGET_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples,
                             (audio, id) -> enqueue(audio, epoch, id),
                             null, () -> {
