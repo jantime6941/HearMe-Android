@@ -321,7 +321,7 @@ public class MainActivity extends Activity {
         // Guide is always reachable beside Settings, using a plain letter, not emoji.
         Button guideButton = new Button(this);
         guideButton.setText("i");
-        guideButton.setTextSize(25);
+        guideButton.setTextSize(18);
         guideButton.setTypeface(Typeface.create("serif", Typeface.BOLD));
         guideButton.setTextColor(PURPLE);
         guideButton.setAllCaps(false);
@@ -854,7 +854,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 103.2)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 103.3)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
