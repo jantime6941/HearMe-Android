@@ -63,6 +63,12 @@ public class FloatingService extends Service {
     private final ArrayList<Entry> entries = new ArrayList<>();
     private final Runnable restartTask = this::beginRecognition;
     private SpeechRecognizer recognizer;
+    private DirectMicEngine directMic;
+    private int emptyMicSessions;
+    private boolean heardSpeech;
+    private final Runnable micWatchdog = () -> {
+        if (listening && !heardSpeech && directMic == null) startDirectMic();
+    };
     private Translator translator;
     private FloatingWindowManager floatingManager;
     private Listener listener;
@@ -138,10 +144,6 @@ public class FloatingService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            endCapture("ไม่พบบริการรู้จำเสียง");
-            return START_NOT_STICKY;
-        }
         String requestedSource = intent.getStringExtra(EXTRA_SOURCE);
         String requestedTarget = intent.getStringExtra(EXTRA_TARGET);
         source = requestedSource == null ? "th-TH" : requestedSource;
@@ -184,11 +186,20 @@ public class FloatingService extends Service {
         partial = partialTranslation = "";
         translationWarning = "";
         consecutiveErrors = 0;
+        emptyMicSessions = 0;
+        heardSpeech = false;
         listening = true;
         hasState = true;
         setStatus("กำลังเริ่มรับเสียง...");
         setupTranslator();
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            if (supportsDirectMic()) startDirectMic();
+            else endCapture("ไม่พบบริการรู้จำเสียง");
+            return;
+        }
         beginRecognition();
+        handler.removeCallbacks(micWatchdog);
+        if (supportsDirectMic()) handler.postDelayed(micWatchdog, 15000);
     }
 
     private String translationCode(String speechLocale) {
@@ -285,6 +296,47 @@ public class FloatingService extends Service {
         partialId++;
     }
 
+    private boolean supportsDirectMic() {
+        String code = translationCode(source);
+        return "th".equals(code) || "en".equals(code);
+    }
+
+    private void startDirectMic() {
+        if (!listening || directMic != null || !supportsDirectMic()) return;
+        handler.removeCallbacks(micWatchdog);
+        handler.removeCallbacks(restartTask);
+        resetRecognizer();
+        final int run = generation;
+        setStatus("กำลังเปิดไมค์โดยตรงและโหลด AI...");
+        directMic = new DirectMicEngine(this, translationCode(source), new DirectMicEngine.Callback() {
+            private boolean valid() { return listening && generation == run && directMic != null; }
+            @Override public void status(String message) {
+                handler.post(() -> { if (valid()) setStatus(message); });
+            }
+            @Override public void text(String text) {
+                handler.post(() -> {
+                    if (!valid()) return;
+                    addEntry(text, "", false);
+                    publish();
+                });
+            }
+            @Override public void failed(String message) {
+                handler.post(() -> { if (valid()) endCapture(message); });
+            }
+        });
+        // Give the platform recognizer time to release the microphone.
+        handler.postDelayed(() -> {
+            if (listening && generation == run && directMic != null) directMic.start();
+        }, 350);
+    }
+
+    private void stopDirectMic() {
+        handler.removeCallbacks(micWatchdog);
+        DirectMicEngine old = directMic;
+        directMic = null;
+        if (old != null) old.stop();
+    }
+
     private void setupRecognizer() {
         final SpeechRecognizer instance = SpeechRecognizer.createSpeechRecognizer(this);
         recognizer = instance;
@@ -318,6 +370,10 @@ public class FloatingService extends Service {
                 clearPartial();
                 boolean normal = error == SpeechRecognizer.ERROR_NO_MATCH
                     || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                if (normal && !heardSpeech && supportsDirectMic() && ++emptyMicSessions >= 2) {
+                    startDirectMic();
+                    return;
+                }
                 consecutiveErrors = normal ? 0 : consecutiveErrors + 1;
                 if (consecutiveErrors >= 6) {
                     endCapture("รับเสียงไม่สำเร็จหลายครั้ง (รหัส " + error + ") กรุณากดเริ่มใหม่");
@@ -334,6 +390,11 @@ public class FloatingService extends Service {
                 String text = firstResult(results);
                 boolean provisional = text.isEmpty();
                 if (provisional) text = partial;
+                if (!text.isEmpty()) {
+                    heardSpeech = true;
+                    emptyMicSessions = 0;
+                    handler.removeCallbacks(micWatchdog);
+                }
                 addEntry(text, text.equals(partial) ? partialTranslation : "", provisional);
                 clearPartial();
                 setStatus("กำลังฟังต่อ...");
@@ -343,6 +404,9 @@ public class FloatingService extends Service {
                 if (!valid()) return;
                 String text = firstResult(results);
                 if (text.isEmpty() || text.equals(partial)) return;
+                heardSpeech = true;
+                emptyMicSessions = 0;
+                handler.removeCallbacks(micWatchdog);
                 if (partialRowId == 0) partialRowId = ConversationRow.nextId();
                 partial = text;
                 partialTranslation = "";
@@ -362,7 +426,7 @@ public class FloatingService extends Service {
     }
 
     private void beginRecognition() {
-        if (!listening || sessionActive) return;
+        if (!listening || sessionActive || directMic != null) return;
         try {
             if (recognizer == null) setupRecognizer();
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -501,6 +565,7 @@ public class FloatingService extends Service {
     private void endCapture(String message) {
         listening = false;
         generation++;
+        stopDirectMic();
         handler.removeCallbacks(restartTask);
         addEntry(partial, partialTranslation, true);
         clearPartial();
@@ -527,6 +592,7 @@ public class FloatingService extends Service {
         listener = null;
         listening = false;
         generation++;
+        stopDirectMic();
         handler.removeCallbacksAndMessages(null);
         resetRecognizer();
         if (translator != null) { translator.close(); translator = null; }
