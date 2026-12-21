@@ -39,7 +39,7 @@ public class FloatingService extends Service {
     private static final int MAX_ENTRIES = 200;
     // Step 75: reduce the app-imposed gap between recognizer sessions.
     private static final long NEXT_SPEECH_DELAY_MS = 50;
-    private static final long NORMAL_RETRY_DELAY_MS = 150;
+    private static final long NORMAL_RETRY_DELAY_MS = 80;
 
     public interface Listener {
         void onUpdate(String text, String status, boolean listening);
@@ -369,9 +369,10 @@ public class FloatingService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, source);
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            // Step 75.1: allow brief pauses within a sentence; partial results stay live.
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 400L);
+            // Step 113: experimental longer endpoint window for quiet or distant speech.
+            // Recognition providers may ignore these hints; they do not change microphone gain.
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L);
             sessionActive = true;
             setStatus("กำลังเปิดไมโครโฟน...");
             recognizer.startListening(intent);
