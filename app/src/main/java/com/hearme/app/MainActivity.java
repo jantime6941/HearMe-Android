@@ -235,6 +235,8 @@ public class MainActivity extends Activity {
     private Button keyboardButton, floatingButton;
     private String typingDraft = "";
     private LinearLayout typingBar, transcriptBody;
+    private LinearLayout mainLayout, mainControls;
+    private TextView versionFooter;
     private final java.util.ArrayList<TextView> typedViews = new java.util.ArrayList<>();
     private final java.util.ArrayList<Long> typedIds = new java.util.ArrayList<>();
     private final java.util.TreeMap<Long, TextView> speechViews = new java.util.TreeMap<>();
@@ -314,6 +316,7 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         LinearLayout layout = new PastelLayout(this);
+        mainLayout = layout;
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(14), dp(12), dp(14), dp(12));
 
@@ -512,11 +515,11 @@ public class MainActivity extends Activity {
         syncSpeechRows(restoredSpeechRows, "");
         transcriptScroll.addView(transcriptBody, new ScrollView.LayoutParams(-1,-2));
         transcriptCard.addView(transcriptScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        createTypingBar(transcriptCard);
-        if (state != null && state.getBoolean("typing_bar_open", false)) typingBar.setVisibility(View.VISIBLE);
+        // Composer is attached at the bottom of the main layout below.
 
         // Three icon-only controls, with accessible names and existing click handlers.
         LinearLayout buttonRow = new LinearLayout(this);
+        mainControls = buttonRow;
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         buttonRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         buttonRow.setGravity(Gravity.CENTER);
@@ -590,6 +593,7 @@ public class MainActivity extends Activity {
         floatingButton.setOnClickListener(v -> showFloatingWindow());
 
         TextView version = label(packageVersion(), 11, 0xFF635B81, false);
+        versionFooter = version;
         version.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         version.setMinHeight(dp(28));
         version.setContentDescription(helpText("เวอร์ชัน ", "Version ") + packageVersion());
@@ -605,6 +609,9 @@ public class MainActivity extends Activity {
             return true;
         });
         layout.addView(version, fullRow(0));
+        createTypingBar(layout);
+        if (state != null && state.getBoolean("typing_bar_open", false))
+            setComposerVisible(true, false);
 
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
         root.addView(layout, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -902,7 +909,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 107.1)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 108)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1142,24 +1149,41 @@ public class MainActivity extends Activity {
         typingBar = new LinearLayout(this);
         typingBar.setOrientation(LinearLayout.HORIZONTAL);
         typingBar.setGravity(Gravity.CENTER_VERTICAL);
-        typingBar.setPadding(dp(8), dp(4), dp(4), dp(4));
-        typingBar.setBackground(shape(0xFFF8F5FF, 0xFFD5C9FA, 24));
+        typingBar.setPadding(dp(2), dp(4), dp(2), dp(4));
+        typingBar.setBackground(shape(0xFFF8F5FF, 0xFFD5C9FA, 18));
         typingBar.setVisibility(View.GONE);
+        Button close = new Button(this);
+        close.setText("×");
+        close.setTextSize(25);
+        close.setTextColor(PURPLE);
+        close.setAllCaps(false);
+        close.setPadding(0,0,0,0);
+        close.setMinWidth(0); close.setMinimumWidth(0);
+        close.setMinHeight(0); close.setMinimumHeight(0);
+        close.setBackgroundTintList(null);
+        close.setBackground(shape(0xFFF8F5FF, 0xFFF8F5FF, 12));
+        close.setContentDescription(HearMeText.t("ปิดช่องพิมพ์"));
+        close.setTooltipText(HearMeText.t("ปิดช่องพิมพ์"));
+        close.setOnClickListener(v -> setComposerVisible(false, false));
+        typingBar.addView(close, new LinearLayout.LayoutParams(dp(48),dp(48)));
         typingInput = new android.widget.EditText(this);
         typingInput.setHint(HearMeText.t("พิมพ์ข้อความ"));
         typingInput.setText(typingDraft);
         typingInput.setTextColor(INK);
         typingInput.setHintTextColor(0xFF776C95);
         typingInput.setTextSize(17);
-        typingInput.setBackground(null);
-        typingInput.setPadding(dp(8), dp(8), dp(8), dp(8));
+        typingInput.setBackground(shape(Color.WHITE, 0xFFD5C9FA, 16));
+        typingInput.setPadding(dp(12), dp(8), dp(12), dp(8));
         typingInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         typingInput.setMinLines(1);
         typingInput.setMaxLines(3);
         typingInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1000)});
-        typingBar.addView(typingInput, new LinearLayout.LayoutParams(0,-2,1f));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0,-2,1f);
+        inputParams.setMarginEnd(dp(6));
+        typingInput.setMinHeight(dp(48));
+        typingBar.addView(typingInput, inputParams);
         Button send = new Button(this);
         send.setText("➤");
         send.setTextColor(Color.WHITE);
@@ -1180,22 +1204,35 @@ public class MainActivity extends Activity {
     private void toggleTypingBar() {
         if (typingBar == null) return;
         boolean show = typingBar.getVisibility() != View.VISIBLE;
+        setComposerVisible(show, show);
+    }
+
+    private void setComposerVisible(boolean show, boolean requestKeyboard) {
+        if (typingBar == null) return;
         android.view.inputmethod.InputMethodManager imm =
                 (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
         if (show) {
             setSettingsOpen(false);
+            mainControls.setVisibility(View.GONE);
+            versionFooter.setVisibility(View.GONE);
+            mainLayout.setPadding(dp(14),dp(12),dp(14),0);
             typingBar.setVisibility(View.VISIBLE);
-            typingInput.requestFocus();
-            typingInput.setSelection(typingInput.length());
-            typingInput.post(() -> {
-                if (imm != null && typingBar.getVisibility() == View.VISIBLE)
-                    imm.showSoftInput(typingInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-            });
+            if (requestKeyboard) {
+                typingInput.requestFocus();
+                typingInput.setSelection(typingInput.length());
+                typingInput.post(() -> {
+                    if (imm != null && typingBar.getVisibility() == View.VISIBLE)
+                        imm.showSoftInput(typingInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                });
+            }
             scrollTranscriptToEnd();
         } else {
             if (imm != null) imm.hideSoftInputFromWindow(typingInput.getWindowToken(),0);
             typingInput.clearFocus();
             typingBar.setVisibility(View.GONE);
+            mainControls.setVisibility(View.VISIBLE);
+            versionFooter.setVisibility(View.VISIBLE);
+            mainLayout.setPadding(dp(14),dp(12),dp(14),dp(12));
         }
     }
 
@@ -1977,6 +2014,7 @@ final class HearMeText {
         putExtra("กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น", "Nhấn Bắt đầu và cấp quyền cần thiết.", "Ketuk Mulai dan berikan izin yang diperlukan.", "Tekan Mula dan berikan kebenaran yang diperlukan.", "Pulsa Iniciar y concede los permisos necesarios.", "Appuyez sur Démarrer et accordez les autorisations nécessaires.", "Starten antippen und erforderliche Berechtigungen erteilen.", "Toque em Iniciar e conceda as permissões necessárias.", "Нажмите «Начать» и предоставьте необходимые разрешения.", "Tocca Avvia e concedi le autorizzazioni necessarie.", "Başlat’a dokunun ve gerekli izinleri verin.", "Tik op Start en geef de vereiste machtigingen.", "Dotknij Rozpocznij i przyznaj wymagane uprawnienia.", "Натисніть Почати та надайте необхідні дозволи.", "اضغط بدء وامنح الأذونات المطلوبة.", "शुरू करें पर टैप करें और आवश्यक अनुमतियाँ दें।", "শুরু করুন চাপুন এবং প্রয়োজনীয় অনুমতি দিন।", "I-tap ang Simulan at ibigay ang mga kinakailangang pahintulot.", "Tryck på Starta och ge nödvändiga behörigheter.", "தொடங்கு என்பதைத் தட்டி தேவையான அனுமதிகளை வழங்கவும்.", "شروع کریں پر ٹیپ کریں اور ضروری اجازتیں دیں۔");
         put("แป้นพิมพ์", "Keyboard", "キーボード", "키보드", "键盘");
         put("ส่ง", "Send", "送信", "보내기", "发送");
+        put("ปิดช่องพิมพ์", "Close typing", "入力を閉じる", "입력 닫기", "关闭输入");
         put("คิวแปลข้อความเต็ม กรุณาส่งใหม่", "Translation queue full. Please resend.", "翻訳キューがいっぱいです。再送してください。", "번역 대기열이 가득 찼습니다. 다시 보내세요.", "翻译队列已满，请重新发送。");
         put("การแปลถูกขัดจังหวะ กรุณาส่งใหม่", "Translation interrupted. Please resend.", "翻訳が中断されました。再送してください。", "번역이 중단되었습니다. 다시 보내세요.", "翻译已中断，请重新发送。");
         put("พิมพ์ข้อความ", "Type a message", "メッセージを入力", "메시지 입력", "输入消息");
