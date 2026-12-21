@@ -66,9 +66,11 @@ public class FloatingService extends Service {
     private DirectMicEngine directMic;
     private int emptyMicSessions;
     private boolean heardSpeech;
-    private final Runnable micWatchdog = () -> {
+    private final Runnable micWatchdog = this::checkMicWatchdog;
+
+    private void checkMicWatchdog() {
         if (listening && !heardSpeech && directMic == null) startDirectMic();
-    };
+    }
     private Translator translator;
     private FloatingWindowManager floatingManager;
     private Listener listener;
