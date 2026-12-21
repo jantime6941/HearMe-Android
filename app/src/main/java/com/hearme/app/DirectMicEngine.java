@@ -13,14 +13,22 @@ import java.util.concurrent.TimeUnit;
 final class DirectMicEngine {
     interface Callback {
         void status(String message);
-        void text(String text);
+        void text(String text, boolean draft);
         void failed(String message);
     }
     private static final int RATE = 16000, CHUNK = RATE * 2;
     private final Context context;
     private final String language;
     private final Callback callback;
-    private final ArrayBlockingQueue<float[]> queue = new ArrayBlockingQueue<>(4);
+    private static final int PREVIEW = RATE * 9 / 10;
+    private static final class Work {
+        final float[] audio;
+        final boolean draft;
+        Work(float[] audio, boolean draft) { this.audio = audio; this.draft = draft; }
+    }
+    private final ArrayBlockingQueue<Work> queue = new ArrayBlockingQueue<>(4);
+    private volatile boolean decoding;
+    private volatile long previewCooldown;
     private volatile boolean running;
     private volatile AudioRecord record;
     private Thread capture, decoder;
@@ -72,6 +80,11 @@ final class DirectMicEngine {
                 if (n == 0) { SystemClock.sleep(15); continue; }
                 for (int i = 0; i < n && running; i++) {
                     frame[at++] = read[i] / 32768f;
+                    if (at == PREVIEW && queue.isEmpty() && !decoding
+                            && SystemClock.elapsedRealtime() >= previewCooldown) {
+                        float[] early = prepare(java.util.Arrays.copyOf(frame, at));
+                        if (early != null) queue.offer(new Work(early, true));
+                    }
                     if (at != CHUNK) continue;
                     double sum = 0, peak = 0;
                     for (float x : frame) { sum += x * x; peak = Math.max(peak, Math.abs(x)); }
@@ -79,12 +92,10 @@ final class DirectMicEngine {
                     double db = 20 * Math.log10(Math.max(rms, 0.000001));
                     callback.status(String.format(java.util.Locale.US,
                             "ไมค์โดยตรง: %.1f dBFS", db));
-                    // Conservative bounded normalization; do not amplify near-digital silence.
-                    if (rms >= 0.001 && peak >= 0.004) {
-                        float gain = (float)Math.max(1, Math.min(6, Math.min(0.04 / rms, 0.85 / peak)));
-                        for (int j = 0; j < frame.length; j++) frame[j] *= gain;
-                        if (!queue.offer(frame)) { queue.poll(); queue.offer(frame); }
-                    }
+                    // Final work takes priority over optional previews.
+                    queue.removeIf(work -> work.draft);
+                    Work finalWork = new Work(prepare(frame), false);
+                    if (!queue.offer(finalWork)) { queue.poll(); queue.offer(finalWork); }
                     frame = new float[CHUNK];
                     at = 0;
                 }
@@ -99,17 +110,34 @@ final class DirectMicEngine {
             }
         }
     }
+    private float[] prepare(float[] audio) {
+        double sum = 0, peak = 0;
+        for (float x : audio) { sum += x * x; peak = Math.max(peak, Math.abs(x)); }
+        double rms = Math.sqrt(sum / audio.length);
+        if (rms < 0.001 || peak < 0.004) return null;
+        float gain = (float)Math.max(1, Math.min(6, Math.min(0.04 / rms, 0.85 / peak)));
+        for (int i = 0; i < audio.length; i++) audio[i] *= gain;
+        return audio;
+    }
     private void decode() {
         WhisperEngine engine = null;
         try {
             if (!running) return;
             engine = new WhisperEngine(context, language);
             while (running) {
-                float[] samples = queue.poll(300, TimeUnit.MILLISECONDS);
-                if (samples == null) continue;
-                String result = engine.transcribe(samples, RATE);
-                if (running && result != null && !result.trim().isEmpty())
-                    callback.text(result.trim());
+                Work work = queue.poll(300, TimeUnit.MILLISECONDS);
+                if (work == null) continue;
+                if (work.draft && !queue.isEmpty()) continue;
+                decoding = true;
+                long started = SystemClock.elapsedRealtime();
+                try {
+                    String result = work.audio == null ? "" : engine.transcribe(work.audio, RATE);
+                    if (running) callback.text(result == null ? "" : result.trim(), work.draft);
+                } finally {
+                    decoding = false;
+                    if (work.draft && SystemClock.elapsedRealtime() - started > 650)
+                        previewCooldown = SystemClock.elapsedRealtime() + 4000;
+                }
             }
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
