@@ -543,9 +543,10 @@ public class MainActivity extends Activity {
             setSettingsOpen(false);
             if (internalMode()) {
                 if (InternalAudioService.isCaptureActive()) {
-                    boolean ok = InternalAudioService.isCapturePaused()
-                            ? InternalAudioService.resumeCapture()
+                    boolean restarting = InternalAudioService.isCapturePaused();
+                    boolean ok = restarting ? InternalAudioService.resumeCapture()
                             : InternalAudioService.pauseCapture();
+                    if (ok && restarting) resetTypedConversation();
                     if (!ok) status.setText(HearMeText.t("เซสชันสิ้นสุดแล้ว กรุณากดเริ่มใหม่"));
                     refreshButtons();
                 } else requestInternalAudio();
@@ -901,7 +902,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 107)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 107.1)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1196,6 +1197,24 @@ public class MainActivity extends Activity {
             typingInput.clearFocus();
             typingBar.setVisibility(View.GONE);
         }
+    }
+
+    // A new capture session resets both sides of the conversation. Stopping,
+    // changing settings and recreating the activity do not call this method.
+    private void resetTypedConversation() {
+        // Invalidate callbacks before closing the client. A late result must
+        // not repopulate a cleared chat or interfere with a subsequent request.
+        activeTyped = null;
+        typedQueue.clear();
+        closeTypedClient();
+        for (TextView view : typedViews) transcriptBody.removeView(view);
+        typedViews.clear();
+        typedIds.clear();
+        typedMessages.clear();
+        typingDraft = "";
+        if (typingInput != null) typingInput.setText("");
+        if (captions != null && speechViews.isEmpty())
+            captions.setVisibility(captions.length() == 0 ? View.GONE : View.VISIBLE);
     }
 
     private void sendTypedMessage() {
@@ -1741,6 +1760,7 @@ public class MainActivity extends Activity {
         status.setText(HearMeText.t("กำลังเริ่มรับเสียง..."));
         try {
             startForegroundService(intent);
+            resetTypedConversation();
         } catch (RuntimeException e) {
             starting = false;
             showStatusMessage(HearMeText.t("เปิดบริการรับเสียงไม่ได้: ") + e.getClass().getSimpleName());
@@ -1829,6 +1849,7 @@ public class MainActivity extends Activity {
             restoredSpeechRows.clear();
             syncSpeechRows(java.util.Collections.emptyList(), HearMeText.t("กำลังเตรียม AI ถอดเสียงภายในเครื่อง..."));
             startForegroundService(intent);
+            resetTypedConversation();
         } catch (RuntimeException e) {
             internalStartDeadline = 0;
             showStatusMessage(HearMeText.t("เริ่มทดสอบไม่ได้: ") + e.getClass().getSimpleName());
