@@ -1,8 +1,8 @@
-name: Build VoxSila Step 110.1 Premium Divider
+name: Build VoxSila Step 111 Terms Acceptance
 
 on:
   push:
-    branches: [step-110-1-premium-divider]
+    branches: [step-111-terms-acceptance]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step110-1-PremiumDivider
+          name: VoxSila-Step111-TermsAcceptance
           path: dist/VoxSila.apk
           if-no-files-found: error
