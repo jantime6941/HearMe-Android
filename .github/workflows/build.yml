@@ -1,8 +1,8 @@
-name: Build VoxSila Step 111 Terms Acceptance
+name: Build VoxSila Step 112 Membership Preview
 
 on:
   push:
-    branches: [step-111-terms-acceptance]
+    branches: [step-112-membership-preview]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step111-TermsAcceptance
+          name: VoxSila-Step112-MembershipPreview
           path: dist/VoxSila.apk
           if-no-files-found: error
