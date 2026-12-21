@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 final class DirectMicEngine {
     interface Callback {
         void status(String message);
-        void text(String text, boolean draft);
+        void text(String text, boolean draft, long segmentId);
         void failed(String message);
     }
     private static final int RATE = 16000, CHUNK = RATE * 2;
@@ -24,7 +24,8 @@ final class DirectMicEngine {
     private static final class Work {
         final float[] audio;
         final boolean draft;
-        Work(float[] audio, boolean draft) { this.audio = audio; this.draft = draft; }
+        final long id;
+        Work(float[] audio, boolean draft, long id) { this.audio = audio; this.draft = draft; this.id = id; }
     }
     private final ArrayBlockingQueue<Work> queue = new ArrayBlockingQueue<>(4);
     private volatile boolean decoding;
@@ -74,6 +75,7 @@ final class DirectMicEngine {
             short[] read = new short[1024];
             float[] frame = new float[CHUNK];
             int at = 0;
+            long segmentId = 0;
             while (running) {
                 int n = local.read(read, 0, read.length, AudioRecord.READ_NON_BLOCKING);
                 if (n < 0) throw new IllegalStateException("read " + n);
@@ -83,7 +85,7 @@ final class DirectMicEngine {
                     if (at == PREVIEW && queue.isEmpty() && !decoding
                             && SystemClock.elapsedRealtime() >= previewCooldown) {
                         float[] early = prepare(java.util.Arrays.copyOf(frame, at));
-                        if (early != null) queue.offer(new Work(early, true));
+                        if (early != null) queue.offer(new Work(early, true, segmentId));
                     }
                     if (at != CHUNK) continue;
                     double sum = 0, peak = 0;
@@ -94,7 +96,7 @@ final class DirectMicEngine {
                             "ไมค์โดยตรง: %.1f dBFS", db));
                     // Final work takes priority over optional previews.
                     queue.removeIf(work -> work.draft);
-                    Work finalWork = new Work(prepare(frame), false);
+                    Work finalWork = new Work(prepare(frame), false, segmentId++);
                     if (!queue.offer(finalWork)) { queue.poll(); queue.offer(finalWork); }
                     frame = new float[CHUNK];
                     at = 0;
@@ -132,7 +134,7 @@ final class DirectMicEngine {
                 long started = SystemClock.elapsedRealtime();
                 try {
                     String result = work.audio == null ? "" : engine.transcribe(work.audio, RATE);
-                    if (running) callback.text(result == null ? "" : result.trim(), work.draft);
+                    if (running) callback.text(result == null ? "" : result.trim(), work.draft, work.id);
                 } finally {
                     decoding = false;
                     if (work.draft && SystemClock.elapsedRealtime() - started > 650)
