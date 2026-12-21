@@ -237,7 +237,8 @@ public class MainActivity extends Activity {
     private LinearLayout typingBar, transcriptBody;
     private Button faceButton;
     private ScrollView oppositeScroll;
-    private TextView oppositeText, splitHandle;
+    private TextView oppositeText;
+    private View splitHandle;
     private boolean faceMode;
     private float faceRatio = .5f;
     private LinearLayout mainLayout, mainControls;
@@ -951,7 +952,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 110)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 110.1)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1627,9 +1628,8 @@ public class MainActivity extends Activity {
         oppositeText.setLineSpacing(dp(1),1f);
         oppositeScroll.addView(oppositeText, new ScrollView.LayoutParams(-1,-2));
         parent.addView(oppositeScroll, new LinearLayout.LayoutParams(-1,0,.5f));
-        splitHandle = label("↕", 18, PURPLE, true);
-        splitHandle.setGravity(Gravity.CENTER);
-        splitHandle.setBackground(shape(0xFFEAE1FF, 0xFFEAE1FF, 8));
+        splitHandle = new PremiumSplitHandle(this);
+        splitHandle.setFocusable(true);
         splitHandle.setContentDescription(HearMeText.t("ลากเพื่อปรับพื้นที่สนทนา แตะเพื่อแบ่งเท่ากัน"));
         splitHandle.setOnClickListener(v -> { faceRatio=.5f; applyFaceRatio(); });
         splitHandle.setOnTouchListener(new View.OnTouchListener() {
@@ -1661,7 +1661,64 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        parent.addView(splitHandle, new LinearLayout.LayoutParams(-1,dp(28)));
+        parent.addView(splitHandle, new LinearLayout.LayoutParams(-1,dp(48)));
+    }
+
+    // Draw the approved premium divider directly, avoiding system emoji artwork.
+    // Keep the entire rail a 48dp touch target, not just the central pill.
+    private final class PremiumSplitHandle extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bounds = new RectF();
+        private final Path arrow = new Path();
+        PremiumSplitHandle(Context context) { super(context); }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight(), cx = w/2f, cy = h/2f;
+            if (w <= 0 || h <= 0) return;
+            float railHalf = dp(3);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0,cy-railHalf,0,cy+railHalf,
+                    new int[]{0xFFEDE5FC,0xFFD4C1F7,0xFFE9DFFC},null,Shader.TileMode.CLAMP));
+            bounds.set(dp(3),cy-railHalf,Math.max(dp(3),w-dp(3)),cy+railHalf);
+            c.drawRoundRect(bounds,railHalf,railHalf,paint);
+            paint.setShader(null);
+
+            float halfW=Math.min(dp(36),w*.42f), halfH=Math.min(dp(14),h*.30f);
+            // Soft layered shadow works with hardware acceleration.
+            for(int i=4;i>=1;i--){
+                paint.setColor(Color.argb(8+(4-i)*5,111,54,208));
+                float spread=dp(i*1.4f);
+                bounds.set(cx-halfW-spread,cy-halfH-spread+dp(2),
+                           cx+halfW+spread,cy+halfH+spread+dp(2));
+                c.drawRoundRect(bounds,halfH+spread,halfH+spread,paint);
+            }
+            bounds.set(cx-halfW,cy-halfH,cx+halfW,cy+halfH);
+            paint.setShader(new LinearGradient(bounds.left,bounds.top,bounds.right,bounds.bottom,
+                    new int[]{0xFFD6ACFF,0xFF8650E2,0xFF6032CD},
+                    new float[]{0f,.48f,1f},Shader.TileMode.CLAMP));
+            c.drawRoundRect(bounds,halfH,halfH,paint);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1.2f));
+            paint.setColor(0xFFFDF8FF);
+            c.drawRoundRect(bounds,halfH,halfH,paint);
+
+            // Thin white line icon, with rounded ends and arrowheads.
+            float ah=Math.min(dp(9),halfH*.72f), aw=dp(4.5f);
+            arrow.reset();
+            arrow.moveTo(cx,cy-ah); arrow.lineTo(cx,cy+ah);
+            arrow.moveTo(cx-aw,cy-ah+aw); arrow.lineTo(cx,cy-ah); arrow.lineTo(cx+aw,cy-ah+aw);
+            arrow.moveTo(cx-aw,cy+ah-aw); arrow.lineTo(cx,cy+ah); arrow.lineTo(cx+aw,cy+ah-aw);
+            paint.setColor(Color.WHITE);
+            paint.setStrokeWidth(dp(1.8f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            c.drawPath(arrow,paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        @Override public CharSequence getAccessibilityClassName() {
+            return Button.class.getName();
+        }
     }
 
     private void applyFaceRatio() {

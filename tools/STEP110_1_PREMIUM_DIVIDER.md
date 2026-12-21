@@ -1,0 +1,2 @@
+# Step 110.1
+Replace the middle split-divider emoji with a native Canvas-drawn lavender rail, gradient purple pill, soft shadow, thin white outline and white double arrow, based on the approved mockup. Entire 48dp divider remains touchable; existing drag ratio and click-to-center behavior unchanged. Preserve accessibility description and focus, normal mode, translation, input and speech. Test drag, tap, rotation and keyboard on-device. Android only.
