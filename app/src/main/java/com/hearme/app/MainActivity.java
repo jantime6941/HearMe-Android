@@ -284,7 +284,7 @@ public class MainActivity extends Activity {
     private final FloatingService.Listener listener = (text, message, listening) -> {
         starting = false;
         savedText = text;
-        String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
+        String visible = text.isEmpty() ? (listening ? HearMeText.status(message)
             : "") : compactTranscript(text);
         if (!internalMode() || listening) {
             if (service != null) syncSpeechRows(service.getConversationRows(), text.isEmpty() ? visible : "");
@@ -2119,7 +2119,8 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == MIC_REQUEST) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            showStatusMessage(granted ? HearMeText.t("อนุญาตแล้ว กรุณากดเริ่มรับเสียงอีกครั้ง") : HearMeText.t("กรุณาอนุญาตไมโครโฟนก่อนรับเสียง"));
+            if (granted && !internalMode()) startListening();
+            else if (!granted) showStatusMessage(HearMeText.t("กรุณาอนุญาตไมโครโฟนก่อนรับเสียง"));
         } else if (requestCode == INTERNAL_MIC_REQUEST || requestCode == INTERNAL_NOTIFICATION_REQUEST) {
             showStatusMessage(HearMeText.t("กรุณากดเริ่มอีกครั้งเพื่อทดสอบเสียงภายในเครื่อง"));
         } else if (requestCode == NOTIFICATION_REQUEST) {
