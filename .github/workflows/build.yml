@@ -1,8 +1,8 @@
-name: Build VoxSila Step 108 Keyboard Composer
+name: Build VoxSila Step 109 Fast Typed Translation
 
 on:
   push:
-    branches: [step-108-keyboard-composer]
+    branches: [step-109-fast-typed-translation]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step108-KeyboardComposer
+          name: VoxSila-Step109-FastTypedTranslation
           path: dist/VoxSila.apk
           if-no-files-found: error

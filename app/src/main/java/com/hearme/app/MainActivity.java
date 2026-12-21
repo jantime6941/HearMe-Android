@@ -250,6 +250,14 @@ public class MainActivity extends Activity {
     private com.google.mlkit.nl.translate.Translator typedTranslator;
     private Runnable typedTimeout;
     private boolean typedDisposed;
+    private String typedSource = "", typedTarget = "", draftText = "";
+    private com.google.android.gms.tasks.Task<Void> typedModel;
+    private com.google.android.gms.tasks.Task<String> draftResult;
+    private final Runnable prepareDraftTask = this::prepareTypedDraft;
+    private final Runnable releaseTypedIdle = () -> {
+        if (activeTyped == null && typedQueue.isEmpty() &&
+                (typingBar == null || typingBar.getVisibility() != View.VISIBLE)) closeTypedClient();
+    };
     private static final class TypedTranslation {
         final String original, source, target;
         final boolean both;
@@ -635,6 +643,7 @@ public class MainActivity extends Activity {
         return new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 if (syncingLanguageViews || parent.getSelectedItemPosition() != position) return;
+                scheduleTypedDraft();
                 if ("source".equals(field) && internalMode()) position = internalSourceCodeIndex(position);
                 InternalAudioService.LanguageConfig cfg = InternalAudioService.getLanguageConfig();
                 if (cfg == null) {
@@ -909,7 +918,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 108)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 109)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1180,6 +1189,13 @@ public class MainActivity extends Activity {
         typingInput.setMinLines(1);
         typingInput.setMaxLines(3);
         typingInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1000)});
+        typingInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                scheduleTypedDraft();
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0,-2,1f);
         inputParams.setMarginEnd(dp(6));
         typingInput.setMinHeight(dp(48));
@@ -1217,6 +1233,8 @@ public class MainActivity extends Activity {
             versionFooter.setVisibility(View.GONE);
             mainLayout.setPadding(dp(14),dp(12),dp(14),0);
             typingBar.setVisibility(View.VISIBLE);
+            uiHandler.removeCallbacks(releaseTypedIdle);
+            scheduleTypedDraft();
             if (requestKeyboard) {
                 typingInput.requestFocus();
                 typingInput.setSelection(typingInput.length());
@@ -1230,6 +1248,8 @@ public class MainActivity extends Activity {
             if (imm != null) imm.hideSoftInputFromWindow(typingInput.getWindowToken(),0);
             typingInput.clearFocus();
             typingBar.setVisibility(View.GONE);
+            uiHandler.removeCallbacks(prepareDraftTask);
+            scheduleTypedRelease();
             mainControls.setVisibility(View.VISIBLE);
             versionFooter.setVisibility(View.VISIBLE);
             mainLayout.setPadding(dp(14),dp(12),dp(14),dp(12));
@@ -1262,17 +1282,21 @@ public class MainActivity extends Activity {
             typedIds.remove(0);
             transcriptBody.removeView(typedViews.remove(0));
         }
-        String source = internalMode() ? selectedInternalSource()
-                : LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0];
-        String target = LANGUAGES[safeIndex(translationSpinner.getSelectedItemPosition())][0];
+        String source = typedSelectedSource();
+        String target = typedSelectedTarget();
         boolean both = !internalMode() && displaySwitch.isChecked();
         boolean translate = !source.equals(target);
-        String display = translate ? message + "\n" + HearMeText.t("กำลังแปลข้อความ...") : message;
+        String cached = translate && typedPairMatches(source, target) && message.equals(draftText)
+                && draftResult != null && draftResult.isSuccessful() ? draftResult.getResult() : null;
+        boolean cacheHit = cached != null && !cached.trim().isEmpty();
+        String display = !translate ? message : cacheHit
+                ? (both ? message + "\n" + cached : cached)
+                : message + "\n" + HearMeText.t("กำลังแปลข้อความ...");
         typedMessages.add(display);
         long id = ConversationRow.nextId();
         typedIds.add(id);
         TextView bubble = addTypedBubble(display, id);
-        if (translate) {
+        if (translate && !cacheHit) {
             TypedTranslation job = new TypedTranslation(message, source, target, both, bubble);
             if (typedQueue.size() >= 8) updateTypedBubble(job, typedFailure(job, "คิวแปลข้อความเต็ม กรุณาส่งใหม่"));
             else {
@@ -1316,53 +1340,148 @@ public class MainActivity extends Activity {
         if (follow) scrollTranscriptToEnd();
     }
 
-    // A single independent typed-text translation client at a time. Capture and
-    // floating captions keep their own state and never receive typed messages.
+    private String typedSelectedSource() {
+        return internalMode() ? selectedInternalSource()
+                : LANGUAGES[safeIndex(languageSpinner.getSelectedItemPosition())][0];
+    }
+
+    private String typedSelectedTarget() {
+        return LANGUAGES[safeIndex(translationSpinner.getSelectedItemPosition())][0];
+    }
+
+    private boolean typedPairMatches(String source, String target) {
+        return typedTranslator != null && source.equals(typedSource) && target.equals(typedTarget);
+    }
+
+    private boolean typedSupported(String source, String target) {
+        return com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(source)
+                && com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(target);
+    }
+
+    // One retained client and shared model-readiness task for the chosen pair.
+    // No network text translation; ML Kit may download missing model files.
+    private com.google.mlkit.nl.translate.Translator ensureTypedClient(String source, String target) {
+        if (typedPairMatches(source, target) && typedModel != null
+                && (!typedModel.isComplete() || typedModel.isSuccessful())) return typedTranslator;
+        closeTypedClient();
+        typedTranslator = com.google.mlkit.nl.translate.Translation.getClient(
+                new com.google.mlkit.nl.translate.TranslatorOptions.Builder()
+                        .setSourceLanguage(source).setTargetLanguage(target).build());
+        typedSource = source; typedTarget = target;
+        typedModel = typedTranslator.downloadModelIfNeeded();
+        return typedTranslator;
+    }
+
+    private void scheduleTypedDraft() {
+        uiHandler.removeCallbacks(prepareDraftTask);
+        if (!typedDisposed && typingBar != null && typingBar.getVisibility() == View.VISIBLE)
+            uiHandler.postDelayed(prepareDraftTask, 350L);
+    }
+
+    private void scheduleTypedRelease() {
+        uiHandler.removeCallbacks(releaseTypedIdle);
+        if (!typedDisposed && (typingBar == null || typingBar.getVisibility() != View.VISIBLE))
+            uiHandler.postDelayed(releaseTypedIdle, 30000L);
+    }
+
+    // At most one speculative translation in flight. Only an exact source,
+    // target and text match may be used when the user sends a message.
+    private void prepareTypedDraft() {
+        if (typedDisposed || activeTyped != null || !typedQueue.isEmpty()
+                || typingBar == null || typingBar.getVisibility() != View.VISIBLE) return;
+        String source = typedSelectedSource(), target = typedSelectedTarget();
+        if (source.equals(target) || !typedSupported(source, target)) {
+            closeTypedClient(); return;
+        }
+        if (draftResult != null && !draftResult.isComplete()) return;
+        try {
+            final com.google.mlkit.nl.translate.Translator client = ensureTypedClient(source, target);
+            final com.google.android.gms.tasks.Task<Void> ready = typedModel;
+            if (!ready.isComplete()) {
+                // One readiness callback per client, not one per keystroke.
+                if (draftWaitingModel != ready) {
+                    draftWaitingModel = ready;
+                    ready.addOnCompleteListener(task -> {
+                        if (typedDisposed || typedTranslator != client || typedModel != ready) return;
+                        draftWaitingModel = null;
+                        if (task.isSuccessful()) scheduleTypedDraft();
+                    });
+                }
+                return;
+            }
+            if (!ready.isSuccessful()) return;
+            String text = typingInput.getText().toString().trim();
+            if (text.isEmpty() || (text.equals(draftText) && draftResult != null)) return;
+            draftText = text;
+            final com.google.android.gms.tasks.Task<String> result = client.translate(text);
+            draftResult = result;
+            result.addOnCompleteListener(task -> {
+                if (typedDisposed || typedTranslator != client || draftResult != result) return;
+                if (!text.equals(typingInput.getText().toString().trim())
+                        || !typedPairMatches(typedSelectedSource(), typedSelectedTarget()))
+                    scheduleTypedDraft();
+            });
+        } catch (RuntimeException ex) {
+            closeTypedClient();
+        }
+    }
+
+    private com.google.android.gms.tasks.Task<Void> draftWaitingModel;
+
     private void drainTypedQueue() {
         if (typedDisposed || activeTyped != null) return;
+        uiHandler.removeCallbacks(releaseTypedIdle);
         TypedTranslation job;
         while ((job = typedQueue.pollFirst()) != null) {
             if (!typedViews.contains(job.bubble)) continue;
             final TypedTranslation next = job;
-            if (!com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(next.source)
-                    || !com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages().contains(next.target)) {
+            if (!typedSupported(next.source, next.target)) {
                 updateTypedBubble(next, typedFailure(next, "ภาษานี้ยังไม่รองรับ"));
                 continue;
             }
             activeTyped = next;
             try {
-                final com.google.mlkit.nl.translate.Translator client =
-                        com.google.mlkit.nl.translate.Translation.getClient(
-                                new com.google.mlkit.nl.translate.TranslatorOptions.Builder()
-                                        .setSourceLanguage(next.source).setTargetLanguage(next.target).build());
-                typedTranslator = client;
-                armTypedTimeout(next, "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต", 90000L);
-                client.downloadModelIfNeeded().addOnCompleteListener(task -> {
-                    if (!currentTyped(next, client)) return;
-                    if (!task.isSuccessful()) {
-                        finishTyped(next, typedFailure(next, "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต"));
-                        return;
-                    }
-                    armTypedTimeout(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา", 15000L);
-                    try {
-                        client.translate(next.original).addOnCompleteListener(result -> {
-                            if (!currentTyped(next, client)) return;
-                            String translated = result.isSuccessful() ? result.getResult() : null;
-                            if (translated == null || translated.trim().isEmpty()) {
-                                finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"));
-                            } else {
-                                String output = next.both ? next.original + "\n" + translated : translated;
-                                finishTyped(next, output);
-                            }
-                        });
-                    } catch (RuntimeException ex) {
-                        finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"));
-                    }
-                });
+                final com.google.mlkit.nl.translate.Translator client = ensureTypedClient(next.source, next.target);
+                if (typedModel.isSuccessful()) {
+                    translateTypedReady(next, client);
+                } else {
+                    armTypedTimeout(next, "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต", 90000L);
+                    typedModel.addOnCompleteListener(task -> {
+                        if (!currentTyped(next, client)) return;
+                        if (!task.isSuccessful()) {
+                            finishTyped(next, typedFailure(next, "ดาวน์โหลดภาษาไม่ได้ — เปลี่ยนภาษาหรือเช็กอินเทอร์เน็ต"), false);
+                        } else translateTypedReady(next, client);
+                    });
+                }
             } catch (RuntimeException ex) {
-                finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"));
+                finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"), false);
             }
             return;
+        }
+        scheduleTypedDraft();
+        scheduleTypedRelease();
+    }
+
+    private void translateTypedReady(TypedTranslation next, com.google.mlkit.nl.translate.Translator client) {
+        if (!currentTyped(next, client)) return;
+        armTypedTimeout(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา", 15000L);
+        try {
+            // Reuse even an unfinished draft translation for the exact message.
+            com.google.android.gms.tasks.Task<String> result =
+                    next.original.equals(draftText) && draftResult != null
+                    && (!draftResult.isComplete() || draftResult.isSuccessful())
+                    ? draftResult : client.translate(next.original);
+            result.addOnCompleteListener(task -> {
+                if (!currentTyped(next, client)) return;
+                String translated = task.isSuccessful() ? task.getResult() : null;
+                if (translated == null || translated.trim().isEmpty()) {
+                    finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"), false);
+                } else {
+                    finishTyped(next, next.both ? next.original + "\n" + translated : translated, true);
+                }
+            });
+        } catch (RuntimeException ex) {
+            finishTyped(next, typedFailure(next, "แปลไม่ได้ — ตรวจสอบโมเดลภาษา"), false);
         }
     }
 
@@ -1373,23 +1492,29 @@ public class MainActivity extends Activity {
     private void armTypedTimeout(TypedTranslation job, String reason, long ms) {
         if (typedTimeout != null) uiHandler.removeCallbacks(typedTimeout);
         typedTimeout = () -> {
-            if (!typedDisposed && activeTyped == job) finishTyped(job, typedFailure(job, reason));
+            if (!typedDisposed && activeTyped == job) finishTyped(job, typedFailure(job, reason), false);
         };
         uiHandler.postDelayed(typedTimeout, ms);
     }
 
     private void closeTypedClient() {
         if (typedTimeout != null) { uiHandler.removeCallbacks(typedTimeout); typedTimeout = null; }
-        if (typedTranslator != null) {
-            try { typedTranslator.close(); } catch (RuntimeException ignored) { }
-            typedTranslator = null;
-        }
+        uiHandler.removeCallbacks(prepareDraftTask);
+        uiHandler.removeCallbacks(releaseTypedIdle);
+        com.google.mlkit.nl.translate.Translator old = typedTranslator;
+        typedTranslator = null;
+        typedModel = null;
+        draftWaitingModel = null;
+        draftResult = null;
+        draftText = typedSource = typedTarget = "";
+        if (old != null) try { old.close(); } catch (RuntimeException ignored) {}
     }
 
-    private void finishTyped(TypedTranslation job, String output) {
+    private void finishTyped(TypedTranslation job, String output, boolean success) {
         if (typedDisposed || activeTyped != job) return;
         activeTyped = null;
-        closeTypedClient();
+        if (typedTimeout != null) { uiHandler.removeCallbacks(typedTimeout); typedTimeout = null; }
+        if (!success) closeTypedClient();
         updateTypedBubble(job, output);
         drainTypedQueue();
     }
