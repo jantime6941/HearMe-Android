@@ -315,11 +315,27 @@ public class FloatingService extends Service {
             @Override public void status(String message) {
                 handler.post(() -> { if (valid()) setStatus(message); });
             }
-            @Override public void text(String text) {
+            private long draftSegment = -1;
+            @Override public void text(String text, boolean draft, long segmentId) {
                 handler.post(() -> {
                     if (!valid()) return;
-                    addEntry(text, "", false);
-                    publish();
+                    if (draftSegment != -1 && draftSegment != segmentId) {
+                        addEntry(partial, partialTranslation, true);
+                        clearPartial();
+                        draftSegment = -1;
+                    }
+                    if (draft) {
+                        if (text.isEmpty()) return;
+                        draftSegment = segmentId;
+                        showLivePartial(text);
+                    } else {
+                        boolean provisional = text.isEmpty();
+                        String result = provisional && draftSegment == segmentId ? partial : text;
+                        addEntry(result, result.equals(partial) ? partialTranslation : "", provisional);
+                        clearPartial();
+                        draftSegment = -1;
+                        publish();
+                    }
                 });
             }
             @Override public void failed(String message) {
@@ -409,15 +425,20 @@ public class FloatingService extends Service {
                 heardSpeech = true;
                 emptyMicSessions = 0;
                 handler.removeCallbacks(micWatchdog);
-                if (partialRowId == 0) partialRowId = ConversationRow.nextId();
-                partial = text;
-                partialTranslation = "";
-                partialId++;
-                setStatus("🎤 กำลังรับซับระหว่างพูด");
-                translatePartial();
+                showLivePartial(text);
             }
             @Override public void onEvent(int eventType, Bundle params) {}
         });
+    }
+
+    private void showLivePartial(String text) {
+        if (text.isEmpty() || text.equals(partial)) return;
+        if (partialRowId == 0) partialRowId = ConversationRow.nextId();
+        partial = text;
+        partialTranslation = "";
+        partialId++;
+        setStatus("🎤 กำลังรับซับระหว่างพูด");
+        translatePartial();
     }
 
     private String firstResult(Bundle result) {
