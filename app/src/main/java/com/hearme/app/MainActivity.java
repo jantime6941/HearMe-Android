@@ -235,6 +235,11 @@ public class MainActivity extends Activity {
     private Button keyboardButton, floatingButton;
     private String typingDraft = "";
     private LinearLayout typingBar, transcriptBody;
+    private Button faceButton;
+    private ScrollView oppositeScroll;
+    private TextView oppositeText, splitHandle;
+    private boolean faceMode;
+    private float faceRatio = .5f;
     private LinearLayout mainLayout, mainControls;
     private TextView versionFooter;
     private final java.util.ArrayList<TextView> typedViews = new java.util.ArrayList<>();
@@ -374,6 +379,28 @@ public class MainActivity extends Activity {
         guideParams.rightMargin = dp(56);
         header.addView(guideButton, guideParams);
 
+        faceButton = new Button(this);
+        faceButton.setText("⇅");
+        faceButton.setTextSize(25);
+        faceButton.setTextColor(PURPLE);
+        faceButton.setAllCaps(false);
+        faceButton.setGravity(Gravity.CENTER);
+        faceButton.setPadding(0,0,0,0);
+        faceButton.setMinWidth(0); faceButton.setMinimumWidth(0);
+        faceButton.setMinHeight(0); faceButton.setMinimumHeight(0);
+        faceButton.setBackgroundTintList(null);
+        faceButton.setBackground(shape(0xFFFCFAFF, 0xFFD5C9FA, 26));
+        faceButton.setElevation(dp(4));
+        faceButton.setContentDescription(HearMeText.t("เปิดโหมดสนทนาสองฝั่ง"));
+        faceButton.setOnClickListener(v -> {
+            setSettingsOpen(false);
+            setFaceMode(!faceMode);
+        });
+        android.widget.FrameLayout.LayoutParams faceParams = new android.widget.FrameLayout.LayoutParams(
+                dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
+        faceParams.rightMargin = dp(112);
+        header.addView(faceButton, faceParams);
+
         layout.addView(header, new LinearLayout.LayoutParams(-1, dp(48)));
 
         options = card(0xFFFCFAFF, 0xFFD5C9FA, 22);
@@ -432,6 +459,7 @@ public class MainActivity extends Activity {
                 if (captions != null) captions.setTextSize(mainFontSize);
                 for (TextView child : typedViews) child.setTextSize(mainFontSize);
                 for (TextView child : speechViews.values()) child.setTextSize(mainFontSize);
+                 if (oppositeText != null) oppositeText.setTextSize(mainFontSize);
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -522,7 +550,12 @@ public class MainActivity extends Activity {
         for (int i=0; i<typedMessages.size(); i++) addTypedBubble(typedMessages.get(i), typedIds.get(i));
         syncSpeechRows(restoredSpeechRows, "");
         transcriptScroll.addView(transcriptBody, new ScrollView.LayoutParams(-1,-2));
+        createOppositePanel(transcriptCard);
         transcriptCard.addView(transcriptScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        if (state != null) {
+            faceRatio = Math.max(.2f, Math.min(.8f, state.getFloat("face_ratio", .5f)));
+            setFaceMode(state.getBoolean("face_mode", false));
+        } else setFaceMode(false);
         // Composer is attached at the bottom of the main layout below.
 
         // Three icon-only controls, with accessible names and existing click handlers.
@@ -918,7 +951,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 109)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 110)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1272,6 +1305,7 @@ public class MainActivity extends Activity {
         if (typingInput != null) typingInput.setText("");
         if (captions != null && speechViews.isEmpty())
             captions.setVisibility(captions.length() == 0 ? View.GONE : View.VISIBLE);
+        refreshOppositeText();
     }
 
     private void sendTypedMessage() {
@@ -1323,6 +1357,7 @@ public class MainActivity extends Activity {
         typedViews.add(bubble);
         insertConversationView(bubble, id, p);
         captions.setVisibility(View.GONE);
+        refreshOppositeText();
         return bubble;
     }
 
@@ -1337,6 +1372,7 @@ public class MainActivity extends Activity {
         boolean follow = nearTranscriptBottom();
         typedMessages.set(index, value);
         job.bubble.setText(value);
+        refreshOppositeText();
         if (follow) scrollTranscriptToEnd();
     }
 
@@ -1574,7 +1610,99 @@ public class MainActivity extends Activity {
         int visibility = rows.isEmpty() && typedViews.isEmpty() && !placeholder.isEmpty()
                 ? View.VISIBLE : View.GONE;
         if (captions.getVisibility() != visibility) { captions.setVisibility(visibility); changed=true; }
+        if (changed) refreshOppositeText();
         if (follow && changed) scrollTranscriptToEnd();
+    }
+
+    // The opposite reader sees the latest displayed conversation row, rotated
+    // as a view (not device orientation). Normal history and capture stay intact.
+    private void createOppositePanel(LinearLayout parent) {
+        oppositeScroll = new ScrollView(this);
+        oppositeScroll.setFillViewport(true);
+        oppositeScroll.setRotation(180f);
+        oppositeScroll.setBackground(shape(0xFFF9F6FF, 0xFFE1D7FA, 14));
+        oppositeText = label("", mainFontSize, INK, false);
+        oppositeText.setGravity(Gravity.TOP | Gravity.START);
+        oppositeText.setPadding(dp(12),dp(10),dp(12),dp(10));
+        oppositeText.setLineSpacing(dp(1),1f);
+        oppositeScroll.addView(oppositeText, new ScrollView.LayoutParams(-1,-2));
+        parent.addView(oppositeScroll, new LinearLayout.LayoutParams(-1,0,.5f));
+        splitHandle = label("↕", 18, PURPLE, true);
+        splitHandle.setGravity(Gravity.CENTER);
+        splitHandle.setBackground(shape(0xFFEAE1FF, 0xFFEAE1FF, 8));
+        splitHandle.setContentDescription(HearMeText.t("ลากเพื่อปรับพื้นที่สนทนา แตะเพื่อแบ่งเท่ากัน"));
+        splitHandle.setOnClickListener(v -> { faceRatio=.5f; applyFaceRatio(); });
+        splitHandle.setOnTouchListener(new View.OnTouchListener() {
+            private float originY, originRatio;
+            private boolean moved;
+            @Override public boolean onTouch(View v, android.view.MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        originY=event.getRawY(); originRatio=faceRatio; moved=false;
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        float delta=event.getRawY()-originY;
+                        if (Math.abs(delta)>dp(5)) moved=true;
+                        int available=oppositeScroll.getHeight()+transcriptScroll.getHeight();
+                        if (moved && available>0) {
+                            faceRatio=Math.max(.2f,Math.min(.8f,originRatio+delta/available));
+                            applyFaceRatio();
+                        }
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                        v.getParent().requestDisallowInterceptTouchEvent(false);
+                        if (!moved) v.performClick();
+                        return true;
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        v.getParent().requestDisallowInterceptTouchEvent(false);
+                        return true;
+                    default: return true;
+                }
+            }
+        });
+        parent.addView(splitHandle, new LinearLayout.LayoutParams(-1,dp(28)));
+    }
+
+    private void applyFaceRatio() {
+        if (oppositeScroll == null || transcriptScroll == null) return;
+        LinearLayout.LayoutParams upper = (LinearLayout.LayoutParams)oppositeScroll.getLayoutParams();
+        LinearLayout.LayoutParams lower = (LinearLayout.LayoutParams)transcriptScroll.getLayoutParams();
+        upper.weight=faceRatio;
+        lower.weight=faceMode ? 1f-faceRatio : 1f;
+        oppositeScroll.setLayoutParams(upper);
+        transcriptScroll.setLayoutParams(lower);
+    }
+
+    private void setFaceMode(boolean enabled) {
+        faceMode=enabled;
+        if (oppositeScroll == null || splitHandle == null) return;
+        oppositeScroll.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        splitHandle.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        faceButton.setTextColor(enabled ? Color.WHITE : PURPLE);
+        faceButton.setBackground(enabled ? shape(PURPLE,PURPLE,26)
+                : shape(0xFFFCFAFF,0xFFD5C9FA,26));
+        faceButton.setContentDescription(HearMeText.t(enabled
+                ? "ปิดโหมดสนทนาสองฝั่ง" : "เปิดโหมดสนทนาสองฝั่ง"));
+        faceButton.setSelected(enabled);
+        applyFaceRatio();
+        refreshOppositeText();
+        scrollTranscriptToEnd();
+    }
+
+    private void refreshOppositeText() {
+        if (!faceMode || oppositeText == null || transcriptBody == null) return;
+        String latest="";
+        for (int i=transcriptBody.getChildCount()-1;i>=1;i--) {
+            View child=transcriptBody.getChildAt(i);
+            if (child instanceof TextView && child.getTag() instanceof Long) {
+                latest=((TextView)child).getText().toString(); break;
+            }
+        }
+        if (!latest.contentEquals(oppositeText.getText())) {
+            oppositeText.setText(latest);
+            oppositeScroll.post(() -> oppositeScroll.scrollTo(0,0));
+        }
     }
 
     private boolean nearTranscriptBottom() {
@@ -2059,6 +2187,8 @@ public class MainActivity extends Activity {
         outState.putLongArray("speech_ids",savedIds);
         outState.putStringArrayList("speech_rows",speechTexts);
         outState.putBoolean("typing_bar_open", typingBar != null && typingBar.getVisibility() == View.VISIBLE);
+        outState.putBoolean("face_mode", faceMode);
+        outState.putFloat("face_ratio", faceRatio);
         outState.putInt("audio_source", internalMode() ? 1 : 0);
         outState.putBoolean("switching_to_mic", switchingToMicrophone);
         outState.putBoolean("internal_pending", internalRequestPending);
@@ -2140,6 +2270,9 @@ final class HearMeText {
         put("แป้นพิมพ์", "Keyboard", "キーボード", "키보드", "键盘");
         put("ส่ง", "Send", "送信", "보내기", "发送");
         put("ปิดช่องพิมพ์", "Close typing", "入力を閉じる", "입력 닫기", "关闭输入");
+        put("เปิดโหมดสนทนาสองฝั่ง", "Open face-to-face mode", "対面モードを開く", "대면 모드 열기", "开启面对面模式");
+        put("ปิดโหมดสนทนาสองฝั่ง", "Close face-to-face mode", "対面モードを閉じる", "대면 모드 닫기", "关闭面对面模式");
+        put("ลากเพื่อปรับพื้นที่สนทนา แตะเพื่อแบ่งเท่ากัน", "Drag to resize, tap for equal halves", "ドラッグで調整、タップで均等分割", "드래그하여 크기 조절, 탭하여 균등 분할", "拖动调整大小，点击均分");
         put("คิวแปลข้อความเต็ม กรุณาส่งใหม่", "Translation queue full. Please resend.", "翻訳キューがいっぱいです。再送してください。", "번역 대기열이 가득 찼습니다. 다시 보내세요.", "翻译队列已满，请重新发送。");
         put("การแปลถูกขัดจังหวะ กรุณาส่งใหม่", "Translation interrupted. Please resend.", "翻訳が中断されました。再送してください。", "번역이 중단되었습니다. 다시 보내세요.", "翻译已中断，请重新发送。");
         put("พิมพ์ข้อความ", "Type a message", "メッセージを入力", "메시지 입력", "输入消息");
