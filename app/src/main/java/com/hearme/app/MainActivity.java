@@ -1598,12 +1598,11 @@ public class MainActivity extends Activity {
             int lastIndex = grouped.size() - 1;
             ConversationRow last = lastIndex >= 0 ? grouped.get(lastIndex) : null;
             if (last != null && !row.paragraphStart && !typedBetween
-                    && row.id > previousId && last.text.indexOf('\n') < 0 && row.text.indexOf('\n') < 0
-                    && last.text.length() < 500) {
+                    && row.id > previousId && last.text.indexOf('\n') < 0 && row.text.indexOf('\n') < 0) {
                 grouped.set(lastIndex, new ConversationRow(last.id,
-                        last.text + " " + row.text.trim(), true));
+                        ThaiReadingText.join(last.text, row.text), true));
             } else {
-                grouped.add(new ConversationRow(row.id, row.text.trim(), true));
+                grouped.add(new ConversationRow(row.id, ThaiReadingText.normalize(row.text.trim()), true));
             }
             previousId = row.id;
         }
