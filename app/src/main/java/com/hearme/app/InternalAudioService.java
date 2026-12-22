@@ -90,6 +90,8 @@ public class InternalAudioService extends Service {
     // No audio or diagnostic text is written to storage or sent to a server.
     // Main-thread ownership.
     private final ArrayDeque<CaptionTiming> timings = new ArrayDeque<>();
+    private long paragraphAudioEnd = -1;
+    private int paragraphEpoch = -1;
     private long benchmarkStartedAt;
     private long benchmarkFirstMs = -1;
     private int benchmarkPublished;
@@ -519,7 +521,11 @@ public class InternalAudioService extends Service {
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             java.util.ArrayList<ConversationRow> rows = new java.util.ArrayList<>(conversationRows);
-            rows.add(new ConversationRow(ConversationRow.nextId(), text));
+            boolean paragraphStart = rows.isEmpty() || paragraphEpoch != epoch || paragraphAudioEnd < 0
+                    || timing.queuedAt - timing.audioMs - paragraphAudioEnd >= 450L;
+            paragraphAudioEnd = paragraphEpoch == epoch ? Math.max(paragraphAudioEnd, timing.queuedAt) : timing.queuedAt;
+            paragraphEpoch = epoch;
+            rows.add(new ConversationRow(ConversationRow.nextId(), text, paragraphStart));
             while (rows.size() > 100) rows.remove(0);
             conversationRows = java.util.Collections.unmodifiableList(rows);
             captionText = android.text.TextUtils.join("\n", history);
