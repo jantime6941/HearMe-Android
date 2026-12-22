@@ -55,6 +55,7 @@ public class FloatingService extends Service {
         String translation = "";
         boolean requested;
         boolean provisional;
+        boolean paragraphStart = true;
         Entry(String text, long id) { this.text = text; this.id = id; }
     }
 
@@ -80,6 +81,7 @@ public class FloatingService extends Service {
     private String source = "th-TH", target = "en";
     private String partial = "", partialTranslation = "", restoredText = "";
     private long partialRowId;
+    private boolean partialParagraphStart = true;
     private final ArrayList<ConversationRow> restoredRows = new ArrayList<>();
     private String status = "พร้อมรับเสียง 🎤";
     private String translationWarning = "";
@@ -185,6 +187,7 @@ public class FloatingService extends Service {
         restoredRows.clear();
         restoredText = "";
         partialRowId = 0;
+        partialParagraphStart = true;
         partial = partialTranslation = "";
         translationWarning = "";
         consecutiveErrors = 0;
@@ -287,6 +290,7 @@ public class FloatingService extends Service {
         Entry entry = new Entry(text.trim(), partialRowId != 0 ? partialRowId : ConversationRow.nextId());
         entry.translation = existingTranslation;
         entry.provisional = provisional;
+        entry.paragraphStart = partialParagraphStart;
         entries.add(entry);
         if (entries.size() > MAX_ENTRIES) entries.remove(0);
         if (listening && entry.translation.isEmpty()) translateEntry(entry);
@@ -294,6 +298,7 @@ public class FloatingService extends Service {
 
     private void clearPartial() {
         partialRowId = 0;
+        partialParagraphStart = true;
         partial = partialTranslation = "";
         partialId++;
     }
@@ -316,7 +321,7 @@ public class FloatingService extends Service {
                 handler.post(() -> { if (valid()) setStatus(message); });
             }
             private long draftSegment = -1;
-            @Override public void text(String text, boolean draft, long segmentId) {
+            @Override public void text(String text, boolean draft, long segmentId, boolean paragraphStart) {
                 handler.post(() -> {
                     if (!valid()) return;
                     if (draftSegment != -1 && draftSegment != segmentId) {
@@ -327,10 +332,12 @@ public class FloatingService extends Service {
                     if (draft) {
                         if (text.isEmpty()) return;
                         draftSegment = segmentId;
+                        partialParagraphStart = paragraphStart;
                         showLivePartial(text);
                     } else {
                         boolean provisional = text.isEmpty();
                         String result = provisional && draftSegment == segmentId ? partial : text;
+                        partialParagraphStart = paragraphStart;
                         addEntry(result, result.equals(partial) ? partialTranslation : "", provisional);
                         clearPartial();
                         draftSegment = -1;
@@ -517,9 +524,9 @@ public class FloatingService extends Service {
     java.util.List<ConversationRow> getConversationRows() {
         ArrayList<ConversationRow> rows = new ArrayList<>(restoredRows);
         for (Entry entry : entries)
-            rows.add(new ConversationRow(entry.id, displayCaption(entry.text, entry.translation, entry.provisional)));
+            rows.add(new ConversationRow(entry.id, displayCaption(entry.text, entry.translation, entry.provisional), entry.paragraphStart));
         if (!partial.isEmpty() && partialRowId != 0)
-            rows.add(new ConversationRow(partialRowId, displayCaption(partial, partialTranslation, false)));
+            rows.add(new ConversationRow(partialRowId, displayCaption(partial, partialTranslation, false), partialParagraphStart));
         return rows;
     }
 
