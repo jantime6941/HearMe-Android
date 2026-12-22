@@ -82,6 +82,7 @@ public class InternalAudioService extends Service {
     private volatile long previewCooldownUntil;
     // Main-thread-only transient caption and benchmark fields.
     private long previewShownId = -1;
+    private ConversationRow previewRow;
     private String previewText = "";
     private int previewPublished;
     private long previewLastMs = -1;
@@ -98,18 +99,19 @@ public class InternalAudioService extends Service {
     private String lastTranslationSource = "", lastTranslationTarget = "";
     private int baselineDropped, baselineEmpty, baselineTranslationDropped;
     private static final class CaptionTiming {
-        final long audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, publishedAt;
+        final long audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, publishedAt, segmentId;
         CaptionTiming(long audioMs, long queuedAt, long asrQueueMs, long filterMs, long tagMs,
-                long maskMs, long asrMs, long translationQueueMs, long translateMs, long publishedAt) {
+                long maskMs, long asrMs, long translationQueueMs, long translateMs, long publishedAt, long segmentId) {
             this.audioMs = audioMs; this.queuedAt = queuedAt; this.asrQueueMs = asrQueueMs;
             this.filterMs = filterMs; this.tagMs = tagMs; this.maskMs = maskMs; this.asrMs = asrMs;
             this.translationQueueMs = translationQueueMs; this.translateMs = translateMs; this.publishedAt = publishedAt;
+            this.segmentId = segmentId;
         }
         CaptionTiming translated(long wait, long elapsed) {
-            return new CaptionTiming(audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, wait, elapsed, 0);
+            return new CaptionTiming(audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, wait, elapsed, 0, segmentId);
         }
         CaptionTiming published(long now) {
-            return new CaptionTiming(audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, now);
+            return new CaptionTiming(audioMs, queuedAt, asrQueueMs, filterMs, tagMs, maskMs, asrMs, translationQueueMs, translateMs, now, segmentId);
         }
         long afterAudioMs() { return Math.max(0, publishedAt - queuedAt); }
     }
@@ -174,7 +176,7 @@ public class InternalAudioService extends Service {
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
-        out.append("\nซับชั่วคราว: ปิด (อ่านทีละบรรทัด)");
+        out.append("\nซับชั่วคราวไทย→ไทย: ").append(previewPublished).append(" ครั้ง");
         if (floatingManager != null) out.append("\nซับลอยรอแสดง ").append(floatingManager.getReadingPendingLines())
                 .append(" | ข้ามบรรทัดเพราะคิวเต็ม ").append(floatingManager.getReadingSkippedLines());
         if (previewLastMs >= 0) out.append(String.format(Locale.US,
@@ -227,11 +229,11 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_TARGET = "internal_target";
     public static final String EXTRA_BOTH = "internal_both";
     private static final int ASR_RATE = 16000;
-    private static final int PREVIEW_SAMPLES = ASR_RATE * 9 / 10;
+    private static final int PREVIEW_SAMPLES = ASR_RATE * 11 / 10;
     // Step 82.1: restore the previous Thai context window after worse recognition.
     // Preserve natural boundaries and prioritize recognition accuracy.
-    private static final int THAI_TARGET_SIZE = ASR_RATE * 14 / 10;
-    private static final int THAI_CHUNK_SIZE = ASR_RATE * 22 / 10;
+    private static final int THAI_TARGET_SIZE = ASR_RATE * 16 / 10;
+    private static final int THAI_CHUNK_SIZE = ASR_RATE * 28 / 10;
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
     // Manual non-Thai speech may end sooner at a natural pause.
     // Keep the existing hard maximum and continuous-speech context.
@@ -285,7 +287,14 @@ public class InternalAudioService extends Service {
     private static volatile String captionText = "";
     // Main-thread committed display rows; immutable snapshots for the activity.
     private static volatile java.util.List<ConversationRow> conversationRows = java.util.Collections.emptyList();
-    static java.util.List<ConversationRow> getConversationRows() { return conversationRows; }
+    // Called on the main thread. A provisional row is never stored in history.
+    static java.util.List<ConversationRow> getConversationRows() {
+        InternalAudioService s = activeInstance;
+        if (s == null || s.previewRow == null) return conversationRows;
+        java.util.ArrayList<ConversationRow> rows = new java.util.ArrayList<>(conversationRows);
+        rows.add(s.previewRow);
+        return rows;
+    }
     private static InternalAudioService activeInstance; // main-thread only
     private FloatingWindowManager floatingManager;
     private Thread decodeThread;
@@ -458,12 +467,12 @@ public class InternalAudioService extends Service {
                 .replace('๘', '8').replace('๙', '9');
     }
 
-    // Step 91.4: drafts are not displayed. Clearing an old draft must not
-    // enqueue the previous confirmed caption a second time.
+    // A provisional row is separate from confirmed history.
     private void clearPreview() {
         if (previewText.isEmpty()) return;
         previewText = "";
         previewShownId = -1;
+        previewRow = null;
         captionText = android.text.TextUtils.join("\n", history);
     }
 
@@ -476,9 +485,17 @@ public class InternalAudioService extends Service {
     private void publishPreview(AudioChunk item, String rawText) {
         String text = normalizeCaption(rawText.trim()) + "…";
         main.post(() -> {
-            if (activeInstance != this || !previewCurrent(item)) return;
+            if (activeInstance != this || !isCurrentLanguage(item.epoch, item.previewConfig)) return;
+            // Decode worker posts this before the matching final result even
+            // if capture queued the final while preview decoding was in flight.
+            boolean paragraphStart = conversationRows.isEmpty() || paragraphEpoch != item.epoch
+                    || paragraphAudioEnd < 0 || item.queuedAt
+                    - Math.round(item.samples.length * 1000.0 / ASR_RATE) - paragraphAudioEnd >= 450L;
+            long rowId = previewShownId == item.segmentId && previewRow != null
+                    ? previewRow.id : ConversationRow.nextId();
             previewShownId = item.segmentId;
             previewText = text;
+            previewRow = new ConversationRow(rowId, text, paragraphStart);
             String confirmed = android.text.TextUtils.join("\n", history);
             captionText = confirmed.isEmpty() ? text : confirmed + "\n" + text;
             previewPublished++;
@@ -516,8 +533,11 @@ public class InternalAudioService extends Service {
             }
             timings.addLast(timing.published(now));
             while (timings.size() > 30) timings.removeFirst();
+            long rowId = previewRow != null && previewShownId == timing.segmentId
+                    ? previewRow.id : ConversationRow.nextId();
             previewText = "";
             previewShownId = -1;
+            previewRow = null;
             history.addLast(text);
             while (history.size() > 100) history.removeFirst();
             java.util.ArrayList<ConversationRow> rows = new java.util.ArrayList<>(conversationRows);
@@ -525,7 +545,7 @@ public class InternalAudioService extends Service {
                     || timing.queuedAt - timing.audioMs - paragraphAudioEnd >= 450L;
             paragraphAudioEnd = paragraphEpoch == epoch ? Math.max(paragraphAudioEnd, timing.queuedAt) : timing.queuedAt;
             paragraphEpoch = epoch;
-            rows.add(new ConversationRow(ConversationRow.nextId(), text, paragraphStart));
+            rows.add(new ConversationRow(rowId, text, paragraphStart));
             while (rows.size() > 100) rows.remove(0);
             conversationRows = java.util.Collections.unmodifiableList(rows);
             captionText = android.text.TextUtils.join("\n", history);
@@ -876,7 +896,7 @@ public class InternalAudioService extends Service {
                     if (!isCurrentLanguage(epoch, targetCfg)) continue;
                     CaptionTiming timing = new CaptionTiming(
                             Math.round(chunk.samples.length * 1000.0 / ASR_RATE), chunk.queuedAt,
-                            queueMs, filterMs, taggingMs, adaptiveMs, decodeMs, 0, 0, 0);
+                            queueMs, filterMs, taggingMs, adaptiveMs, decodeMs, 0, 0, 0, chunk.segmentId);
                     if (!"auto".equals(targetCfg.source) && targetCfg.source.equals(targetCfg.target)) {
                         publishCaption(text, epoch, targetCfg, timing);
                     } else {
@@ -1675,9 +1695,12 @@ public class InternalAudioService extends Service {
             // segmentation settings. Keep the existing pause and activity rules.
             int currentTarget = firstSegment ? Math.min(targetSamples, FIRST_TARGET_SIZE) : targetSamples;
             int limit = normalMaxSamples + (segmentUsesTranslationContext ? TRANSLATION_CONTEXT_EXTRA : 0);
-            int currentLimit = firstSegment ? Math.min(normalMaxSamples, FIRST_CHUNK_SIZE) : limit;
+            boolean thai = normalMaxSamples == THAI_CHUNK_SIZE;
+            int currentLimit = firstSegment ? Math.min(normalMaxSamples,
+                    thai ? ASR_RATE * 2 : FIRST_CHUNK_SIZE) : limit;
+            int softPause = thai ? 10 : SOFT_PAUSE_FRAMES;
             boolean naturalEnd = silentFrames >= END_FRAMES
-                    || (segmentAt >= currentTarget && silentFrames >= SOFT_PAUSE_FRAMES);
+                    || (segmentAt >= currentTarget && silentFrames >= softPause);
             if (naturalEnd || segmentAt >= currentLimit) {
                 boolean continuous = !naturalEnd;
                 int end = continuous ? segmentAt
@@ -1824,10 +1847,10 @@ public class InternalAudioService extends Service {
                             : "auto".equals(languageConfig.source) ? OTHER_CHUNK_SIZE : MANUAL_OTHER_TARGET_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples,
                             (audio, id) -> enqueue(audio, epoch, id),
-                            null, () -> {
+                            (audio, id) -> enqueuePreview(audio, epoch, id), () -> {
                                 LanguageConfig current = languageConfig;
                                 return !"auto".equals(current.source) && !current.source.equals(current.target);
-                            }); // No speculative preview: stable confirmed captions only.
+                            }); // Optional Thai-to-Thai live drafts; final audio remains authoritative.
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
