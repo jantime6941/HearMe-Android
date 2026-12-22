@@ -286,7 +286,9 @@ public class MainActivity extends Activity {
     private final FloatingService.Listener listener = (text, message, listening) -> {
         starting = false;
         savedText = text;
-        String visible = text.isEmpty() ? (listening ? HearMeText.status(message)
+        // The transcript is for reading speech, not engine diagnostics.
+        // Keep detailed messages in the existing status/diagnostics view.
+        String visible = text.isEmpty() ? (listening ? HearMeText.t("กำลังรอเสียงพูด...")
             : "") : compactTranscript(text);
         if (!internalMode() || listening) {
             if (service != null) syncSpeechRows(service.getConversationRows(), text.isEmpty() ? visible : "");
