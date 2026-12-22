@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 final class DirectMicEngine {
     interface Callback {
         void status(String message);
-        void text(String text, boolean draft, long segmentId);
+        void text(String text, boolean draft, long segmentId, boolean paragraphStart);
         void failed(String message);
     }
     private static final int RATE = 16000, CHUNK = RATE * 2;
@@ -25,7 +25,11 @@ final class DirectMicEngine {
         final float[] audio;
         final boolean draft;
         final long id;
-        Work(float[] audio, boolean draft, long id) { this.audio = audio; this.draft = draft; this.id = id; }
+        final boolean paragraphStart;
+        Work(float[] audio, boolean draft, long id, boolean paragraphStart) {
+            this.audio = audio; this.draft = draft; this.id = id;
+            this.paragraphStart = paragraphStart;
+        }
     }
     private final ArrayBlockingQueue<Work> queue = new ArrayBlockingQueue<>(4);
     private volatile boolean decoding;
@@ -76,6 +80,7 @@ final class DirectMicEngine {
             float[] frame = new float[CHUNK];
             int at = 0;
             long segmentId = 0;
+            long lastVoiceSample = -1;
             while (running) {
                 int n = local.read(read, 0, read.length, AudioRecord.READ_NON_BLOCKING);
                 if (n < 0) throw new IllegalStateException("read " + n);
@@ -84,8 +89,10 @@ final class DirectMicEngine {
                     frame[at++] = read[i] / 32768f;
                     if (at == PREVIEW && queue.isEmpty() && !decoding
                             && SystemClock.elapsedRealtime() >= previewCooldown) {
+                        int firstVoice = voiceBoundary(frame, at, true);
+                        boolean paragraphStart = startsParagraph(segmentId, firstVoice, lastVoiceSample);
                         float[] early = prepare(java.util.Arrays.copyOf(frame, at));
-                        if (early != null) queue.offer(new Work(early, true, segmentId));
+                        if (early != null) queue.offer(new Work(early, true, segmentId, paragraphStart));
                     }
                     if (at != CHUNK) continue;
                     double sum = 0, peak = 0;
@@ -96,7 +103,11 @@ final class DirectMicEngine {
                             "ไมค์โดยตรง: %.1f dBFS", db));
                     // Final work takes priority over optional previews.
                     queue.removeIf(work -> work.draft);
-                    Work finalWork = new Work(prepare(frame), false, segmentId++);
+                    int firstVoice = voiceBoundary(frame, frame.length, true);
+                    int lastVoice = voiceBoundary(frame, frame.length, false);
+                    boolean paragraphStart = startsParagraph(segmentId, firstVoice, lastVoiceSample);
+                    if (lastVoice >= 0) lastVoiceSample = segmentId * CHUNK + lastVoice;
+                    Work finalWork = new Work(prepare(frame), false, segmentId++, paragraphStart);
                     if (!queue.offer(finalWork)) { queue.poll(); queue.offer(finalWork); }
                     frame = new float[CHUNK];
                     at = 0;
@@ -112,6 +123,25 @@ final class DirectMicEngine {
             }
         }
     }
+    // Presentation-only pause estimation; do not alter recognition input or scheduling.
+    private static int voiceBoundary(float[] audio, int length, boolean first) {
+        int boundary = -1;
+        final int block = RATE / 50;
+        for (int at = 0; at + block <= length; at += block) {
+            double sum = 0;
+            for (int i = at; i < at + block; i++) sum += audio[i] * audio[i];
+            if (Math.sqrt(sum / block) >= 0.003) {
+                if (first) return at;
+                boundary = at + block;
+            }
+        }
+        return boundary;
+    }
+    private static boolean startsParagraph(long id, int firstVoice, long lastVoice) {
+        return id == 0 || lastVoice < 0 ||
+                (firstVoice >= 0 && id * CHUNK + firstVoice - lastVoice >= RATE * 8 / 10);
+    }
+
     private float[] prepare(float[] audio) {
         double sum = 0, peak = 0;
         for (float x : audio) { sum += x * x; peak = Math.max(peak, Math.abs(x)); }
@@ -134,7 +164,7 @@ final class DirectMicEngine {
                 long started = SystemClock.elapsedRealtime();
                 try {
                     String result = work.audio == null ? "" : engine.transcribe(work.audio, RATE);
-                    if (running) callback.text(result == null ? "" : result.trim(), work.draft, work.id);
+                    if (running) callback.text(result == null ? "" : result.trim(), work.draft, work.id, work.paragraphStart);
                 } finally {
                     decoding = false;
                     if (work.draft && SystemClock.elapsedRealtime() - started > 650)
