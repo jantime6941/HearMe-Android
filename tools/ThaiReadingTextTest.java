@@ -1,0 +1,16 @@
+package com.hearme.app;
+
+public final class ThaiReadingTextTest {
+    private static void expect(String expected, String actual) {
+        if (!expected.equals(actual)) throw new AssertionError("Expected [" + expected + "] but got [" + actual + "]");
+    }
+    public static void main(String[] args) {
+        expect("นครราชสีมา", ThaiReadingText.join("นคร", "ราชศรีมา"));
+        expect("จังหวัดนครราชสีมา", ThaiReadingText.normalize("จังหวัดนคร ราชศรี มา"));
+        expect("เสียชีวิต", ThaiReadingText.join("เสีย", "ชีวิต"));
+        expect("ความคืบหน้า", ThaiReadingText.join("ความคืบ", "หน้า"));
+        expect("Hello world", ThaiReadingText.join("Hello", "world"));
+        expect("วันนี้ ไปเที่ยว", ThaiReadingText.normalize("วันนี้ ไปเที่ยว"));
+        System.out.println("ThaiReadingText checks passed");
+    }
+}
