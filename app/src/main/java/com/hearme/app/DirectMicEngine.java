@@ -16,11 +16,14 @@ final class DirectMicEngine {
         void text(String text, boolean draft, long segmentId, boolean paragraphStart);
         void failed(String message);
     }
-    private static final int RATE = 16000, CHUNK = RATE * 2;
+    private static final int RATE = 16000, BLOCK = RATE / 50;
+    private static final int MIN_CHUNK = RATE * 6 / 10;
+    private static final int TARGET_CHUNK = RATE * 18 / 10;
+    private static final int MAX_CHUNK = RATE * 28 / 10;
     private final Context context;
     private final String language;
     private final Callback callback;
-    private static final int PREVIEW = RATE * 9 / 10;
+    private static final int PREVIEW = RATE * 11 / 10;
     private static final class Work {
         final float[] audio;
         final boolean draft;
@@ -77,40 +80,57 @@ final class DirectMicEngine {
             if (local.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IllegalStateException("start");
             short[] read = new short[1024];
-            float[] frame = new float[CHUNK];
-            int at = 0;
-            long segmentId = 0;
-            long lastVoiceSample = -1;
+            float[] frame = new float[MAX_CHUNK];
+            int at = 0, quietFrames = 0;
+            double blockEnergy = 0;
+            boolean voiced = false, previewSent = false;
+            long segmentId = 0, segmentStart = 0, lastVoiceSample = -1;
             while (running) {
                 int n = local.read(read, 0, read.length, AudioRecord.READ_NON_BLOCKING);
                 if (n < 0) throw new IllegalStateException("read " + n);
                 if (n == 0) { SystemClock.sleep(15); continue; }
                 for (int i = 0; i < n && running; i++) {
-                    frame[at++] = read[i] / 32768f;
-                    if (at == PREVIEW && queue.isEmpty() && !decoding
+                    float sample = read[i] / 32768f;
+                    frame[at++] = sample;
+                    blockEnergy += (double) sample * sample;
+                    if (at % BLOCK != 0) continue;
+                    boolean active = Math.sqrt(blockEnergy / BLOCK) >= 0.003;
+                    blockEnergy = 0;
+                    if (active) {
+                        voiced = true;
+                        quietFrames = 0;
+                    } else quietFrames++;
+                    // Prefer a real pause to a fixed time cut. The hard limit
+                    // still bounds latency during uninterrupted speech.
+                    boolean naturalEnd = voiced && at >= MIN_CHUNK &&
+                            (quietFrames >= 16 || (at >= TARGET_CHUNK && quietFrames >= 6));
+                    boolean end = naturalEnd || at >= MAX_CHUNK;
+                    if (!end && voiced && !previewSent && at >= PREVIEW && quietFrames >= 3
+                            && queue.isEmpty() && !decoding
                             && SystemClock.elapsedRealtime() >= previewCooldown) {
                         int firstVoice = voiceBoundary(frame, at, true);
-                        boolean paragraphStart = startsParagraph(segmentId, firstVoice, lastVoiceSample);
+                        boolean paragraphStart = startsParagraph(segmentStart, firstVoice, lastVoiceSample);
                         float[] early = prepare(java.util.Arrays.copyOf(frame, at));
-                        if (early != null) queue.offer(new Work(early, true, segmentId, paragraphStart));
+                        if (early != null) previewSent = queue.offer(new Work(early, true, segmentId, paragraphStart));
                     }
-                    if (at != CHUNK) continue;
-                    double sum = 0, peak = 0;
-                    for (float x : frame) { sum += x * x; peak = Math.max(peak, Math.abs(x)); }
-                    double rms = Math.sqrt(sum / CHUNK);
-                    double db = 20 * Math.log10(Math.max(rms, 0.000001));
-                    callback.status(String.format(java.util.Locale.US,
-                            "ไมค์โดยตรง: %.1f dBFS", db));
-                    // Final work takes priority over optional previews.
+                    if (!end) continue;
+                    double sum = 0;
+                    for (int j = 0; j < at; j++) sum += (double) frame[j] * frame[j];
+                    double db = 20 * Math.log10(Math.max(Math.sqrt(sum / at), 0.000001));
+                    callback.status(String.format(java.util.Locale.US, "ไมค์โดยตรง: %.1f dBFS", db));
                     queue.removeIf(work -> work.draft);
-                    int firstVoice = voiceBoundary(frame, frame.length, true);
-                    int lastVoice = voiceBoundary(frame, frame.length, false);
-                    boolean paragraphStart = startsParagraph(segmentId, firstVoice, lastVoiceSample);
-                    if (lastVoice >= 0) lastVoiceSample = segmentId * CHUNK + lastVoice;
-                    Work finalWork = new Work(prepare(frame), false, segmentId++, paragraphStart);
+                    int firstVoice = voiceBoundary(frame, at, true);
+                    int lastVoice = voiceBoundary(frame, at, false);
+                    boolean paragraphStart = startsParagraph(segmentStart, firstVoice, lastVoiceSample);
+                    if (lastVoice >= 0) lastVoiceSample = segmentStart + lastVoice;
+                    Work finalWork = new Work(prepare(java.util.Arrays.copyOf(frame, at)), false, segmentId++, paragraphStart);
                     if (!queue.offer(finalWork)) { queue.poll(); queue.offer(finalWork); }
-                    frame = new float[CHUNK];
+                    segmentStart += at;
+                    frame = new float[MAX_CHUNK];
                     at = 0;
+                    quietFrames = 0;
+                    voiced = false;
+                    previewSent = false;
                 }
             }
         } catch (RuntimeException e) {
@@ -123,7 +143,7 @@ final class DirectMicEngine {
             }
         }
     }
-    // Presentation-only pause estimation; do not alter recognition input or scheduling.
+    // Detect approximate acoustic boundaries; not a linguistic word detector.
     private static int voiceBoundary(float[] audio, int length, boolean first) {
         int boundary = -1;
         final int block = RATE / 50;
@@ -137,9 +157,9 @@ final class DirectMicEngine {
         }
         return boundary;
     }
-    private static boolean startsParagraph(long id, int firstVoice, long lastVoice) {
-        return id == 0 || lastVoice < 0 ||
-                (firstVoice >= 0 && id * CHUNK + firstVoice - lastVoice >= RATE * 8 / 10);
+    private static boolean startsParagraph(long segmentStart, int firstVoice, long lastVoice) {
+        return segmentStart == 0 || lastVoice < 0 ||
+                (firstVoice >= 0 && segmentStart + firstVoice - lastVoice >= RATE * 8 / 10);
     }
 
     private float[] prepare(float[] audio) {
