@@ -1,8 +1,8 @@
-name: Build VoxSila Step 115 Live Mic Partials
+name: Build VoxSila Step 115.1 Arabic Digits
 
 on:
   push:
-    branches: [step-115-live-mic-partials]
+    branches: [step-115-1-arabic-digits]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step115-LiveMicPartials
+          name: VoxSila-Step115-1-ArabicDigits
           path: dist/VoxSila.apk
           if-no-files-found: error
