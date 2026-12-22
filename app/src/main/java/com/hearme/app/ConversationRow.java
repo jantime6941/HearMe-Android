@@ -7,7 +7,13 @@ final class ConversationRow {
             new java.util.concurrent.atomic.AtomicLong();
     final long id;
     final String text;
-    ConversationRow(long id, String text) { this.id = id; this.text = text; }
+    final boolean paragraphStart;
+    ConversationRow(long id, String text) { this(id, text, true); }
+    ConversationRow(long id, String text, boolean paragraphStart) {
+        this.id = id;
+        this.text = text;
+        this.paragraphStart = paragraphStart;
+    }
     static long nextId() {
         return LAST.updateAndGet(previous -> Math.max(previous + 1L,
                 android.os.SystemClock.elapsedRealtimeNanos()));
