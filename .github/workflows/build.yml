@@ -1,8 +1,8 @@
-name: Build VoxSila Step 117 Internal Live Captions
+name: Build VoxSila Step 118 Thai Context
 
 on:
   push:
-    branches: [step-117-internal-live-captions]
+    branches: [step-118-thai-context]
   workflow_dispatch:
 
 jobs:
@@ -24,6 +24,12 @@ jobs:
           mkdir -p /tmp/voxsila-filter-test
           javac -encoding UTF-8 -d /tmp/voxsila-filter-test app/src/main/java/com/hearme/app/MixedAudioEnhancer.java tools/MixedAudioEnhancerTest.java
           java -cp /tmp/voxsila-filter-test com.hearme.app.MixedAudioEnhancerTest
+
+      - name: Test Thai acoustic context alignment
+        run: |
+          mkdir -p /tmp/voxsila-thai-context
+          javac -encoding UTF-8 -d /tmp/voxsila-thai-context app/src/main/java/com/hearme/app/ThaiContextJoiner.java tools/ThaiContextJoinerTest.java
+          java -cp /tmp/voxsila-thai-context com.hearme.app.ThaiContextJoinerTest
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -127,6 +133,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step117-InternalLiveCaptions
+          name: VoxSila-Step118-ThaiContext
           path: dist/VoxSila.apk
           if-no-files-found: error
