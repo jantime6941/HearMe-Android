@@ -1,8 +1,8 @@
-name: Build VoxSila Step 115.1 Arabic Digits
+name: Build VoxSila Step 116 Reading Paragraphs
 
 on:
   push:
-    branches: [step-115-1-arabic-digits]
+    branches: [step-116-reading-paragraphs]
   workflow_dispatch:
 
 jobs:
@@ -127,6 +127,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step115-1-ArabicDigits
+          name: VoxSila-Step116-ReadingParagraphs
           path: dist/VoxSila.apk
           if-no-files-found: error
