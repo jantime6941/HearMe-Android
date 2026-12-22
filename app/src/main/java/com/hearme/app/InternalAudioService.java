@@ -600,6 +600,10 @@ public class InternalAudioService extends Service {
         String engineSource = null;
         LanguageConfig failedConfig = null;
         long autoEngineRetryAt = 0L;
+        float[] previousThaiTail = null;
+        String previousThaiText = "";
+        int previousThaiEpoch = -1;
+        long previousThaiId = -1, previousThaiEnd = -1, contextCooldown = 0;
         try {
             filters = new SpeechFilters(this);
             musicGate = new MusicGate(this);
@@ -880,6 +884,47 @@ public class InternalAudioService extends Service {
                             // Do not decode identical samples twice, or blacklist greetings.
                             filterStatus = filters.status() + " | ไม่พร้อมตรวจซ้ำด้วย AI ตัวที่สอง";
                         }
+                    }
+                    // Optional local acoustic context, limited to adjacent Thai-to-Thai
+                    // chunks. No model download, network request or text-only guessing.
+                    if ("th".equals(cfg.source) && "th".equals(cfg.target)
+                            && previousThaiTail != null && previousThaiEpoch == epoch
+                            && previousThaiId + 1 == chunk.segmentId
+                            && Math.abs(chunk.queuedAt - Math.round(chunk.samples.length * 1000.0 / ASR_RATE)
+                                    - previousThaiEnd) <= 350L
+                            && hasThaiText(text) && !isGreetingCandidate(text)
+                            && text.length() >= 6 && previousThaiText.length() >= 5
+                            && chunks.isEmpty() && isCurrentLanguage(epoch, cfg)
+                            && SystemClock.elapsedRealtime() >= contextCooldown
+                            && SystemClock.elapsedRealtime() - decodeStart <= 350L) {
+                        long contextStart = SystemClock.elapsedRealtime();
+                        try {
+                            float[] withContext = new float[previousThaiTail.length + recognitionAudio.length];
+                            System.arraycopy(previousThaiTail, 0, withContext, 0, previousThaiTail.length);
+                            System.arraycopy(recognitionAudio, 0, withContext, previousThaiTail.length, recognitionAudio.length);
+                            String alternative = engine.transcribe(withContext, ASR_RATE);
+                            String candidate = ThaiContextJoiner.choose(previousThaiText, text, alternative);
+                            if (!text.equals(candidate)) {
+                                text = candidate;
+                                filterStatus += " | ตรวจบริบทเสียงก่อนหน้า";
+                            }
+                        } catch (RuntimeException | LinkageError error) {
+                            android.util.Log.w("VoxSilaContext", "Optional context failed; keeping primary result", error);
+                            contextCooldown = SystemClock.elapsedRealtime() + 10000L;
+                        } finally {
+                            if (SystemClock.elapsedRealtime() - contextStart > 450L || !chunks.isEmpty())
+                                contextCooldown = Math.max(contextCooldown, SystemClock.elapsedRealtime() + 4000L);
+                        }
+                    }
+                    if ("th".equals(cfg.source) && "th".equals(cfg.target) && !text.isEmpty()) {
+                        previousThaiTail = java.util.Arrays.copyOfRange(recognitionAudio,
+                                Math.max(0, recognitionAudio.length - ASR_RATE * 8 / 10), recognitionAudio.length);
+                        previousThaiText = text;
+                        previousThaiEpoch = epoch;
+                        previousThaiId = chunk.segmentId;
+                        previousThaiEnd = chunk.queuedAt;
+                    } else {
+                        previousThaiTail = null;
                     }
                     long decodeMs = SystemClock.elapsedRealtime() - decodeStart;
                     if (!isCurrent(epoch)) continue;
@@ -1705,19 +1750,29 @@ public class InternalAudioService extends Service {
                 boolean continuous = !naturalEnd;
                 int end = continuous ? segmentAt
                         : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
+                // When forced to split Thai speech, prefer a recent quiet run.
+                // Carry every sample after the chosen boundary into the next chunk.
+                if (thai && continuous) end = recentQuietCut(segment, segmentAt);
                 int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
                 if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end), segmentId);
                     firstSegment = false;
                 }
-                // No re-decoding/duplication of the previous audio.
-                // A forced split must not require a new speech onset.
+                // Preserve the unconsumed tail instead of dropping a syllable.
+                int carry = continuous ? segmentAt - end : 0;
+                if (carry > 0) System.arraycopy(segment, end, segment, 0, carry);
                 segmentId++;
                 previewSent = false;
-                segmentAt = 0;
+                segmentAt = carry;
                 consecutive = 0;
                 activeFrames = 0;
                 silentFrames = 0;
+                for (int at = 0; at < carry; at += FRAME) {
+                    double e = 0;
+                    for (int i = at; i < at + FRAME; i++) e += (double) segment[i] * segment[i];
+                    if (Math.sqrt(e / FRAME) >= ACTIVE_RMS) { activeFrames++; silentFrames = 0; }
+                    else silentFrames++;
+                }
                 started = continuous;
                 continuation = continuous;
             } else if (preview != null && !previewSent && segmentAt >= PREVIEW_SAMPLES
@@ -1725,6 +1780,21 @@ public class InternalAudioService extends Service {
                 previewSent = true;
                 preview.accept(java.util.Arrays.copyOf(segment, segmentAt), segmentId);
             }
+        }
+
+        // Find the latest >=60 ms quiet run in the last 600 ms.
+        // If speech never pauses, keep the original hard limit.
+        private static int recentQuietCut(float[] audio, int length) {
+            int earliest = Math.max(FRAME, length - ASR_RATE * 6 / 10);
+            int run = 0;
+            for (int end = length; end - FRAME >= earliest; end -= FRAME) {
+                double energy = 0;
+                for (int i = end - FRAME; i < end; i++) energy += (double) audio[i] * audio[i];
+                if (Math.sqrt(energy / FRAME) < ACTIVE_RMS) {
+                    if (++run >= 3) return end; // middle of the quiet run, aligned to frames
+                } else run = 0;
+            }
+            return length;
         }
 
         private void append(float[] data) {
