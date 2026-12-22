@@ -432,6 +432,7 @@ public class FloatingService extends Service {
     }
 
     private void showLivePartial(String text) {
+        text = normalizeDigits(text);
         if (text.isEmpty() || text.equals(partial)) return;
         if (partialRowId == 0) partialRowId = ConversationRow.nextId();
         partial = text;
@@ -441,11 +442,19 @@ public class FloatingService extends Service {
         translatePartial();
     }
 
+    // Normalize Thai numeral glyphs without changing recognition timing or text.
+    private static String normalizeDigits(String text) {
+        return text == null ? "" : text.replace('๐', '0').replace('๑', '1')
+                .replace('๒', '2').replace('๓', '3').replace('๔', '4')
+                .replace('๕', '5').replace('๖', '6').replace('๗', '7')
+                .replace('๘', '8').replace('๙', '9');
+    }
+
     private String firstResult(Bundle result) {
         if (result == null) return "";
         ArrayList<String> texts = result.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (texts == null || texts.isEmpty() || texts.get(0) == null) return "";
-        return texts.get(0).trim();
+        return normalizeDigits(texts.get(0).trim());
     }
 
     private void beginRecognition() {
@@ -491,6 +500,8 @@ public class FloatingService extends Service {
 
     // The output language is independent of the recognition language.
     private String displayCaption(String original, String translated, boolean provisional) {
+        original = normalizeDigits(original);
+        translated = normalizeDigits(translated);
         String suffix = provisional ? ("en".equals(target) && !showBothLanguages
                 ? " (unconfirmed)" : " (ยังไม่ยืนยัน)") : "";
         if (showBothLanguages) {
