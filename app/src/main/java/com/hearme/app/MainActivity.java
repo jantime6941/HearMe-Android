@@ -59,7 +59,9 @@ public class MainActivity extends Activity {
     private long lastVersionTap;
     private final Runnable finishSplashTask = this::finishPremiumSplash;
     private boolean switchingToMicrophone;
-    private int mainFontSize = 22;
+    private static final int DEFAULT_MAIN_FONT = 16;
+    private static final String MAIN_FONT_PREF = "main_font_v116";
+    private int mainFontSize = DEFAULT_MAIN_FONT;
     private String pendingField;
     private int pendingValue;
     private boolean pendingConfirmed;
@@ -441,7 +443,7 @@ public class MainActivity extends Activity {
                 new int[]{PURPLE, 0xFFC6C0DC}));
         options.addView(displaySwitch, fullRow(0));
         addDivider(options);
-        mainFontSize = Math.max(14, Math.min(42, getSharedPreferences(PREF_UI, MODE_PRIVATE).getInt("main_font", 22)));
+        mainFontSize = Math.max(14, Math.min(42, getSharedPreferences(PREF_UI, MODE_PRIVATE).getInt(MAIN_FONT_PREF, DEFAULT_MAIN_FONT)));
         LinearLayout sizeRow = new LinearLayout(this);
         sizeRow.setGravity(Gravity.CENTER_VERTICAL);
         sizeRow.addView(label("A", 14, INK, true));
@@ -464,7 +466,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
-                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt("main_font", mainFontSize).apply();
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt(MAIN_FONT_PREF, mainFontSize).apply();
             }
         });
         // Usage guide now lives beside Settings, not inside the options panel.
@@ -1580,8 +1582,35 @@ public class MainActivity extends Activity {
         transcriptBody.addView(view,index,p);
     }
 
+    // Combine consecutive recognition chunks into reading paragraphs.
+    // Keep typed chat bubbles in chronological order and bilingual pairs intact.
+    private java.util.List<ConversationRow> readingParagraphs(java.util.List<ConversationRow> raw) {
+        java.util.ArrayList<ConversationRow> grouped = new java.util.ArrayList<>();
+        long previousId = Long.MIN_VALUE;
+        for (ConversationRow row : raw) {
+            if (row.text == null || row.text.trim().isEmpty()) continue;
+            boolean typedBetween = false;
+            for (Long typedId : typedIds) {
+                if (typedId > previousId && typedId < row.id) { typedBetween = true; break; }
+            }
+            int lastIndex = grouped.size() - 1;
+            ConversationRow last = lastIndex >= 0 ? grouped.get(lastIndex) : null;
+            if (last != null && !row.paragraphStart && !typedBetween
+                    && row.id > previousId && last.text.indexOf('\n') < 0 && row.text.indexOf('\n') < 0
+                    && last.text.length() < 500) {
+                grouped.set(lastIndex, new ConversationRow(last.id,
+                        last.text + " " + row.text.trim(), true));
+            } else {
+                grouped.add(new ConversationRow(row.id, row.text.trim(), true));
+            }
+            previousId = row.id;
+        }
+        return grouped;
+    }
+
     private void syncSpeechRows(java.util.List<ConversationRow> rows, String placeholder) {
         if (transcriptBody == null || captions == null) return;
+        rows = readingParagraphs(rows);
         boolean follow = nearTranscriptBottom();
         boolean changed = false;
         java.util.HashSet<Long> keep = new java.util.HashSet<>();
@@ -1598,7 +1627,7 @@ public class MainActivity extends Activity {
             if (view == null) {
                 view = label(row.text, mainFontSize, INK, false);
                 view.setLineSpacing(dp(1),1.0f);
-                view.setPadding(0,dp(6),dp(8),dp(6));
+                view.setPadding(0,dp(3),0,dp(3));
                 view.setTextIsSelectable(true);
                 speechViews.put(row.id,view);
                 insertConversationView(view,row.id,new LinearLayout.LayoutParams(-1,-2));
