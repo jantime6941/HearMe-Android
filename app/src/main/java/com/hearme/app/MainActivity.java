@@ -1006,6 +1006,15 @@ public class MainActivity extends Activity {
         TextView explanation = label(entry[thai ? 3 : 4], 17, INK, false);
         explanation.setLineSpacing(dp(4), 1.0f);
         body.addView(explanation, fullRow(10));
+        if (index == 3) {
+            TextView credit = label(helpText("การแปลข้ามภาษาใช้ Google Translate", "Cross-language translation is powered by Google Translate"), 14, INK, false);
+            body.addView(credit, fullRow(12));
+            Button learn = new Button(this);
+            learn.setAllCaps(false);
+            learn.setText("Google Translate / Google Cloud");
+            learn.setOnClickListener(v -> openTranslationReference());
+            body.addView(learn, fullRow(6));
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
@@ -1056,7 +1065,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 124.2)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 125)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1209,10 +1218,19 @@ public class MainActivity extends Activity {
 
     private boolean legalThai() { return "th".equals(HearMeText.uiLanguage()); }
 
+    private void openTranslationReference() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(LegalNotice.GOOGLE_TRANSLATION_URL)));
+        } catch (RuntimeException e) {
+            Toast.makeText(this, LegalNotice.GOOGLE_TRANSLATION_URL, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void showLegalTerms() {
         new AlertDialog.Builder(this)
                 .setTitle(helpText("ข้อตกลงการใช้งาน", "Terms of use"))
                 .setMessage(LegalNotice.terms(legalThai()))
+                .setNeutralButton("Google Translate", (d,w) -> openTranslationReference())
                 .setPositiveButton(android.R.string.ok, null).show();
     }
 
