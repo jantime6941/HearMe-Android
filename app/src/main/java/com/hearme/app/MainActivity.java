@@ -1048,7 +1048,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 122.1)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 123)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2333,6 +2333,16 @@ public class MainActivity extends Activity {
             showStatusMessage(HearMeText.t("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ"));
             return;
         }
+        String sourceCode = selectedInternalSource();
+        if (!LiveCaptionText.supportsInternalSource(sourceCode)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(helpText("ภาษาเสียงภายในยังไม่รองรับ", "Internal audio language unavailable"))
+                    .setMessage(helpText("ภาษาไอริชและเอสเปรันโตยังไม่รองรับการถอดเสียงภายในเครื่อง แต่เลือกเป็นภาษาซับสำหรับแปลได้ กรุณาเลือกภาษาเสียงอื่น",
+                            "Irish and Esperanto are not available for internal-audio transcription, but remain translation targets. Please select another speech language."))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
         if (!ensureAudioDisclosure(true, this::requestInternalAudio)) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, INTERNAL_MIC_REQUEST);
@@ -2343,11 +2353,6 @@ public class MainActivity extends Activity {
                 && !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, INTERNAL_NOTIFICATION_REQUEST);
-            return;
-        }
-        String sourceCode = selectedInternalSource();
-        if ("ga".equals(sourceCode) || "eo".equals(sourceCode)) {
-            showStatusMessage(HearMeText.t("Whisper Tiny ยังไม่รองรับภาษาเสียงนี้ กรุณาเลือกภาษาอื่น"));
             return;
         }
         if ("th".equals(sourceCode) || "auto".equals(sourceCode)) WhisperEngine.prepareLanguage(this, sourceCode);
