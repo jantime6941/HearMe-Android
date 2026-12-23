@@ -41,7 +41,12 @@ public class FloatingWindowManager {
         }
     };
     private LinearLayout root, captionPanel, controls, menuBody;
-    private TextView caption, opacityLabel;
+    private TextView caption, opacityLabel, translationCredit;
+    private boolean translationCreditVisible;
+    public void setTranslationCredit(boolean visible) {
+        translationCreditVisible = visible;
+        if (translationCredit != null) translationCredit.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
     private Button arrow;
     private ScrollView captionScroll, settingsScroll;
     private WindowManager.LayoutParams params;
@@ -164,6 +169,7 @@ public class FloatingWindowManager {
         resetReading();
         captionPanel = null; controls = null; menuBody = null; caption = null;
         captionScroll = null; settingsScroll = null; opacityLabel = null;
+        translationCredit = null; translationCreditVisible = false;
         arrow = null; params = null; panelBackground = null;
     }
 
@@ -425,7 +431,8 @@ public class FloatingWindowManager {
         caption.setShadowLayer(dp(2),0,0,Color.BLACK);
         captionScroll.addView(caption,new ScrollView.LayoutParams(-1,-2));
         addFull(captionPanel,captionScroll,0,-2);
-        TextView translationCredit = label("Translations: Google Translate", 11);
+        translationCredit = label("Powered by Google Translate", 11);
+        translationCredit.setVisibility(translationCreditVisible ? View.VISIBLE : View.GONE);
         translationCredit.setGravity(Gravity.CENTER);
         translationCredit.setShadowLayer(dp(2), 0, 0, Color.BLACK);
         addFull(captionPanel, translationCredit, 0, -2);
