@@ -15,8 +15,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 public class TermsActivity extends Activity {
-    private static final int TERMS_VERSION = 1;
-    private static final String PREF = "voxsila_terms";
+    private static final int TERMS_VERSION = LegalNotice.VERSION;
+    private static final String PREF = LegalNotice.PREF;
     private boolean thai;
     private boolean checked;
     private SharedPreferences consent;
@@ -96,8 +96,8 @@ public class TermsActivity extends Activity {
         root.addView(features, featureParams);
 
         TextView billing = label(t(
-            "แผนที่เสนอ: สำหรับผู้มีสิทธิ์ทดลองใช้ฟรี 7 วัน หลังจากนั้นคิด 299 บาททุก 6 เดือนและต่ออายุอัตโนมัติจนกว่าจะยกเลิก ยกเลิกก่อนช่วงทดลองสิ้นสุดเพื่อหลีกเลี่ยงค่าบริการ ราคาเป็นตัวอย่างสำหรับประเทศไทย",
-            "Proposed plan: Eligible users receive a 7-day free trial, then THB 299 every 6 months, automatically renewing until canceled. Cancel before the trial ends to avoid charges. Example price for Thailand."), 15, false);
+            "แผนที่เสนอ: สำหรับผู้มีสิทธิ์ทดลองใช้ฟรี 7 วัน หลังจากนั้นคิด 299 บาททุก 6 เดือนและต่ออายุอัตโนมัติจนกว่าจะยกเลิก ยกเลิกก่อนช่วงทดลองสิ้นสุดผ่าน Google Play > การชำระเงินและการสมัครใช้บริการ > การสมัครใช้บริการ เพื่อหลีกเลี่ยงค่าบริการ ราคาเป็นตัวอย่างสำหรับประเทศไทย",
+            "Proposed plan: Eligible users receive a 7-day free trial, then THB 299 every 6 months, automatically renewing until canceled. Cancel before the trial ends in Google Play > Payments & subscriptions > Subscriptions to avoid charges. Example price for Thailand."), 15, false);
         root.addView(billing);
 
         TextView notice = label(t(
@@ -172,24 +172,23 @@ public class TermsActivity extends Activity {
         brand.setTextColor(0xFF6738D4);
         root.addView(brand);
         root.addView(label(t("ข้อตกลงการใช้งาน", "Terms of use"), 28, true));
-        TextView intro = label(t("โปรดอ่านก่อนเริ่มใช้งาน • ฉบับทดสอบ 1", "Please read before continuing • Test version 1"), 15, false);
+        TextView intro = label(t("โปรดอ่านก่อนเริ่มใช้งาน • ฉบับทดสอบ 2", "Please read before continuing • Test version 2"), 15, false);
         intro.setPadding(0, dp(8), 0, dp(16));
         root.addView(intro);
 
-        TextView body = label(t(
-            "1. การใช้งาน\nVoxSila ช่วยแปลงเสียงเป็นข้อความและแปลภาษาเพื่อการสื่อสาร ผลลัพธ์อาจผิดพลาดหรือล่าช้า ไม่ควรใช้เป็นแหล่งข้อมูลเดียวสำหรับเหตุฉุกเฉิน การแพทย์ หรือการตัดสินใจสำคัญ\n\n"
-            + "2. การรับเสียงและสิทธิ์\nแอปจะขอสิทธิ์ไมโครโฟน การจับเสียงภายใน หน้าต่างลอย หรือการแจ้งเตือนตามฟังก์ชันที่เลือกใช้ การยอมรับข้อตกลงนี้ไม่ได้เปิดสิทธิ์เหล่านั้นโดยอัตโนมัติ โปรดเคารพความเป็นส่วนตัวของผู้อื่นและขออนุญาตเมื่อจำเป็น\n\n"
-            + "3. ข้อมูลและความเป็นส่วนตัว\nเสียงภายในประมวลผลบนเครื่อง บริการรู้จำเสียงของ Android อาจใช้เครือข่ายตามผู้ให้บริการ การแปล ML Kit ทำบนเครื่อง แต่อาจใช้อินเทอร์เน็ตเพื่อดาวน์โหลดโมเดลและ SDK อาจส่งข้อมูลการใช้งานหรือวินิจฉัย โครงการทดสอบนี้ไม่มีเซิร์ฟเวอร์ VoxSila สำหรับรับเสียงหรือข้อความตามการออกแบบปัจจุบัน การตั้งค่าและโมเดลอยู่บนเครื่อง และซับอาจอยู่ในสถานะหน้าจอชั่วคราว\n\n"
-            + "4. การยอมรับ\nแอปบันทึกเวอร์ชันและเวลาที่ยอมรับไว้ในเครื่อง หากไม่ยอมรับสามารถออกจากแอปได้ เมื่อมีการเปลี่ยนข้อตกลงเวอร์ชันใหม่อาจต้องยอมรับอีกครั้ง\n\n"
-            + "เอกสารนี้เป็นร่างสำหรับทดสอบ ไม่ใช่นโยบายความเป็นส่วนตัวฉบับเผยแพร่",
-            "1. Use\nVoxSila provides speech-to-text and translation for communication. Results may be inaccurate or delayed. Do not rely on it alone in emergencies, medical situations or important decisions.\n\n"
-            + "2. Audio and permissions\nMicrophone, device audio capture, overlay and notification permissions are requested for the features you select. Accepting these terms does not grant those permissions. Respect others' privacy and obtain permission when required.\n\n"
-            + "3. Data and privacy\nDevice audio is processed locally. Android speech recognition may use the network depending on the provider. ML Kit translation runs on-device, but model downloads and SDK usage or diagnostic metrics may use the network. The current test project is designed without a VoxSila server for audio or transcripts. Preferences and models are stored on-device; captions may appear in temporary screen state.\n\n"
-            + "4. Acceptance\nThe version and time of acceptance are stored on this device. You may exit if you disagree. A new version of the terms may require acceptance again.\n\n"
-            + "This is a test draft, not a published privacy policy."), 16, false);
+        TextView body = label(LegalNotice.terms(thai), 16, false);
         body.setPadding(dp(16), dp(16), dp(16), dp(16));
         body.setBackground(background(0xFFFFFFFF, 0xFFE3DBF7, 18));
         root.addView(body, new LinearLayout.LayoutParams(-1, -2));
+
+        Button privacy = new Button(this);
+        privacy.setAllCaps(false);
+        privacy.setText(t("อ่านนโยบายความเป็นส่วนตัว", "Read privacy notice"));
+        privacy.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle(t("นโยบายความเป็นส่วนตัว", "Privacy notice"))
+                .setMessage(LegalNotice.privacy(thai))
+                .setPositiveButton(android.R.string.ok, null).show());
+        root.addView(privacy, new LinearLayout.LayoutParams(-1, -2));
 
         CheckBox confirm = new CheckBox(this);
         confirm.setText(t("ฉันได้อ่านและยอมรับข้อตกลงการใช้งาน", "I have read and accept the terms of use"));
