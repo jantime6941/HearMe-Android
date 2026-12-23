@@ -1,8 +1,8 @@
-name: Build VoxSila Step 122.1 Single Typed Message
+name: Build VoxSila Step 123 Multilingual Quality
 
 on:
   push:
-    branches: [step-122-1-single-typed-line]
+    branches: [step-123-multilingual-quality]
   workflow_dispatch:
 
 jobs:
@@ -145,6 +145,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step122-1-SingleTypedMessage
+          name: VoxSila-Step123-MultilingualQuality
           path: dist/VoxSila.apk
           if-no-files-found: error
