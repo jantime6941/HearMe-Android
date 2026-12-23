@@ -548,6 +548,8 @@ public class MainActivity extends Activity {
         TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
         transcriptHeader.addView(transcriptHeading, new LinearLayout.LayoutParams(0,-2,1f));
         transcriptCard.addView(transcriptHeader, fullRow(0));
+        TextView translationCredit = label(helpText("คำแปล (ถ้ามี) โดย Google Translate", "Translations, when shown, powered by Google Translate"), 11, INK, false);
+        transcriptCard.addView(translationCredit, fullRow(2));
         transcriptScroll = new ScrollView(this);
         transcriptScroll.setFillViewport(true);
         transcriptBody = new LinearLayout(this);
@@ -1033,6 +1035,7 @@ public class MainActivity extends Activity {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(24), dp(12), dp(24), dp(16));
         body.addView(label("VoxSila", 24, INK, true), fullRow(0));
+        body.addView(label("Translation powered by Google Translate (ML Kit)", 13, INK, false), fullRow(4));
         body.addView(label(helpText("ตัวช่วยอ่านซับและแปลภาษาจากเสียงพูด",
                 "Speech captions and translation for everyone"), 16, INK, false), fullRow(8));
         TextView version = label(helpText("เวอร์ชัน ", "Version ") + appVersionLabel(), 16, PURPLE, true);
