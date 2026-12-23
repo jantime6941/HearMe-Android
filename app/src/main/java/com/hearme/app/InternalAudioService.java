@@ -324,7 +324,7 @@ public class InternalAudioService extends Service {
     }
     private static boolean supported(String source, String target) {
         return source != null && target != null
-                && ((MainActivity.AUTO_SOURCE_ENABLED && "auto".equals(source)) || (!"eo".equals(source) && !"ga".equals(source)
+                && ((MainActivity.AUTO_SOURCE_ENABLED && "auto".equals(source)) || (LiveCaptionText.supportsInternalSource(source)
                 && TranslateLanguage.getAllLanguages().contains(source)))
                 && TranslateLanguage.getAllLanguages().contains(target);
     }
@@ -619,6 +619,7 @@ public class InternalAudioService extends Service {
         String previousThaiText = "";
         int previousThaiEpoch = -1;
         long previousThaiId = -1, previousThaiEnd = -1, contextCooldown = 0;
+        long foreignRecheckAfter = 0;
         try {
             filters = new SpeechFilters(this);
             musicGate = new MusicGate(this);
@@ -678,10 +679,12 @@ public class InternalAudioService extends Service {
                                 if (musicGate.mixedMusic && filters.hasDenoiser())
                                     clean = filters.attenuateNonSpeech(clean);
                                 if (previewCurrent(draft) && chunks.isEmpty()) {
-                                    String draftText = engine.transcribe(clean, ASR_RATE);
+                                    float[] draftAudio = !"th".equals(engineSource) && musicGate.clearSpeech
+                                            ? draft.samples : clean;
+                                    String draftText = engine.transcribe(draftAudio, ASR_RATE);
                                     if (!"th".equals(engineSource)) draftText = LiveCaptionText.clean(draftText);
                                     if (!draftText.trim().isEmpty() && (!"th".equals(engineSource) || !isGreetingCandidate(draftText))
-                                            && (!"ko".equals(engineSource) || !LiveCaptionText.needsKoreanRecheck(draftText)))
+                                            && ("th".equals(engineSource) || !LiveCaptionText.needsRecheck(draftText)))
                                         publishPreview(draft, draftText);
                                 }
                             }
@@ -768,9 +771,9 @@ public class InternalAudioService extends Service {
                     // speech and unknown scenes. Only mixed music/speech gets
                     // a gentle speech-guided attenuation pass.
                     long adaptiveStart = SystemClock.elapsedRealtime();
-                    // Korean trial: preserve original consonants in confidently clean speech.
+                    // Preserve original consonants for all manual Whisper languages when speech is clean.
                     // Speech validation remains active and mixed/noisy audio retains enhancement.
-                    float[] recognitionAudio = "ko".equals(cfg.source) && musicGate.clearSpeech
+                    float[] recognitionAudio = !"th".equals(cfg.source) && !"auto".equals(cfg.source) && musicGate.clearSpeech
                             ? chunk.samples : cleaned;
                     if (musicGate.mixedMusic && filters.hasDenoiser()) {
                         // Only apply the new spectral filter when music AND speech
@@ -781,6 +784,7 @@ public class InternalAudioService extends Service {
                     long adaptiveMs = SystemClock.elapsedRealtime() - adaptiveStart;
                     filterStatus += musicGate.mixedMusic && filters.hasDenoiser() && filters.spectralApplied
                             ? " | ลดเพลงอัตโนมัติ: กรองความถี่"
+                            : recognitionAudio == chunk.samples && musicGate.clearSpeech ? " | ใช้เสียงพูดต้นฉบับ"
                             : recognitionAudio != cleaned ? " | ลดเพลงอัตโนมัติ: ทำงาน"
                             : " | ลดเพลงอัตโนมัติ: ใช้เสียงเดิม";
                     if (!isCurrent(epoch)) continue;
@@ -790,20 +794,32 @@ public class InternalAudioService extends Service {
                     String text = recognized.text;
                     String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
                     if (!"th".equals(spokenLanguage)) text = LiveCaptionText.clean(text);
-                    // Recheck suspicious editorial-looking Korean output only when idle.
-                    // This is an alternative acoustic decode, not a fixed phrase blacklist.
-                    if ("ko".equals(cfg.source) && LiveCaptionText.needsKoreanRecheck(text)
-                            && recognitionAudio != chunk.samples && chunks.isEmpty()
+                    // Compare a second acoustic path for suspicious fragments or repeated
+                    // phrases. Never strip legitimate spoken repetition, and never queue
+                    // extra inference when the worker is already behind.
+                    if (!"th".equals(cfg.source) && !"auto".equals(cfg.source)
+                            && LiveCaptionText.needsRecheck(text)
+                            && cleaned != chunk.samples && chunks.isEmpty()
+                            && SystemClock.elapsedRealtime() >= foreignRecheckAfter
                             && SystemClock.elapsedRealtime() - decodeStart <= 400L
                             && isCurrentLanguage(epoch, cfg)) {
+                        long recheckStart = SystemClock.elapsedRealtime();
                         try {
-                            String alternative = LiveCaptionText.clean(engine.transcribe(chunk.samples, ASR_RATE));
-                            if (LiveCaptionText.preferKoreanAlternative(text, alternative)) {
+                            float[] secondAudio = recognitionAudio == chunk.samples ? cleaned : chunk.samples;
+                            String alternative = LiveCaptionText.clean(engine.transcribe(secondAudio, ASR_RATE));
+                            if (isCurrentLanguage(epoch, cfg) && (LiveCaptionText.preferAlternative(text, alternative)
+                                    || ("ko".equals(cfg.source) && LiveCaptionText.preferKoreanAlternative(text, alternative)
+                                        && !LiveCaptionText.needsRecheck(alternative)))) {
                                 text = alternative;
-                                filterStatus += " | ตรวจซ้ำเสียงเกาหลีต้นฉบับ";
+                                filterStatus += " | ตรวจซ้ำเสียงต้นฉบับ/เสียงกรอง";
                             }
-                        } catch (RuntimeException | LinkageError error) {
-                            android.util.Log.w("VoxSilaKorean", "Optional recheck failed", error);
+                        } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
+                            android.util.Log.w("VoxSilaMultilingual", "Optional recheck failed", error);
+                            foreignRecheckAfter = SystemClock.elapsedRealtime() + 10000L;
+                        } finally {
+                            long now = SystemClock.elapsedRealtime();
+                            if (now - recheckStart > 400L || !chunks.isEmpty())
+                                foreignRecheckAfter = Math.max(foreignRecheckAfter, now + 4000L);
                         }
                     }
                     if ("auto".equals(cfg.source)) {
@@ -1216,7 +1232,7 @@ public class InternalAudioService extends Service {
                                     Math.max(a.audioMs, b.queuedAt - a.queuedAt + a.audioMs), b.queuedAt,
                                     a.asrQueueMs + b.asrQueueMs, a.filterMs + b.filterMs, a.tagMs + b.tagMs,
                                     a.maskMs + b.maskMs, a.asrMs + b.asrMs, 0, 0, 0, b.segmentId);
-                            item = new TranslationChunk(item.text + " " + next.text, item.epoch,
+                            item = new TranslationChunk(LiveCaptionText.joinSource(item.text, next.text, spoken), item.epoch,
                                     item.config, merged, item.spokenLanguage, item.queuedAt);
                         }
                     }
