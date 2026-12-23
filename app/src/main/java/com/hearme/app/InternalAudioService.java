@@ -392,7 +392,7 @@ public class InternalAudioService extends Service {
     }
     public static boolean resumeCapture() {
         InternalAudioService s = activeInstance;
-        return s != null && s.changePause(false);
+        return s != null && LegalNotice.audioAllowed(s, true) && s.changePause(false);
     }
     private boolean changePause(boolean pause) {
         synchronized (captureLock) {
@@ -1591,6 +1591,10 @@ public class InternalAudioService extends Service {
             return START_NOT_STICKY;
         }
         if (started) return START_NOT_STICKY;
+        if (!LegalNotice.audioAllowed(this, true)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         started = true;
         captureActive = true;
         activeInstance = this;
@@ -1625,7 +1629,6 @@ public class InternalAudioService extends Service {
                     new AudioPlaybackCaptureConfiguration.Builder(projection)
                             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                             .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                             .build();
             sessionStartedAt = SystemClock.elapsedRealtime();
             resetBenchmark();
