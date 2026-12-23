@@ -18,5 +18,28 @@ final class LiveCaptionText {
         // Avoid combining independent sentences or explicit speaker changes.
         return !a.matches("(?s).*[.!?。！？]$") && !b.matches("^\\s*[-–—].*");
     }
+    // An editorial-looking bracketed fragment is a reason to verify,
+    // not proof that the words are invented. Preserve confirmed speech.
+    static boolean needsKoreanRecheck(String text) {
+        if (text == null) return false;
+        String s = text.trim();
+        if (!s.startsWith("[")) return false;
+        int close = s.indexOf(']');
+        return close < 0 || s.substring(close + 1).trim().isEmpty();
+    }
+    private static String hangul(String value) {
+        return value.replaceAll("[^가-힣]", "");
+    }
+    static boolean preferKoreanAlternative(String original, String alternative) {
+        if (!needsKoreanRecheck(original) || alternative == null
+                || alternative.trim().isEmpty() || needsKoreanRecheck(alternative)) return false;
+        String a = hangul(original), b = hangul(alternative);
+        if (b.length() < 4 || b.length() > Math.max(12, a.length() * 2)) return false;
+        // Require a shared acoustic-text anchor; never substitute an unrelated guess.
+        for (int i = 0; i + 3 <= a.length(); i++) {
+            if (b.contains(a.substring(i, i + 3))) return true;
+        }
+        return false;
+    }
     private LiveCaptionText() {}
 }
