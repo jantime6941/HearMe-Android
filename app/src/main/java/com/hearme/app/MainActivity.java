@@ -1048,7 +1048,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 123.1)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 123.2)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2208,8 +2208,16 @@ public class MainActivity extends Activity {
             if (!currentStatus.contentEquals(status.getText())) status.setText(currentStatus);
             restoredInternal = false;
             restoredSpeechRows.clear();
-            syncSpeechRows(InternalAudioService.getConversationRows(),
-                    HearMeText.t("กำลังรอซับจากเสียงภายในเครื่อง..."));
+            String rawStatus = InternalAudioService.getCaptureStatus();
+            String waiting = HearMeText.t("กำลังรอซับจากเสียงภายในเครื่อง...");
+            if (rawStatus.startsWith("ระบบถอดเสียงกำลังเริ่มใหม่"))
+                waiting = helpText("กำลังเริ่มระบบถอดเสียงใหม่…", "Restarting speech recognition…");
+            else if (rawStatus.startsWith("กำลังโหลด AI"))
+                waiting = helpText("กำลังโหลดโมเดลภาษา…", "Loading speech model…");
+            else if (rawStatus.contains("สัญญาณเงียบ (0)") || rawStatus.contains("ยังไม่ได้ข้อมูลเสียง"))
+                waiting = helpText("ยังไม่ได้รับเสียงภายในเครื่อง — ลองเปิดวิดีโอที่รองรับ",
+                        "No playback audio yet — try a supported video.");
+            syncSpeechRows(InternalAudioService.getConversationRows(), waiting);
         } else if (internal && (internalWasActive || (internalStartDeadline != 0 && now >= internalStartDeadline))) {
             internalWasActive = false;
             internalStartDeadline = 0;
