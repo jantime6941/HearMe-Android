@@ -130,6 +130,10 @@ public class FloatingService extends Service {
             return START_NOT_STICKY;
         }
         if (listening) return START_NOT_STICKY;
+        if (!LegalNotice.audioAllowed(this, false)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             setStatus("ไม่มีสิทธิ์ใช้ไมโครโฟน");
