@@ -474,6 +474,11 @@ public class MainActivity extends Activity {
         // Usage guide now lives beside Settings, not inside the options panel.
         // Keep support/privacy/about implementations for the release checklist,
         // but remove their standalone rows from the test UI.
+        addDivider(options);
+        addHelpRow(options, helpText("ข้อตกลงการใช้งาน", "Terms of use"), this::showLegalTerms);
+        addHelpRow(options, helpText("นโยบายความเป็นส่วนตัว", "Privacy notice"), this::showPrivacyNotice);
+        addHelpRow(options, helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"), this::withdrawAudioPermission);
+        addHelpRow(options, helpText("แจ้งปัญหา", "Report an issue"), this::showIssueReport);
         setSettingsOpen(false);
         settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
@@ -956,7 +961,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 110.1)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 120)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1106,25 +1111,57 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void showPrivacyNotice() {
-        String message = helpText(
-                "ร่างสำหรับเวอร์ชันทดสอบ — ยังไม่ใช่นโยบายฉบับเผยแพร่\n\n"
-                + "การรับเสียง: คุณเป็นผู้กดเริ่มและหยุด แอปขอสิทธิ์ไมโครโฟนหรือจับเสียงภายในที่ Android และแอปต้นทางอนุญาต รวมถึงสิทธิ์ซับลอยและการแจ้งเตือนตามการใช้งาน\n\n"
-                + "การประมวลผล: เสียงภายในถอดเสียงบนเครื่อง ไมโครโฟนใช้บริการรู้จำเสียงของ Android ซึ่งอาจใช้เครือข่ายตามผู้ให้บริการ การแปล ML Kit ทำบนเครื่อง แต่อาจใช้อินเทอร์เน็ตดาวน์โหลดโมเดล และ SDK อาจส่งข้อมูลการใช้งานหรือวินิจฉัย\n\n"
-                + "การเก็บข้อมูล: โปรเจกต์ปัจจุบันไม่มีเซิร์ฟเวอร์ VoxSila สำหรับรับเสียงหรือข้อความ ไม่มีบัญชีผู้ใช้หรือ SDK โฆษณาที่ระบุไว้ ซับอยู่ในหน่วยความจำของเซสชันและอาจอยู่ในสถานะหน้าจอชั่วคราวของ Android การตั้งค่าและโมเดลเก็บบนเครื่อง ล้างได้ผ่านการตั้งค่า Android\n\n"
-                + "การแจ้งปัญหา: แอปไม่ส่งรายงานอัตโนมัติ ผู้ใช้เลือกแชร์รายละเอียดเองโดยไม่มีเสียงหรือข้อความซับแนบอัตโนมัติ\n\n"
-                + "ควรได้รับอนุญาตก่อนถอดเสียงการสนทนาส่วนตัว ข้อมูลผู้รับผิดชอบ ช่องทางติดต่อ วันที่มีผล และการตรวจสอบ SDK ต้องทำให้ครบก่อนเผยแพร่จริง",
-                "Test-version draft — not a published privacy policy.\n\n"
-                + "Audio: You start and stop capture. The app requests microphone or permitted Android playback capture, overlay and notification permissions as needed.\n\n"
-                + "Processing: Device audio is recognized locally. The Android speech recognition provider may use network processing. ML Kit translation runs on-device; model downloads and SDK usage or diagnostic metrics may use the network.\n\n"
-                + "Storage: The current project has no VoxSila server for audio or transcript uploads, user accounts or identified advertising SDK. Captions are in session memory and may appear in temporary Android UI state. Preferences and models are on the device and can be cleared in Android settings.\n\n"
-                + "Issue reports: Nothing is sent automatically. You choose to share your description; audio and transcripts are not attached automatically.\n\n"
-                + "Obtain permission when required before transcribing private conversations. Developer identity, contact details, effective date and SDK review must be completed before publication.");
+    private boolean legalThai() { return "th".equals(HearMeText.uiLanguage()); }
+
+    private void showLegalTerms() {
         new AlertDialog.Builder(this)
-                .setTitle(HearMeText.t("นโยบายความเป็นส่วนตัว"))
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
+                .setTitle(helpText("ข้อตกลงการใช้งาน", "Terms of use"))
+                .setMessage(LegalNotice.terms(legalThai()))
+                .setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    private void showPrivacyNotice() {
+        new AlertDialog.Builder(this)
+                .setTitle(helpText("นโยบายความเป็นส่วนตัว", "Privacy notice"))
+                .setMessage(LegalNotice.privacy(legalThai()))
+                .setNeutralButton(helpText("ตั้งค่าสิทธิ์ Android", "Android permissions"), (d,w) ->
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName()))))
+                .setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    private boolean ensureAudioDisclosure(boolean playback, Runnable continueCapture) {
+        if (LegalNotice.audioAllowed(this, playback)) return true;
+        if (!LegalNotice.accepted(this)) {
+            startActivity(new Intent(this, TermsActivity.class));
+            finish();
+            return false;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(playback ? helpText("อนุญาตรับเสียงภายใน", "Allow playback audio")
+                        : helpText("อนุญาตไมโครโฟน", "Allow microphone"))
+                .setMessage(LegalNotice.audioDisclosure(legalThai(), playback))
+                .setNegativeButton(helpText("ไม่อนุญาต", "Decline"), null)
+                .setPositiveButton(helpText("อนุญาตและดำเนินการต่อ", "Allow and continue"), (d,w) -> {
+                    if (LegalNotice.allowAudio(this, playback)) continueCapture.run();
+                }).show();
+        return false;
+    }
+
+    private void withdrawAudioPermission() {
+        new AlertDialog.Builder(this)
+                .setTitle(helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"))
+                .setMessage(helpText("หยุดรับเสียงทันที และถามการอนุญาตใหม่เมื่อกดเริ่มครั้งต่อไป",
+                        "Stop audio capture now and ask again before the next session."))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(helpText("ถอนการอนุญาต", "Withdraw"), (d,w) -> {
+                    LegalNotice.revokeAudio(this);
+                    if (service != null) { service.stopListening(); service.hideFloatingWindow(); }
+                    stopService(new Intent(this, InternalAudioService.class));
+                    starting = false;
+                    internalStartDeadline = 0;
+                    refreshButtons();
+                }).show();
     }
 
     private void addAppLanguageChoice(LinearLayout parent) {
@@ -2107,6 +2144,7 @@ public class MainActivity extends Activity {
 
     private void startListening() {
         if (service == null || service.isListening() || starting || InternalAudioService.isCaptureActive()) return;
+        if (!ensureAudioDisclosure(false, this::startListening)) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
             return;
@@ -2163,6 +2201,7 @@ public class MainActivity extends Activity {
             showStatusMessage(HearMeText.t("กรุณาหยุดระบบเดิมก่อนเริ่มทดสอบ"));
             return;
         }
+        if (!ensureAudioDisclosure(true, this::requestInternalAudio)) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, INTERNAL_MIC_REQUEST);
             return;
@@ -2197,7 +2236,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != INTERNAL_AUDIO_REQUEST) return;
         internalRequestPending = false;
-        if (resultCode != RESULT_OK || data == null) {
+        if (resultCode != RESULT_OK || data == null || !LegalNotice.audioAllowed(this, true)) {
             showStatusMessage(HearMeText.t("ยกเลิกการทดสอบเสียงภายในเครื่อง"));
             refreshButtons();
             return;
