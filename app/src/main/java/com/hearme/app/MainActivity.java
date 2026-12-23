@@ -1048,7 +1048,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 122)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 122.1)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1490,9 +1490,31 @@ public class MainActivity extends Activity {
         p.topMargin = dp(6);
         typedViews.add(bubble);
         insertConversationView(bubble, id, p);
+        refreshTypedPresentation();
         captions.setVisibility(View.GONE);
         refreshOppositeText();
         return bubble;
+    }
+
+    // Face-to-face mode mirrors the latest typed message without piling up
+    // bubbles. Keep all saved messages and pending translation jobs intact,
+    // and restore ordinary chat history when leaving this mode.
+    private void refreshTypedPresentation() {
+        for (int i = 0; i < typedViews.size(); i++) {
+            TextView view = typedViews.get(i);
+            boolean latest = i == typedViews.size() - 1;
+            view.setVisibility(!faceMode || latest ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) view.getLayoutParams();
+            p.width = faceMode ? -1 : -2;
+            p.gravity = faceMode ? Gravity.START : Gravity.RIGHT;
+            p.topMargin = faceMode ? 0 : dp(6);
+            view.setLayoutParams(p);
+            view.setMaxWidth(faceMode ? Integer.MAX_VALUE
+                    : Math.max(dp(100), getResources().getDisplayMetrics().widthPixels - dp(100)));
+            view.setBackground(faceMode ? null : shape(0xFFEAE1FF, 0xFFEAE1FF, 16));
+            view.setPadding(faceMode ? 0 : dp(12), faceMode ? dp(3) : dp(8),
+                    faceMode ? 0 : dp(12), faceMode ? dp(3) : dp(8));
+        }
     }
 
     private String typedFailure(TypedTranslation job, String reason) {
@@ -1918,6 +1940,7 @@ public class MainActivity extends Activity {
         faceButton.setContentDescription(HearMeText.t(enabled
                 ? "ปิดโหมดสนทนาสองฝั่ง" : "เปิดโหมดสนทนาสองฝั่ง"));
         faceButton.setSelected(enabled);
+        refreshTypedPresentation();
         applyFaceRatio();
         refreshOppositeText();
         scrollTranscriptToEnd();
@@ -1928,7 +1951,7 @@ public class MainActivity extends Activity {
         String latest="";
         for (int i=transcriptBody.getChildCount()-1;i>=1;i--) {
             View child=transcriptBody.getChildAt(i);
-            if (child instanceof TextView && child.getTag() instanceof Long) {
+            if (child instanceof TextView && child.getVisibility() == View.VISIBLE && child.getTag() instanceof Long) {
                 latest=((TextView)child).getText().toString(); break;
             }
         }
