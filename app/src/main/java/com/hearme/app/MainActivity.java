@@ -949,28 +949,75 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    // The tutorial never starts capture or requests permissions. The same pages
+    // are shown on first launch and whenever the separate book button is tapped.
     private void showUsageGuide() {
-        String[] steps = {
-                "เลือกแหล่งเสียง: ไมโครโฟน หรือเสียงภายในเครื่อง",
-                "เลือกภาษาเสียงและภาษาซับในการตั้งค่า",
-                "กดเริ่ม แล้วอนุญาตสิทธิ์ที่จำเป็น",
-                "กดหยุดเพื่อหยุดฟัง หรือเปิดซับหน้าจอลอย",
-                "เสียงภายในเครื่องใช้ได้เฉพาะแอปที่อนุญาตให้จับเสียง"
+        showGuidePage(0);
+    }
+
+    private void showGuidePage(int page) {
+        if (isFinishing() || isDestroyed()) return;
+        final String[][] pages = {
+                {"📖", "ยินดีต้อนรับสู่ VoxSila", "Welcome to VoxSila", "อ่านคำพูดเป็นซับและแปลภาษาเพื่อช่วยสื่อสารในชีวิตประจำวัน\n\nเรียนรู้ทีละหน้า หรือกดข้ามเพื่อเริ่มใช้แอป เปิดบทสอนซ้ำได้จากปุ่ม 📖 บนหน้าหลัก", "Read speech as captions and translate to communicate in everyday life.\n\nFollow the short guide or skip it. Tap 📖 on the main screen to return anytime."},
+                {"⚙︎  •  🎬", "ดูหนังและ YouTube", "Movies and YouTube", "กด ⚙︎ ตั้งค่า → แหล่งเสียง → ภายในเครื่อง\n\nเหมาะกับหนัง ซีรีส์ YouTube และคลิปในแอปที่อนุญาตให้ Android รับเสียงสื่อ แอปบางแห่งหรือเนื้อหาที่มีการป้องกันอาจไม่รองรับ", "Tap ⚙︎ Settings → Audio source → Internal audio.\n\nUse this for movies, series, YouTube and videos from apps that allow Android playback capture. Some apps or protected content may not work."},
+                {"⚙︎  •  🎤", "ฟังเสียงคนรอบตัว", "Listen to people nearby", "กด ⚙︎ ตั้งค่า → แหล่งเสียง → ไมโครโฟน\n\nเหมาะกับการคุยกับคนรอบตัว เรียน ประชุม หรือดูทีวีจริง ควรแจ้งผู้พูดและขออนุญาตเมื่อจำเป็น", "Tap ⚙︎ Settings → Audio source → Microphone.\n\nUse it for conversations, lessons, meetings or a physical TV. Inform speakers and obtain permission where required."},
+                {"🌐", "เลือกภาษาเสียงและภาษาซับ", "Choose speech and caption languages", "ใน ⚙︎ ตั้งค่า เลือกภาษาเสียงของผู้พูด และภาษาซับที่อยากอ่าน\n\nไทย → ไทย : ถอดเสียงภาษาไทย\nเกาหลี → เกาหลี : ถอดเสียงเกาหลี\nเกาหลี → ไทย : แปลเป็นภาษาไทย\n\nเลือกภาษาเดียวกันถ้าไม่ต้องการแปล", "In ⚙︎ Settings, select the spoken language and the language you want to read.\n\nThai → Thai: Thai captions\nKorean → Korean: Korean captions\nKorean → Thai: Thai translation\n\nUse the same language if you do not want translation."},
+                {"▶  /  ■", "เริ่มและหยุดรับเสียง", "Start and stop listening", "กด ▶ ปุ่มกลางเพื่อเริ่ม และอนุญาตสิทธิ์รับเสียงเมื่อระบบถาม\n\nกด ■ ปุ่มเดิมเพื่อหยุด เมื่อเริ่มรอบใหม่ ข้อความเดิมอาจถูกล้าง หากต้องการเก็บข้อความ ให้อ่านหรือคัดลอกก่อนเริ่มรอบใหม่", "Tap the center ▶ button to start and allow audio access when prompted.\n\nTap the same button ■ to stop. Starting a new session may clear previous text; read or copy any text you need first."},
+                {"CC", "เปิดหน้าต่างซับลอย", "Open floating captions", "หลังเริ่มรับเสียงแล้ว กดปุ่ม CC ด้านล่างซ้าย\n\nครั้งแรกอาจต้องอนุญาตให้ VoxSila แสดงทับแอปอื่นในหน้าตั้งค่าของ Android แล้วกลับมาแตะ CC อีกครั้ง", "After starting audio capture, tap CC at the bottom left.\n\nOn first use, Android may require permission to display over other apps. Enable it for VoxSila, return, and tap CC again."},
+                {"⌂  →  ▶", "ออกไปดูแอปอื่น", "Go to another app", "เมื่อซับลอยเปิดแล้ว กดปุ่ม Home ของมือถือ หรือปัดขึ้นเพื่อกลับหน้าหลักของ Android แล้วเปิด YouTube หรือแอปที่ต้องการ\n\nไม่ต้องกดหยุดรับเสียงหรือบังคับปิด VoxSila ซับลอยจะแสดงระหว่างที่เซสชันยังทำงานและแอปต้นทางอนุญาตให้รับเสียง", "With floating captions open, press your phone's Home button or use the Home gesture, then open YouTube or another app.\n\nDo not stop capture or force-close VoxSila. Captions can remain visible while the session is active and the source permits audio capture."},
+                {"↔  ↕", "ลากซับลอย", "Move floating captions", "แตะค้างบริเวณแถบด้านบนของหน้าต่างซับลอย ทางซ้ายของ ▼ และ × แล้วลากไปตำแหน่งที่อ่านสะดวก เช่น ด้านบนหรือด้านล่างของวิดีโอ", "Touch and hold the top strip of the floating window, to the left of ▼ and ×, then drag it to a comfortable reading position."},
+                {"▼  A  A", "ปรับหน้าต่างซับลอย", "Customize floating captions", "กด ▼ เพื่อเปิดตั้งค่าซับลอย เลือกภาษา ปรับแถบ A–A เพื่อเปลี่ยนขนาดตัวอักษร และปรับความทึบพื้นหลัง 0–100%\n\n0% คือพื้นหลังโปร่งใส ส่วน 100% คือพื้นหลังทึบ กด ▲ เพื่อพับเมนู", "Tap ▼ to open floating settings. Select languages, adjust the A–A font-size slider, and change background opacity from 0 to 100%.\n\n0% is transparent; 100% is opaque. Tap ▲ to collapse the menu."},
+                {"⌨  ➤", "พิมพ์ข้อความเพื่อสื่อสาร", "Type to communicate", "กดปุ่มแป้นพิมพ์ด้านล่างขวา พิมพ์ข้อความแล้วกด ➤ เพื่อส่งไปแสดงในหน้าสนทนา กด × ที่ช่องพิมพ์เพื่อปิดช่องพิมพ์", "Tap the keyboard button at the bottom right, type a message and tap ➤ to display it in the conversation. Tap × on the composer to close it."},
+                {"⇅", "สนทนาสองฝั่ง", "Face-to-face conversation", "กด ⇅ ด้านบนเพื่อเปิดโหมดสนทนาสองฝั่ง ให้คนที่นั่งตรงข้ามอ่านข้อความได้ ลากแถบแบ่งหน้าจอเพื่อปรับพื้นที่ และกด ⇅ อีกครั้งเพื่อกลับหน้าหลัก", "Tap ⇅ at the top for face-to-face mode so the person opposite you can read. Drag the divider to adjust space and tap ⇅ again to return."},
+                {"⚙︎  /  i", "ตั้งค่าและความเป็นส่วนตัว", "Settings and privacy", "⚙︎ ใช้เปลี่ยนภาษาแอป แหล่งเสียง ภาษาเสียง ภาษาซับ และขนาดตัวอักษร\n\ni ใช้อ่านข้อตกลง นโยบายความเป็นส่วนตัว ถอนการอนุญาตรับเสียง และแจ้งปัญหา", "⚙︎ changes app language, audio source, speech language, caption language and text size.\n\ni opens terms, privacy notice, audio permission withdrawal and issue reporting."},
+                {"×  /  ■", "ปิดซับและสิ้นสุดการใช้งาน", "Close captions and stop", "กด × ที่ซับลอยเพื่อปิดหน้าต่าง การปิดซับลอยอย่างเดียวไม่ได้หยุดรับเสียงเสมอไป\n\nกลับ VoxSila แล้วกด ■ หยุด หรือสิ้นสุดการรับเสียงจากการแจ้งเตือนของ Android หากต้องการถอนสิทธิ์รับเสียง ให้เปิด i → 🎤", "Tap × on floating captions to close the window. Closing the window alone may not stop audio capture.\n\nReturn to VoxSila and tap ■ Stop or end capture from the Android notification. To withdraw audio permission, open i → 🎤."},
+                {"✓", "พร้อมเริ่มใช้งาน", "Ready to get started", "เลือกแหล่งเสียงให้เหมาะกับสถานการณ์ เลือกภาษา แล้วกดเริ่มได้เลย\n\nหากต้องการทบทวน กด 📖 ข้างปุ่ม i ได้ทุกเวลา", "Choose an audio source, select languages and start listening.\n\nTap 📖 beside i whenever you want to review this guide."}
         };
-        StringBuilder message = new StringBuilder();
-        for (int i = 0; i < steps.length; i++) {
-            if (i > 0) message.append("\n\n");
-            message.append(i + 1).append(". ").append(HearMeText.t(steps[i]));
-        }
-        boolean first = !getSharedPreferences(PREF_UI, MODE_PRIVATE).getBoolean("onboarding_done_v1", false);
-        new AlertDialog.Builder(this)
+        final int index = Math.max(0, Math.min(page, pages.length - 1));
+        final boolean thai = "th".equals(HearMeText.uiLanguage());
+        final String[] entry = pages[index];
+        final boolean last = index == pages.length - 1;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(12), dp(20), dp(16));
+        TextView progress = label(helpText("ขั้นตอน ", "Step ") + (index + 1) + " / " + pages.length,
+                13, PURPLE, true);
+        body.addView(progress, fullRow(0));
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(pages.length);
+        bar.setProgress(index + 1);
+        bar.setProgressTintList(ColorStateList.valueOf(PURPLE));
+        body.addView(bar, fullRow(6));
+        TextView symbol = label(entry[0], 32, PURPLE, true);
+        symbol.setGravity(Gravity.CENTER);
+        symbol.setMinHeight(dp(72));
+        symbol.setBackground(shape(0xFFF0E9FF, 0xFFD5C9FA, 18));
+        body.addView(symbol, fullRow(16));
+        TextView heading = label(entry[thai ? 1 : 2], 22, INK, true);
+        body.addView(heading, fullRow(12));
+        TextView explanation = label(entry[thai ? 3 : 4], 17, INK, false);
+        explanation.setLineSpacing(dp(4), 1.0f);
+        body.addView(explanation, fullRow(10));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle("📖 " + HearMeText.t("วิธีใช้งาน"))
-                .setMessage(message.toString())
-                .setPositiveButton(HearMeText.t("เข้าใจแล้ว"), (dialog, which) ->
-                        getSharedPreferences(PREF_UI, MODE_PRIVATE).edit()
-                                .putBoolean("onboarding_done_v1", true).apply())
-                .setCancelable(!first)
-                .show();
+                .setView(scroll)
+                .setCancelable(false)
+                .setNegativeButton(helpText("ข้าม", "Skip"), (dialog, which) -> finishUsageGuide())
+                .setPositiveButton(last ? helpText("เริ่มใช้งาน", "Get started") : helpText("ถัดไป", "Next"),
+                        (dialog, which) -> {
+                            if (last) finishUsageGuide();
+                            else showGuidePage(index + 1);
+                        });
+        if (index > 0) builder.setNeutralButton(helpText("ย้อนกลับ", "Back"),
+                (dialog, which) -> showGuidePage(index - 1));
+        builder.show();
+    }
+
+    private void finishUsageGuide() {
+        getSharedPreferences(PREF_UI, MODE_PRIVATE).edit()
+                .putBoolean("onboarding_done_v1", true).apply();
     }
 
     private String helpText(String thai, String english) {
@@ -1001,7 +1048,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 121.3)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 122)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
