@@ -287,6 +287,8 @@ public class InternalAudioService extends Service {
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private static volatile String captionText = "";
     // Main-thread committed display rows; immutable snapshots for the activity.
+    private static volatile boolean translatedHistory, latestTranslated;
+    static boolean hasTranslatedHistory() { return translatedHistory; }
     private static volatile java.util.List<ConversationRow> conversationRows = java.util.Collections.emptyList();
     // Called on the main thread. A provisional row is never stored in history.
     static java.util.List<ConversationRow> getConversationRows() {
@@ -350,7 +352,7 @@ public class InternalAudioService extends Service {
         s.clearPreview();
         // Discard pending display lines on either language change.
         if (s.floatingManager != null) {
-            try { s.floatingManager.updateReadingCaption(""); }
+            try { s.floatingManager.updateReadingCaption(""); s.floatingManager.setTranslationCredit(false); }
             catch (RuntimeException e) { s.hideOverlay(); }
         }
         if (targetChanged) {
@@ -358,6 +360,7 @@ public class InternalAudioService extends Service {
             s.history.clear();
             captionText = "";
             conversationRows = java.util.Collections.emptyList();
+            translatedHistory = latestTranslated = false;
         }
         s.resetBenchmark();
         s.aiStatus = isCapturePaused() ? "หยุดรับเสียงแล้ว — ตั้งค่าภาษาใหม่แล้ว"
@@ -418,6 +421,7 @@ public class InternalAudioService extends Service {
             history.clear();
             captionText = "";
             conversationRows = java.util.Collections.emptyList();
+            translatedHistory = latestTranslated = false;
             sessionStartedAt = SystemClock.elapsedRealtime();
             firstCaptionMs = -1;
             resetBenchmark();
@@ -452,6 +456,7 @@ public class InternalAudioService extends Service {
             }
             if (!floatingManager.show()) return false;
             floatingManager.setLowLatencyReading("auto".equals(languageConfig.source));
+            floatingManager.setTranslationCredit(!history.isEmpty() && latestTranslated);
             floatingManager.showReadingCaption(history.isEmpty() ? "" : history.peekLast());
             return true;
         } catch (RuntimeException e) { return false; }
@@ -528,6 +533,8 @@ public class InternalAudioService extends Service {
             long now = SystemClock.elapsedRealtime();
             if (benchmarkFirstMs < 0) benchmarkFirstMs = now - benchmarkStartedAt;
             benchmarkPublished++;
+            latestTranslated = sourceText != null && !cfg.source.equals(cfg.target);
+            if (latestTranslated) translatedHistory = true;
             if (sourceText != null) {
                 lastTranslationSource = sourceText;
                 lastTranslationTarget = text;
@@ -553,6 +560,7 @@ public class InternalAudioService extends Service {
             if (floatingManager != null) {
                 try {
                     floatingManager.setLowLatencyReading("auto".equals(cfg.source));
+                    if (latestTranslated) floatingManager.setTranslationCredit(true);
                     floatingManager.updateReadingCaption(text);
                 }
                 catch (RuntimeException e) { hideOverlay(); }
@@ -1600,6 +1608,7 @@ public class InternalAudioService extends Service {
         activeInstance = this;
         captionText = "";
         conversationRows = java.util.Collections.emptyList();
+        translatedHistory = latestTranslated = false;
         String source = intent.getStringExtra(EXTRA_SOURCE);
         String target = intent.getStringExtra(EXTRA_TARGET);
         if (!MainActivity.AUTO_SOURCE_ENABLED && (source == null || "auto".equals(source)))
