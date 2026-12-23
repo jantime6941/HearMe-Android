@@ -4,9 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 final class LegalNotice {
-    static final int VERSION = 3;
+    static final int VERSION = 4;
     static final String PREF = "voxsila_terms";
-    static final String MIC = "mic_disclosure_v2", PLAYBACK = "playback_disclosure_v2";
+    static final String MIC = "mic_disclosure_v3", PLAYBACK = "playback_disclosure_v3";
+    static final String GOOGLE_TRANSLATION_URL = "https://cloud.google.com/translate";
     private LegalNotice() {}
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE); }
     static boolean accepted(Context c) { return prefs(c).getInt("accepted_version", 0) == VERSION; }
@@ -17,10 +18,10 @@ final class LegalNotice {
         return accepted(c) && prefs(c).edit().putBoolean(playback ? PLAYBACK : MIC, true).commit();
     }
     static void revokeAudio(Context c) {
-        prefs(c).edit().remove(MIC).remove(PLAYBACK).apply();
+        prefs(c).edit().remove(MIC).remove(PLAYBACK).remove("mic_disclosure_v2").remove("playback_disclosure_v2").apply();
     }
     static String terms(boolean th) {
-        return th ? "1. วัตถุประสงค์และข้อจำกัด\nVoxSila เป็นเครื่องมือช่วยอ่านเสียงและสื่อสาร ผลถอดเสียงและคำแปลอาจผิด ตกหล่น หรือล่าช้า โปรดตรวจสอบจากต้นฉบับ ไม่ใช้เป็นแหล่งข้อมูลเดียวในเหตุฉุกเฉิน การแพทย์ กฎหมาย การเงิน หรือเรื่องสำคัญ\n\n"
+        return (th ? "1. วัตถุประสงค์และข้อจำกัด\nVoxSila เป็นเครื่องมือช่วยอ่านเสียงและสื่อสาร ผลถอดเสียงและคำแปลอาจผิด ตกหล่น หรือล่าช้า โปรดตรวจสอบจากต้นฉบับ ไม่ใช้เป็นแหล่งข้อมูลเดียวในเหตุฉุกเฉิน การแพทย์ กฎหมาย การเงิน หรือเรื่องสำคัญ\n\n"
             + "2. การใช้โดยชอบ\nใช้กับเสียงที่คุณมีสิทธิ์เข้าถึงและประมวลผลตามกฎหมายเท่านั้น แจ้งผู้เกี่ยวข้องและขออนุญาตเมื่อจำเป็น ห้ามใช้เพื่อเฝ้าติดตาม แอบฟังโดยมิชอบ คุกคาม ละเมิดความเป็นส่วนตัว หรือนำข้อความส่วนบุคคลไปเผยแพร่โดยไม่มีสิทธิ์\n\n"
             + "3. ลิขสิทธิ์\nการมีสิทธิ์รับชมไม่ได้หมายถึงมีสิทธิ์คัดลอก แปล เผยแพร่ หรือขายเนื้อหานั้นทุกกรณี ใช้เพื่ออ่านหรือสื่อสารโดยชอบตามกฎหมายและเงื่อนไขของแหล่งเนื้อหา ห้ามหลบเลี่ยงมาตรการป้องกันหรือเผยแพร่ซับที่ไม่มีสิทธิ์ VoxSila ไม่ใช่ผู้ให้บริการ YouTube หรือแพลตฟอร์มสื่ออื่น\n\n"
             + "4. การรับเสียง\nคุณเลือกแหล่งเสียงและกดเริ่มเอง แอปขอสิทธิ์แยกต่างหาก สามารถหยุดและถอนความยินยอมรับเสียงผ่านปุ่ม i (ข้อมูล) ได้ การยอมรับเงื่อนไขไม่ใช่ความยินยอมแทนบุคคลอื่น\n\n"
@@ -31,7 +32,10 @@ final class LegalNotice {
             + "3. Copyright\nPermission to view content does not always include permission to copy, translate, distribute or sell it. Use for lawful reading and communication in accordance with applicable law and source terms. Do not circumvent protections or distribute unauthorized captions. VoxSila is not affiliated with YouTube or other media platforms.\n\n"
             + "4. Audio controls\nYou choose the source and initiate capture. Separate permissions are required. You may stop and withdraw audio consent from the i (Information) menu. Accepting terms is not consent on behalf of other people.\n\n"
             + "5. Membership\nThis test build does not charge money. Proposed global plan: eligible users receive 7 days free, then automatic renewal every six months after billing is launched and the purchase is confirmed. Thailand reference price: THB 299. Actual price, currency, taxes and availability depend on the Google Play account country or region. Price, trial eligibility and cancellation terms must be shown before purchase. Statutory refund and consumer rights remain unaffected.\n\n"
-            + "6. User rights\nNothing excludes rights or liability that cannot lawfully be excluded. Exit if you disagree. Material changes will require renewed acceptance.";
+            + "6. User rights\nNothing excludes rights or liability that cannot lawfully be excluded. Exit if you disagree. Material changes will require renewed acceptance.") + "\n\n" + translationNotice(th);
+    }
+    static String translationNotice(boolean th) {
+        return (th ? "7. การแปลอัตโนมัติจาก Google\nVoxSila ใช้ Google ML Kit สำหรับแปลภาษา ไม่ใช่สำหรับถอดเสียงภายในทุกภาษา คำแปลอัตโนมัติอาจผิดพลาด Google ไม่รับประกันผลการแปลตามคำชี้แจงต้นฉบับด้านล่าง VoxSila ไม่ใช่ผลิตภัณฑ์ของ Google และคำชี้แจงนี้ไม่ตัดสิทธิ์ตามกฎหมายของผู้ใช้" : "7. Google-powered automatic translation\nVoxSila uses Google ML Kit for translation, not for all speech recognition. VoxSila is not affiliated with Google. This notice does not waive statutory consumer rights.") + "\n\n" + "THIS SERVICE MAY CONTAIN TRANSLATIONS POWERED BY GOOGLE. GOOGLE DISCLAIMS ALL WARRANTIES RELATED TO THE TRANSLATIONS, EXPRESS OR IMPLIED, INCLUDING ANY WARRANTIES OF ACCURACY, RELIABILITY, AND ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT." + "\n\n" + GOOGLE_TRANSLATION_URL;
     }
     static String privacy(boolean th) {
         return th ? "นโยบายความเป็นส่วนตัวฉบับทดสอบ (23 ธันวาคม 2569) — ยังไม่ใช่ฉบับพร้อมเผยแพร่\n\n"
@@ -39,13 +43,13 @@ final class LegalNotice {
             + "การประมวลผล: เสียงภายในและไมค์สำรองถอดเสียงบนเครื่อง ไมโครโฟนปกติใช้บริการรู้จำเสียง Android ซึ่งอาจส่งเสียงไปยังผู้ให้บริการตามการตั้งค่าและนโยบายของบริการ การแปล Google ML Kit ทำบนเครื่อง แต่ Google อาจรับข้อมูลอุปกรณ์ แอป ประสิทธิภาพ และการวินิจฉัย รวมถึงการเชื่อมต่อเพื่อดาวน์โหลดโมเดล\n\n"
             + "การเก็บและเปิดเผย: โค้ดฉบับนี้ไม่ได้ตั้งใจบันทึกไฟล์เสียงหรือส่งซับไปเซิร์ฟเวอร์ VoxSila ไม่มีระบบบัญชีหรือเรียกเก็บเงินจริง ข้อความอยู่ในหน่วยความจำและอาจอยู่ในสถานะหน้าจอชั่วคราวของ Android การตั้งค่าและโมเดลอยู่บนเครื่อง ผู้ให้บริการภายนอกอาจมีระยะเวลาเก็บและที่ตั้งประมวลผลต่างกัน\n\n"
             + "การควบคุม: กดหยุดหรือสิ้นสุดจากการแจ้งเตือน ถอนการอนุญาตรับเสียงผ่านปุ่ม i (ข้อมูล) หรือเพิกถอนสิทธิ์ Android ได้ ล้างข้อมูลแอปผ่านการตั้งค่า Android เพื่อลบข้อมูลที่แอปเก็บบนเครื่อง การล้างเครื่องไม่ลบข้อมูลที่ผู้ให้บริการอื่นเก็บไว้\n\n"
-            + "ก่อนเผยแพร่ต้องระบุผู้ควบคุมข้อมูล ช่องทางติดต่อ ฐานกฎหมาย ระยะเวลาเก็บข้อมูล ผู้รับข้อมูล การโอนต่างประเทศ และวิธีใช้สิทธิ์ตามกฎหมาย พร้อมตรวจ SDK และเผยแพร่นโยบายผ่าน URL สาธารณะ\n\nGoogle Privacy: https://policies.google.com/privacy\nML Kit: https://developers.google.com/ml-kit/terms"
+            + "สิทธิและทางเลือก: ไม่จำเป็นต้องอนุญาตรับเสียงเพื่ออ่านคู่มือหรือเงื่อนไข แต่จะใช้ซับจากเสียงไม่ได้หากไม่อนุญาต การถอนสิทธิ์ไม่กระทบการประมวลผลที่ชอบด้วยกฎหมายก่อนถอน ตามกฎหมายที่ใช้บังคับ เจ้าของข้อมูลอาจมีสิทธิขอเข้าถึง แก้ไข ลบ จำกัด คัดค้าน โอนย้ายข้อมูล และร้องเรียนต่อหน่วยงานกำกับดูแล\n\nการแจ้งปัญหา: แอปสร้างรายงานจากข้อความที่ผู้ใช้กรอก เวอร์ชันแอปและ Android เพื่อแชร์ผ่านแอปที่ผู้ใช้เลือก ไม่แนบเสียง ซับ หรือบันทึกวินิจฉัยโดยอัตโนมัติ ไม่ควรใส่ข้อมูลส่วนบุคคลของผู้อื่น\n\nก่อนเผยแพร่ต้องระบุผู้ควบคุมข้อมูล ช่องทางติดต่อ ฐานกฎหมาย ระยะเวลาเก็บข้อมูล ผู้รับข้อมูล การโอนต่างประเทศ และวิธีใช้สิทธิ์ตามกฎหมาย พร้อมตรวจ SDK และเผยแพร่นโยบายผ่าน URL สาธารณะ\n\nGoogle Privacy: https://policies.google.com/privacy\nML Kit: https://developers.google.com/ml-kit/terms"
             : "Test privacy notice (23 December 2026) — not ready for public release.\n\n"
             + "Data and purpose: Selected audio, speech and typed text, languages and preferences are used to provide captions and translation. Terms acceptance version/time and audio permission choices are stored locally.\n\n"
             + "Processing: Playback audio and direct-mic fallback are recognized locally. Standard Android speech recognition may send audio to its provider according to service settings and policies. Google ML Kit translation runs on-device; Google may receive device, app, performance and diagnostic data, and connections are used for model downloads.\n\n"
             + "Storage and disclosure: This build is not designed to save audio files or upload transcripts to a VoxSila server. No account or actual billing is implemented. Text is in memory and may appear in temporary Android UI state. Preferences and models are stored locally. Third-party providers may have different retention periods and processing locations.\n\n"
             + "Controls: Stop capture in the app or from its notification. Withdraw audio permission from the i (Information) menu or revoke Android permissions. Clear app data in Android settings to remove local app data; this does not delete third-party records.\n\n"
-            + "Before release, complete controller identity/contact, legal bases, retention, recipients, international transfers and rights request procedures, audit SDKs and publish a public policy URL.\n\nGoogle Privacy: https://policies.google.com/privacy\nML Kit: https://developers.google.com/ml-kit/terms";
+            + "Rights and choices: Audio access is optional for reading help or terms but necessary for speech captions. Withdrawal does not affect prior lawful processing. Subject to applicable law, data subjects may request access, correction, deletion, restriction, objection, portability and complain to a supervisory authority.\n\nIssue reports: The app prepares the text you enter, app version and Android version for sharing through an app you select. It does not automatically attach audio, transcripts or diagnostic logs. Avoid including other people's personal data.\n\nBefore release, complete controller identity/contact, legal bases, retention, recipients, international transfers and rights request procedures, audit SDKs and publish a public policy URL.\n\nGoogle Privacy: https://policies.google.com/privacy\nML Kit: https://developers.google.com/ml-kit/terms";
     }
     static String audioDisclosure(boolean th, boolean playback) {
         if (playback) return th ? "VoxSila จะรับเสียงสื่อจากแอปที่ Android และแอปต้นทางอนุญาตเพื่อสร้างซับบนเครื่อง แม้สลับไปแอปอื่นขณะกำลังรับเสียง ไม่จับภาพหน้าจอเพื่อสร้างซับ ไม่หลบเลี่ยงข้อจำกัดของแอปต้นทาง กรุณาใช้เฉพาะเสียงที่คุณมีสิทธิ์ กดหยุดหรือสิ้นสุดจากการแจ้งเตือน และถอนการอนุญาตได้ผ่านปุ่ม i (ข้อมูล)"
