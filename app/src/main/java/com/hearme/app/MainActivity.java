@@ -362,7 +362,7 @@ public class MainActivity extends Activity {
         gearParams.topMargin = 0;
         header.addView(settingsButton, gearParams);
 
-        // Guide is always reachable beside Settings, using a plain letter, not emoji.
+        // Information and usage guide have separate header buttons.
         Button guideButton = new Button(this);
         guideButton.setText("i");
         guideButton.setTextSize(18);
@@ -385,6 +385,24 @@ public class MainActivity extends Activity {
         guideParams.rightMargin = dp(56);
         header.addView(guideButton, guideParams);
 
+        Button bookButton = new Button(this);
+        bookButton.setText("📖");
+        bookButton.setTextSize(22);
+        bookButton.setAllCaps(false);
+        bookButton.setGravity(Gravity.CENTER);
+        bookButton.setPadding(0, 0, 0, 0);
+        bookButton.setMinWidth(0); bookButton.setMinimumWidth(0);
+        bookButton.setMinHeight(0); bookButton.setMinimumHeight(0);
+        bookButton.setBackgroundTintList(null);
+        bookButton.setBackground(shape(0xFFFCFAFF, 0xFFD5C9FA, 26));
+        bookButton.setElevation(dp(4));
+        bookButton.setContentDescription(HearMeText.t("วิธีใช้งาน"));
+        bookButton.setOnClickListener(v -> { setSettingsOpen(false); showUsageGuide(); });
+        android.widget.FrameLayout.LayoutParams bookParams = new android.widget.FrameLayout.LayoutParams(
+                dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
+        bookParams.rightMargin = dp(112);
+        header.addView(bookButton, bookParams);
+
         faceButton = new Button(this);
         faceButton.setText("⇅");
         faceButton.setTextSize(25);
@@ -404,7 +422,7 @@ public class MainActivity extends Activity {
         });
         android.widget.FrameLayout.LayoutParams faceParams = new android.widget.FrameLayout.LayoutParams(
                 dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
-        faceParams.rightMargin = dp(112);
+        faceParams.rightMargin = dp(168);
         header.addView(faceButton, faceParams);
 
         layout.addView(header, new LinearLayout.LayoutParams(-1, dp(48)));
@@ -920,8 +938,6 @@ public class MainActivity extends Activity {
                 .setView(scroll)
                 .setPositiveButton(helpText("ปิด", "Close"), null)
                 .create();
-        addHelpRow(body, "📖 " + helpText("วิธีใช้งาน", "How to use"),
-                () -> { dialog.dismiss(); showUsageGuide(); });
         addHelpRow(body, "📄 " + helpText("ข้อตกลงการใช้งาน", "Terms of use"),
                 () -> { dialog.dismiss(); showLegalTerms(); });
         addHelpRow(body, "🔒 " + helpText("นโยบายความเป็นส่วนตัว", "Privacy notice"),
@@ -985,7 +1001,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 121.2)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 121.3)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
