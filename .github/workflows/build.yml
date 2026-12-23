@@ -1,8 +1,8 @@
-name: Build VoxSila Step 122 Interactive Guide
+name: Build VoxSila Step 122.1 Single Typed Message
 
 on:
   push:
-    branches: [step-122-interactive-guide]
+    branches: [step-122-1-single-typed-line]
   workflow_dispatch:
 
 jobs:
@@ -145,6 +145,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step122-InteractiveGuide
+          name: VoxSila-Step122-1-SingleTypedMessage
           path: dist/VoxSila.apk
           if-no-files-found: error
