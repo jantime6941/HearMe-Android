@@ -179,7 +179,9 @@ public class WhisperEngine {
 
         // Keep Thai and manual models unchanged. Auto uses one extra worker
         // on multicore devices; benchmark on actual hardware before further tuning.
-        int threads = "auto".equals(language) ? Math.max(2, Math.min(3, Runtime.getRuntime().availableProcessors())) : 2;
+        int cores = Runtime.getRuntime().availableProcessors();
+        int threads = "auto".equals(language) ? Math.max(2, Math.min(3, cores))
+                : !"th".equals(language) && cores >= 6 ? 3 : 2;
         model.setNumThreads(threads);
         model.setProvider("cpu");
         model.setDebug(false);
