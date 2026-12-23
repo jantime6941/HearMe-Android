@@ -60,7 +60,11 @@ public class FloatingWindowManager {
     private static final long READING_HOLD_MS = 2000L;
     private static final int MAX_WAITING_LINES = 4;
     private static final int AUTO_WAITING_LINES = 2;
-    private boolean lowLatencyReading;
+    private boolean lowLatencyReading, foreignLiveReading;
+    public void setForeignLiveReading(boolean enabled) { foreignLiveReading = enabled; }
+    private long readingHoldMs() {
+        return foreignLiveReading ? (readingLines.size() >= 2 ? 850L : 1400L) : READING_HOLD_MS;
+    }
     private int waitingLimit() { return lowLatencyReading ? AUTO_WAITING_LINES : MAX_WAITING_LINES; }
     public int getReadingPendingLines() { return readingLines.size(); }
     public void setLowLatencyReading(boolean enabled) { lowLatencyReading = enabled; }
@@ -249,7 +253,7 @@ public class FloatingWindowManager {
         readingHandler.removeCallbacks(advanceReading);
         if (!readingMode || caption == null || root == null || readingLines.isEmpty()) return;
         long now = android.os.SystemClock.elapsedRealtime();
-        long wait = readingLine.isEmpty() ? 0L : READING_HOLD_MS - (now - readingShownAt);
+        long wait = readingLine.isEmpty() ? 0L : readingHoldMs() - (now - readingShownAt);
         if (wait > 0) {
             readingHandler.postDelayed(advanceReading, wait);
             return;
@@ -267,7 +271,7 @@ public class FloatingWindowManager {
         latest = readingLine;
         caption.setText(readingLine);
         readingShownAt = now;
-        if (!readingLines.isEmpty()) readingHandler.postDelayed(advanceReading, READING_HOLD_MS);
+        if (!readingLines.isEmpty()) readingHandler.postDelayed(advanceReading, readingHoldMs());
     }
     private void reflowReadingLine() {
         if (!readingMode || caption == null || readingLine.isEmpty()) return;
