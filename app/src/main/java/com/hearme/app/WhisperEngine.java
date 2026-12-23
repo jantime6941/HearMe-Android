@@ -143,27 +143,7 @@ public class WhisperEngine {
     // Step 75.3: the existing multilingual Whisper Small assets can serve
     // as a second opinion for suspicious standalone Thai recognition results.
     public WhisperEngine(Context context, String language, boolean forceWhisper) {
-        // Step 123.1: test a dedicated Korean transducer. Preserve the existing
-        // Thai specialist and all other manual Whisper language routes.
-        if ("ko".equals(language) && !forceWhisper) {
-            try {
-                try (java.io.InputStream in = context.getAssets().open("zipformer_ko/tokens.txt")) {
-                    if (in.read() == -1) throw new java.io.IOException("Empty Korean token file");
-                }
-                recognizer = createRecognizer(context, language, false);
-                android.util.Log.i("VoxSilaASR", "Korean Zipformer active");
-                return;
-            } catch (java.io.IOException | RuntimeException | LinkageError | OutOfMemoryError error) {
-                android.util.Log.w("VoxSilaASR", "Korean Zipformer unavailable; falling back to Whisper", error);
-                if (recognizer != null) { recognizer.release(); recognizer = null; }
-                recognizer = createRecognizer(context, language, true);
-                return;
-            }
-        }
-        recognizer = createRecognizer(context, language, forceWhisper);
-    }
 
-    private OfflineRecognizer createRecognizer(Context context, String language, boolean forceWhisper) {
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
@@ -179,15 +159,6 @@ public class WhisperEngine {
             model.setTransducer(thai);
             model.setModelType("transducer");
             model.setTokens("zipformer_th/tokens.txt");
-
-        } else if ("ko".equals(language) && !forceWhisper) {
-            OfflineTransducerModelConfig korean = new OfflineTransducerModelConfig();
-            korean.setEncoder("zipformer_ko/encoder-epoch-99-avg-1.int8.onnx");
-            korean.setDecoder("zipformer_ko/decoder-epoch-99-avg-1.onnx");
-            korean.setJoiner("zipformer_ko/joiner-epoch-99-avg-1.int8.onnx");
-            model.setTransducer(korean);
-            model.setModelType("transducer");
-            model.setTokens("zipformer_ko/tokens.txt");
 
         } else {
 
@@ -220,7 +191,8 @@ public class WhisperEngine {
 
         config.setModelConfig(model);
 
-        return new OfflineRecognizer(context.getAssets(), config);
+        recognizer = new OfflineRecognizer(
+                context.getAssets(), config);
     }
 
     static final class Recognition {
