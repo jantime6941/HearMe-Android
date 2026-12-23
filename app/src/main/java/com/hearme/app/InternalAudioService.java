@@ -160,10 +160,10 @@ public class InternalAudioService extends Service {
             if (autoThaiDecodeMs >= 0) out.append(String.format(Locale.US, " | Zipformer ล่าสุด %.2f วิ", autoThaiDecodeMs / 1000.0));
         }
         out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
-                ? "\nช่วงเสียง: เหมือน Step 91.4"
+                ? "\nช่วงเสียง: ตัดตามจังหวะพัก สูงสุด 2.8 วิ"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
         if (!"auto".equals(cfg.source) && !"th".equals(cfg.source))
-            out.append("\nStep 99: เริ่มตัดที่จังหวะพักตั้งแต่ 1.4 วิ; ช่วงพูดต่อเนื่องใช้ขนาดเดิม");
+            out.append("\nStep 119: ช่วงเป้าหมาย 1.6 วิ; รักษาบริบทและตัดตามจังหวะพัก");
         if (!lastTranslationSource.isEmpty()) {
             out.append("\n\nตัวอย่างคู่แปลล่าสุด (เฉพาะในหน่วยความจำ)");
             out.append("\nต้นฉบับ: ").append(lastTranslationSource);
@@ -176,7 +176,7 @@ public class InternalAudioService extends Service {
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
-        out.append("\nซับชั่วคราวไทย→ไทย: ").append(previewPublished).append(" ครั้ง");
+        out.append("\nซับชั่วคราวภาษาเดียวกัน: ").append(previewPublished).append(" ครั้ง");
         if (floatingManager != null) out.append("\nซับลอยรอแสดง ").append(floatingManager.getReadingPendingLines())
                 .append(" | ข้ามบรรทัดเพราะคิวเต็ม ").append(floatingManager.getReadingSkippedLines());
         if (previewLastMs >= 0) out.append(String.format(Locale.US,
@@ -237,7 +237,8 @@ public class InternalAudioService extends Service {
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
     // Manual non-Thai speech may end sooner at a natural pause.
     // Keep the existing hard maximum and continuous-speech context.
-    private static final int MANUAL_OTHER_TARGET_SIZE = ASR_RATE * 14 / 10;
+    private static final int MANUAL_OTHER_TARGET_SIZE = ASR_RATE * 16 / 10;
+    private static final int MANUAL_OTHER_CHUNK_SIZE = ASR_RATE * 28 / 10;
     // Step 92: give cross-language ASR/translation a little more continuous
     // context. Keep the first segment, pauses and same-language limits intact.
     private static final int TRANSLATION_CONTEXT_EXTRA = ASR_RATE * 6 / 10;
@@ -567,7 +568,7 @@ public class InternalAudioService extends Service {
     private void enqueuePreview(float[] audio, int epoch, long segmentId) {
         synchronized (captureLock) {
             LanguageConfig cfg = languageConfig;
-            if (!isCurrent(epoch) || !"th".equals(cfg.source) || !"th".equals(cfg.target)
+            if (!isCurrent(epoch) || "auto".equals(cfg.source) || !cfg.source.equals(cfg.target)
                     || !chunks.isEmpty() || SystemClock.elapsedRealtime() < previewCooldownUntil) return;
             previewPending.set(new AudioChunk(audio, epoch, segmentId, cfg));
         }
@@ -648,7 +649,8 @@ public class InternalAudioService extends Service {
                 AudioChunk chunk = chunks.poll(40, TimeUnit.MILLISECONDS);
                 if (chunk == null) {
                     AudioChunk draft = previewPending.getAndSet(null);
-                    if (draft != null && engine != null && "th".equals(engineSource)
+                    if (draft != null && engine != null && draft.previewConfig != null
+                            && draft.previewConfig.source.equals(engineSource)
                             && previewCurrent(draft) && chunks.isEmpty()
                             && SystemClock.elapsedRealtime() < draft.queuedAt + PREVIEW_MAX_AGE_MS
                             && SystemClock.elapsedRealtime() >= previewCooldownUntil) {
@@ -663,11 +665,11 @@ public class InternalAudioService extends Service {
                                     clean = filters.attenuateNonSpeech(clean);
                                 if (previewCurrent(draft) && chunks.isEmpty()) {
                                     String draftText = engine.transcribe(clean, ASR_RATE);
-                                    if (!draftText.trim().isEmpty() && !isGreetingCandidate(draftText))
+                                    if (!draftText.trim().isEmpty() && (!"th".equals(engineSource) || !isGreetingCandidate(draftText)))
                                         publishPreview(draft, draftText);
                                 }
                             }
-                        } catch (Exception | LinkageError error) {
+                        } catch (Exception | LinkageError | OutOfMemoryError error) {
                             android.util.Log.w("VoxSilaPreview", "Optional preview failed", error);
                             previewCooldownUntil = SystemClock.elapsedRealtime() + 10000L;
                         } finally {
@@ -1740,19 +1742,19 @@ public class InternalAudioService extends Service {
             // segmentation settings. Keep the existing pause and activity rules.
             int currentTarget = firstSegment ? Math.min(targetSamples, FIRST_TARGET_SIZE) : targetSamples;
             int limit = normalMaxSamples + (segmentUsesTranslationContext ? TRANSLATION_CONTEXT_EXTRA : 0);
-            boolean thai = normalMaxSamples == THAI_CHUNK_SIZE;
+            boolean manual = normalMaxSamples != OTHER_CHUNK_SIZE;
             int currentLimit = firstSegment ? Math.min(normalMaxSamples,
-                    thai ? ASR_RATE * 2 : FIRST_CHUNK_SIZE) : limit;
-            int softPause = thai ? 10 : SOFT_PAUSE_FRAMES;
+                    manual ? ASR_RATE * 2 : FIRST_CHUNK_SIZE) : limit;
+            int softPause = manual ? 10 : SOFT_PAUSE_FRAMES;
             boolean naturalEnd = silentFrames >= END_FRAMES
                     || (segmentAt >= currentTarget && silentFrames >= softPause);
             if (naturalEnd || segmentAt >= currentLimit) {
                 boolean continuous = !naturalEnd;
                 int end = continuous ? segmentAt
                         : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
-                // When forced to split Thai speech, prefer a recent quiet run.
+                // Use the same acoustic pause boundary for every supported language.
                 // Carry every sample after the chosen boundary into the next chunk.
-                if (thai && continuous) end = recentQuietCut(segment, segmentAt);
+                if (continuous) end = recentQuietCut(segment, segmentAt);
                 int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
                 if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end), segmentId);
@@ -1912,7 +1914,8 @@ public class InternalAudioService extends Service {
                 }
                 if (segmenter == null) {
                     boolean thai = "th".equals(languageConfig.source);
-                    int maxSamples = thai ? THAI_CHUNK_SIZE : OTHER_CHUNK_SIZE;
+                    int maxSamples = thai ? THAI_CHUNK_SIZE : "auto".equals(languageConfig.source)
+                            ? OTHER_CHUNK_SIZE : MANUAL_OTHER_CHUNK_SIZE;
                     int targetSamples = thai ? THAI_TARGET_SIZE
                             : "auto".equals(languageConfig.source) ? OTHER_CHUNK_SIZE : MANUAL_OTHER_TARGET_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples,
@@ -1920,7 +1923,7 @@ public class InternalAudioService extends Service {
                             (audio, id) -> enqueuePreview(audio, epoch, id), () -> {
                                 LanguageConfig current = languageConfig;
                                 return !"auto".equals(current.source) && !current.source.equals(current.target);
-                            }); // Optional Thai-to-Thai live drafts; final audio remains authoritative.
+                            }); // Optional same-language live drafts; final audio remains authoritative.
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
