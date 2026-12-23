@@ -1,8 +1,8 @@
-name: Build VoxSila Step 120.3 Overlay Clean
+name: Build VoxSila Step 121 Live Translation
 
 on:
   push:
-    branches: [step-120-3-overlay-clean]
+    branches: [step-121-live-translation]
   workflow_dispatch:
 
 jobs:
@@ -36,6 +36,12 @@ jobs:
           mkdir -p /tmp/voxsila-thai-reading
           javac -encoding UTF-8 -d /tmp/voxsila-thai-reading app/src/main/java/com/hearme/app/ThaiReadingText.java tools/ThaiReadingTextTest.java
           java -cp /tmp/voxsila-thai-reading com.hearme.app.ThaiReadingTextTest
+
+      - name: Test multilingual caption text boundaries
+        run: |
+          mkdir -p /tmp/voxsila-live-caption
+          javac -encoding UTF-8 -d /tmp/voxsila-live-caption app/src/main/java/com/hearme/app/LiveCaptionText.java tools/LiveCaptionTextTest.java
+          java -cp /tmp/voxsila-live-caption com.hearme.app.LiveCaptionTextTest
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -139,6 +145,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step120-3-OverlayClean
+          name: VoxSila-Step121-LiveTranslation
           path: dist/VoxSila.apk
           if-no-files-found: error
