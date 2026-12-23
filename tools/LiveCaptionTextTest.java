@@ -17,6 +17,13 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.canJoin("오늘 우리.", "같이 가자", 100));
         check(!LiveCaptionText.canJoin("오늘 우리", "- 같이 가자", 100));
         check(!LiveCaptionText.canJoin("오늘 우리", "같이 가자", 600));
+        check(LiveCaptionText.needsKoreanRecheck("[두 번째 요리는]"));
+        check(LiveCaptionText.needsKoreanRecheck("[두 번째 요리"));
+        check(!LiveCaptionText.needsKoreanRecheck("두 번째 요리는"));
+        check(!LiveCaptionText.needsKoreanRecheck("[웃음] 아, 진짜요?"));
+        check(LiveCaptionText.preferKoreanAlternative("[두 번째 요리는]", "두 번째 요리는 뭐야?"));
+        check(!LiveCaptionText.preferKoreanAlternative("[두 번째 요리는]", "오늘 날씨가 좋아"));
+        check(!LiveCaptionText.preferKoreanAlternative("[두 번째 요리는]", ""));
         System.out.println("LiveCaptionText checks passed");
     }
 }
