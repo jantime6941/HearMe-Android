@@ -1,0 +1,20 @@
+# Step 125.1 — Third-party licensing and Google attribution review
+Reviewed 2026-12-23. Development-only; not a legal opinion or commercial release approval.
+
+| Component | Evidence | Remaining release action |
+|---|---|---|
+| Whisper Small/Base | https://github.com/openai/whisper states code and weights MIT; https://github.com/openai/whisper/blob/main/LICENSE | Preserve copyright/license; verify exact converted artifacts and converter notices at https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small and https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base |
+| Sherpa-ONNX 2.0.4 | https://github.com/k2-fsa/sherpa-onnx | Obtain exact release license and bundled native dependency notices; verify AAR contents |
+| Thai Zipformer 2024-06-20 | https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20 indicates Apache-2.0 | Confirm exact distributed weights, tokenizer and notice. IMPORTANT: training corpus terms at https://huggingface.co/datasets/speechcolab/gigaspeech2 and maintainer clarification https://huggingface.co/datasets/speechcolab/gigaspeech2/discussions/6 limit corpus access to noncommercial research/education and do not grant express commercial rights to derived models; model use may be permissible depending on copyright and jurisdiction. Have qualified counsel review commercial redistribution/use, or replace with a sufficiently cleared model. Do not treat model card alone as conclusive clearance. |
+| Silero VAD | https://github.com/snakers4/silero-vad/blob/master/LICENSE MIT | Identify exact exported silero_vad.onnx revision, license and checksum |
+| GTCRN | https://github.com/Xiaobin-Rong/gtcrn identifies upstream project/checkpoints; MIT source license | Verify provenance of gtcrn_simple.onnx, exact checkpoint license, converter notices and applicable training-data terms |
+| Small Zipformer audio tagging 2024-04-15 | https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15 indicates Apache-2.0; https://k2-fsa.github.io/sherpa/onnx/audio-tagging/pretrained_models.html identifies AudioSet training | Verify archive/checksum and notices; review source dataset terms |
+| ML Kit Translation | https://developers.google.com/ml-kit/language/translation/translation-terms and https://docs.cloud.google.com/translate/attribution | Official unmodified badge adjacent to translation results, applicable translation action labeling, help/store description link, disclaimer. Existing text credit is interim. |
+| Android recognition provider | Device-dependent | Verify provider terms and data handling; do not equate local playback ASR with platform microphone recognition |
+| Remaining dependencies, fonts, icons, artwork | Not yet audited | Generate dependency inventory from merged APK/Gradle graph and preserve applicable licenses/notices. Verify VoxSila trademark. |
+
+## Google attribution
+The official requirements page links to the badge archive at https://docs.cloud.google.com/static/translate/images/google-translate-attribution.zip. The archive could not be retrieved in this review; do not recreate or alter the logo. Step 125 added the disclaimer and help link. Keep the existing text attribution until the official badge can be integrated and checked against main and floating UI. For automatic cross-language translation, review the applicable user-action labeling and ensure it remains readable. Same-language ASR is not ML Kit translation, but retain appropriate attribution if older translated results remain visible.
+
+## Release decision
+Do not publish or monetize until the unresolved model rights, attribution, complete privacy policy, SDK review and billing gates have been cleared. Private test builds may still carry obligations under applicable licenses. Maintain the exact license/copyright notices with distributions; this inventory is not a substitute for full notices. Obtain authoritative permission or replace unresolved components if legal review cannot establish sufficient rights. No new model or speech-processing changes are made by this review.
