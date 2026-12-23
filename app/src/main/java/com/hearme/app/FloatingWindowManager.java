@@ -387,9 +387,17 @@ public class FloatingWindowManager {
 
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        View dragArea = new View(context);
+        // Reuse the existing drag strip; no additional row below the captions.
+        android.widget.FrameLayout dragArea = new android.widget.FrameLayout(context);
         dragArea.setContentDescription(HearMeText.t("ลากเพื่อย้ายตำแหน่งซับ"));
         header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(48),1f));
+        translationCredit = label("Powered by Google Translate", 11);
+        translationCredit.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        translationCredit.setPadding(dp(6), 0, dp(4), 0);
+        translationCredit.setMaxLines(2);
+        translationCredit.setShadowLayer(dp(2), 0, 0, Color.BLACK);
+        translationCredit.setVisibility(translationCreditVisible ? View.VISIBLE : View.GONE);
+        dragArea.addView(translationCredit, new android.widget.FrameLayout.LayoutParams(-1, -1));
         arrow = button("▼", 10, true);
         arrow.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -431,11 +439,7 @@ public class FloatingWindowManager {
         caption.setShadowLayer(dp(2),0,0,Color.BLACK);
         captionScroll.addView(caption,new ScrollView.LayoutParams(-1,-2));
         addFull(captionPanel,captionScroll,0,-2);
-        translationCredit = label("Powered by Google Translate", 11);
-        translationCredit.setVisibility(translationCreditVisible ? View.VISIBLE : View.GONE);
-        translationCredit.setGravity(Gravity.CENTER);
-        translationCredit.setShadowLayer(dp(2), 0, 0, Color.BLACK);
-        addFull(captionPanel, translationCredit, 0, -2);
+
     }
 
     private String[] languageNames() {
