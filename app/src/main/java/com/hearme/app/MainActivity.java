@@ -244,7 +244,8 @@ public class MainActivity extends Activity {
     private boolean faceMode;
     private float faceRatio = .5f;
     private LinearLayout mainLayout, mainControls;
-    private TextView versionFooter;
+    private TextView versionFooter, translationCredit;
+    private boolean typedHasTranslation, restoredHasTranslation;
     private final java.util.ArrayList<TextView> typedViews = new java.util.ArrayList<>();
     private final java.util.ArrayList<Long> typedIds = new java.util.ArrayList<>();
     private final java.util.TreeMap<Long, TextView> speechViews = new java.util.TreeMap<>();
@@ -504,6 +505,8 @@ public class MainActivity extends Activity {
             translationSpinner.setSelection(safeIndex(state.getInt("world_target_index", translationSpinner.getSelectedItemPosition())));
             displaySwitch.setChecked(state.getBoolean("world_both", displaySwitch.isChecked()));
             savedText = state.getString("saved_transcript", "");
+            typedHasTranslation = state.getBoolean("typed_has_translation", false);
+            restoredHasTranslation = state.getBoolean("speech_has_translation", false);
             typingDraft = state.getString("typing_draft", "");
             java.util.ArrayList<String> restoredTyped = state.getStringArrayList("typed_messages");
             if (restoredTyped != null) typedMessages.addAll(restoredTyped);
@@ -548,8 +551,9 @@ public class MainActivity extends Activity {
         TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
         transcriptHeader.addView(transcriptHeading, new LinearLayout.LayoutParams(0,-2,1f));
         transcriptCard.addView(transcriptHeader, fullRow(0));
-        TextView translationCredit = label(helpText("คำแปล (ถ้ามี) โดย Google Translate", "Translations, when shown, powered by Google Translate"), 11, INK, false);
-        transcriptCard.addView(translationCredit, fullRow(2));
+        translationCredit = label("Powered by Google Translate", 11, INK, false);
+        translationCredit.setGravity(Gravity.END);
+        translationCredit.setVisibility(View.GONE);
         transcriptScroll = new ScrollView(this);
         transcriptScroll.setFillViewport(true);
         transcriptBody = new LinearLayout(this);
@@ -564,6 +568,7 @@ public class MainActivity extends Activity {
         transcriptScroll.addView(transcriptBody, new ScrollView.LayoutParams(-1,-2));
         createOppositePanel(transcriptCard);
         transcriptCard.addView(transcriptScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        transcriptCard.addView(translationCredit, fullRow(2));
         if (state != null) {
             faceRatio = Math.max(.2f, Math.min(.8f, state.getFloat("face_ratio", .5f)));
             setFaceMode(state.getBoolean("face_mode", false));
@@ -963,7 +968,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 120.1)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 120.2)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1346,6 +1351,8 @@ public class MainActivity extends Activity {
         typedViews.clear();
         typedIds.clear();
         typedMessages.clear();
+        typedHasTranslation = false;
+        updateTranslationCredit();
         typingDraft = "";
         if (typingInput != null) typingInput.setText("");
         if (captions != null && speechViews.isEmpty())
@@ -1375,6 +1382,8 @@ public class MainActivity extends Activity {
         long id = ConversationRow.nextId();
         typedIds.add(id);
         TextView bubble = addTypedBubble(display, id);
+        if (cacheHit) typedHasTranslation = true;
+        updateTranslationCredit();
         if (translate && !cacheHit) {
             TypedTranslation job = new TypedTranslation(message, source, target, both, bubble);
             if (typedQueue.size() >= 8) updateTypedBubble(job, typedFailure(job, "คิวแปลข้อความเต็ม กรุณาส่งใหม่"));
@@ -1596,7 +1605,9 @@ public class MainActivity extends Activity {
         activeTyped = null;
         if (typedTimeout != null) { uiHandler.removeCallbacks(typedTimeout); typedTimeout = null; }
         if (!success) closeTypedClient();
+        if (success) typedHasTranslation = true;
         updateTypedBubble(job, output);
+        updateTranslationCredit();
         drainTypedQueue();
     }
 
@@ -1649,6 +1660,19 @@ public class MainActivity extends Activity {
         return grouped;
     }
 
+    private boolean speechHasTranslation() {
+        return restoredHasTranslation || (internalMode() ? InternalAudioService.hasTranslatedHistory()
+                : service != null && service.hasTranslatedHistory());
+    }
+
+    private void updateTranslationCredit() {
+        if (translationCredit == null || audioSourceSpinner == null) return;
+        boolean show = (!speechViews.isEmpty() && speechHasTranslation())
+                || (!typedViews.isEmpty() && typedHasTranslation);
+        int visibility = show ? View.VISIBLE : View.GONE;
+        if (translationCredit.getVisibility() != visibility) translationCredit.setVisibility(visibility);
+    }
+
     private void syncSpeechRows(java.util.List<ConversationRow> rows, String placeholder) {
         if (transcriptBody == null || captions == null) return;
         rows = readingParagraphs(rows);
@@ -1681,6 +1705,8 @@ public class MainActivity extends Activity {
         int visibility = rows.isEmpty() && typedViews.isEmpty() && !placeholder.isEmpty()
                 ? View.VISIBLE : View.GONE;
         if (captions.getVisibility() != visibility) { captions.setVisibility(visibility); changed=true; }
+        if (rows.isEmpty()) restoredHasTranslation = false;
+        updateTranslationCredit();
         if (changed) refreshOppositeText();
         if (follow && changed) scrollTranscriptToEnd();
     }
@@ -2297,6 +2323,8 @@ public class MainActivity extends Activity {
         // Limit the saved UI snapshot to avoid oversized Android state transactions.
         if (text.length() > 50000) text = text.substring(text.length() - 50000);
         outState.putString("saved_transcript", text);
+        outState.putBoolean("speech_has_translation", speechHasTranslation());
+        outState.putBoolean("typed_has_translation", typedHasTranslation);
         outState.putString("typing_draft", typingInput == null ? "" : typingInput.getText().toString());
         outState.putStringArrayList("typed_messages", typedSnapshot());
         long[] ids = new long[typedIds.size()];
