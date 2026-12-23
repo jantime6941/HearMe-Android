@@ -97,6 +97,17 @@ public class FloatingService extends Service {
     @Override public IBinder onBind(Intent intent) { return binder; }
 
     public boolean isListening() { return listening; }
+    boolean hasTranslatedHistory() {
+        if (sameLanguage) return false;
+        if (!partialTranslation.isEmpty()) return true;
+        for (Entry entry : entries) if (!entry.translation.isEmpty()) return true;
+        return false;
+    }
+    private boolean overlayIsTranslated() {
+        if (sameLanguage) return false;
+        if (!partial.isEmpty()) return !partialTranslation.isEmpty();
+        return !entries.isEmpty() && !entries.get(entries.size()-1).translation.isEmpty();
+    }
     public String getSource() { return source; }
     public String getTarget() { return target; }
     public boolean showsBothLanguages() { return showBothLanguages; }
@@ -564,6 +575,7 @@ public class FloatingService extends Service {
 
     private void publish() {
         if (floatingManager != null) {
+            floatingManager.setTranslationCredit(overlayIsTranslated());
             String text = overlayText();
             if (!text.equals(lastOverlay)) {
                 try {
