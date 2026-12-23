@@ -1,0 +1,22 @@
+package com.hearme.app;
+public final class LiveCaptionTextTest {
+    private static void expect(String expected, String actual) {
+        if (!expected.equals(actual)) throw new AssertionError(expected + " != " + actual);
+    }
+    private static void check(boolean value) {
+        if (!value) throw new AssertionError("Context boundary check failed");
+    }
+    public static void main(String[] args) {
+        expect("아, 진짜요?", LiveCaptionText.clean("[끝] 아, 진짜요? (끝나는 중)"));
+        expect("", LiveCaptionText.clean("(End)"));
+        expect("끝", LiveCaptionText.clean("끝"));
+        expect("[두 번째, 뱃살] (웃음)", LiveCaptionText.clean("[두 번째, 뱃살] (웃음)"));
+        expect("오케이 오케이", LiveCaptionText.clean("오케이 오케이"));
+        expect("你好", LiveCaptionText.clean("你好 [结束]"));
+        check(LiveCaptionText.canJoin("오늘 우리", "같이 가자", 100));
+        check(!LiveCaptionText.canJoin("오늘 우리.", "같이 가자", 100));
+        check(!LiveCaptionText.canJoin("오늘 우리", "- 같이 가자", 100));
+        check(!LiveCaptionText.canJoin("오늘 우리", "같이 가자", 600));
+        System.out.println("LiveCaptionText checks passed");
+    }
+}
