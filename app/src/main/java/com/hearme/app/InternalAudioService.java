@@ -680,7 +680,8 @@ public class InternalAudioService extends Service {
                                 if (previewCurrent(draft) && chunks.isEmpty()) {
                                     String draftText = engine.transcribe(clean, ASR_RATE);
                                     if (!"th".equals(engineSource)) draftText = LiveCaptionText.clean(draftText);
-                                    if (!draftText.trim().isEmpty() && (!"th".equals(engineSource) || !isGreetingCandidate(draftText)))
+                                    if (!draftText.trim().isEmpty() && (!"th".equals(engineSource) || !isGreetingCandidate(draftText))
+                                            && (!"ko".equals(engineSource) || !LiveCaptionText.needsKoreanRecheck(draftText)))
                                         publishPreview(draft, draftText);
                                 }
                             }
@@ -767,7 +768,10 @@ public class InternalAudioService extends Service {
                     // speech and unknown scenes. Only mixed music/speech gets
                     // a gentle speech-guided attenuation pass.
                     long adaptiveStart = SystemClock.elapsedRealtime();
-                    float[] recognitionAudio = cleaned;
+                    // Korean trial: preserve original consonants in confidently clean speech.
+                    // Speech validation remains active and mixed/noisy audio retains enhancement.
+                    float[] recognitionAudio = "ko".equals(cfg.source) && musicGate.clearSpeech
+                            ? chunk.samples : cleaned;
                     if (musicGate.mixedMusic && filters.hasDenoiser()) {
                         // Only apply the new spectral filter when music AND speech
                         // are present and the ASR queue is not already backed up.
@@ -786,6 +790,22 @@ public class InternalAudioService extends Service {
                     String text = recognized.text;
                     String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
                     if (!"th".equals(spokenLanguage)) text = LiveCaptionText.clean(text);
+                    // Recheck suspicious editorial-looking Korean output only when idle.
+                    // This is an alternative acoustic decode, not a fixed phrase blacklist.
+                    if ("ko".equals(cfg.source) && LiveCaptionText.needsKoreanRecheck(text)
+                            && recognitionAudio != chunk.samples && chunks.isEmpty()
+                            && SystemClock.elapsedRealtime() - decodeStart <= 400L
+                            && isCurrentLanguage(epoch, cfg)) {
+                        try {
+                            String alternative = LiveCaptionText.clean(engine.transcribe(chunk.samples, ASR_RATE));
+                            if (LiveCaptionText.preferKoreanAlternative(text, alternative)) {
+                                text = alternative;
+                                filterStatus += " | ตรวจซ้ำเสียงเกาหลีต้นฉบับ";
+                            }
+                        } catch (RuntimeException | LinkageError error) {
+                            android.util.Log.w("VoxSilaKorean", "Optional recheck failed", error);
+                        }
+                    }
                     if ("auto".equals(cfg.source)) {
                         autoWhisperMs = SystemClock.elapsedRealtime() - decodeStart;
                         if (!isCurrent(epoch)) continue;
@@ -1302,7 +1322,7 @@ public class InternalAudioService extends Service {
         private java.lang.reflect.Method createStream, compute, accept, streamRelease, getName, getProb;
         String status = "ตรวจเพลง: ไม่พร้อม";
         // Reset on every classification, including short/invalid audio.
-        boolean mixedMusic;
+        boolean mixedMusic, clearSpeech;
         MusicGate(Context context) {
             try {
                 String modelPath = "audio_tagging/model.int8.onnx";
@@ -1340,6 +1360,7 @@ public class InternalAudioService extends Service {
 
         boolean isLikelyMusicOnly(float[] samples) {
             mixedMusic = false;
+            clearSpeech = false;
             // Preserve short utterances; the model has not been validated for them.
             if (tagger==null || samples.length < ASR_RATE) {
                 status = tagger==null ? "ตรวจเพลง: ไม่พร้อม" : "ตรวจเพลง: ช่วงเสียงสั้น";
@@ -1376,6 +1397,7 @@ public class InternalAudioService extends Service {
                 // optional mask only with simultaneous speech/music evidence.
                 mixedMusic = !skip && speech >= 0.15f &&
                         (music >= 0.55f || singing >= 0.45f);
+                clearSpeech = !skip && !mixedMusic && speech >= 0.75f && music < 0.15f && singing < 0.10f;
                 status=String.format(Locale.US,"ตรวจเพลง: พูด %.2f / ร้อง %.2f / เพลง %.2f%s",
                         speech,singing,music,skip?" (ข้าม)":mixedMusic?" (เสียงผสม)":"");
                 return skip;
