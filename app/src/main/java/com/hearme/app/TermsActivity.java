@@ -45,7 +45,7 @@ public class TermsActivity extends Activity {
     // Membership preview only. Never grant a real trial or simulate a purchase.
     // Keep test builds usable until Play Console products and billing verification are configured.
     private void enterApp() {
-        if (consent.getBoolean("membership_preview_seen_v1", false)) {
+        if (consent.getBoolean("membership_preview_seen_v2", false)) {
             openMain();
             return;
         }
@@ -82,8 +82,8 @@ public class TermsActivity extends Activity {
         TextView trial = label(t("ทดลองใช้ฟรี 7 วัน", "7-day free trial"), 30, true);
         trial.setPadding(0, dp(12), 0, dp(8));
         root.addView(trial);
-        root.addView(label(t("299 บาท / 6 เดือน", "THB 299 / 6 months"), 25, true));
-        root.addView(label(t("เฉลี่ยเดือนละ 49.83 บาท", "Equivalent to THB 49.83 per month"), 15, false));
+        root.addView(label(t("สมาชิกทุก 6 เดือน", "Membership every 6 months"), 25, true));
+        root.addView(label(t("ราคาฐานประเทศไทย 299 บาท / 6 เดือน • รองรับการขายในประเทศและภูมิภาคที่เปิดให้บริการ", "Thailand reference price: THB 299 / 6 months • Available markets to be configured"), 15, false));
 
         TextView features = label(t(
             "✓ ซับแบบเรียลไทม์\n✓ แปลหลายภาษา\n✓ หน้าต่างซับลอย\n✓ โหมดสนทนาสองฝั่ง",
@@ -96,8 +96,8 @@ public class TermsActivity extends Activity {
         root.addView(features, featureParams);
 
         TextView billing = label(t(
-            "แผนที่เสนอ: สำหรับผู้มีสิทธิ์ทดลองใช้ฟรี 7 วัน หลังจากนั้นคิด 299 บาททุก 6 เดือนและต่ออายุอัตโนมัติจนกว่าจะยกเลิก ยกเลิกก่อนช่วงทดลองสิ้นสุดผ่าน Google Play > การชำระเงินและการสมัครใช้บริการ > การสมัครใช้บริการ เพื่อหลีกเลี่ยงค่าบริการ ราคาเป็นตัวอย่างสำหรับประเทศไทย",
-            "Proposed plan: Eligible users receive a 7-day free trial, then THB 299 every 6 months, automatically renewing until canceled. Cancel before the trial ends in Google Play > Payments & subscriptions > Subscriptions to avoid charges. Example price for Thailand."), 15, false);
+            "แผนสำหรับตลาดทั่วโลก: ผู้มีสิทธิ์ทดลองฟรี 7 วัน จากนั้นต่ออายุอัตโนมัติทุก 6 เดือนจนกว่าจะยกเลิก ราคาและสกุลเงินจริงขึ้นอยู่กับประเทศของบัญชี Google Play และภาษีที่เกี่ยวข้อง โดยจะแสดงก่อนยืนยันสมัคร ยกเลิกก่อนหมดช่วงทดลองผ่าน Google Play > การชำระเงินและการสมัครใช้บริการ > การสมัครใช้บริการ เพื่อหลีกเลี่ยงค่าบริการ ขณะนี้ยังเป็นแผนทดสอบ ไม่เปิดขายจริง",
+            "Proposed global plan: Eligible users receive a 7-day free trial, then automatic renewal every 6 months until canceled. Actual price and currency depend on the Google Play account country and applicable taxes and will be shown before purchase. Cancel before the trial ends in Google Play > Payments & subscriptions > Subscriptions to avoid charges. Preview only; sales are not enabled."), 15, false);
         root.addView(billing);
 
         TextView notice = label(t(
@@ -124,7 +124,7 @@ public class TermsActivity extends Activity {
         proceed.setMinHeight(dp(52));
         proceed.setBackground(background(0xFF6738D4, 0xFF6738D4, 14));
         proceed.setOnClickListener(v -> {
-            consent.edit().putBoolean("membership_preview_seen_v1", true).apply();
+            consent.edit().putBoolean("membership_preview_seen_v2", true).apply();
             openMain();
         });
         root.addView(proceed, new LinearLayout.LayoutParams(-1, -2));
@@ -172,7 +172,7 @@ public class TermsActivity extends Activity {
         brand.setTextColor(0xFF6738D4);
         root.addView(brand);
         root.addView(label(t("ข้อตกลงการใช้งาน", "Terms of use"), 28, true));
-        TextView intro = label(t("โปรดอ่านก่อนเริ่มใช้งาน • ฉบับทดสอบ 2", "Please read before continuing • Test version 2"), 15, false);
+        TextView intro = label(t("โปรดอ่านก่อนเริ่มใช้งาน • ฉบับทดสอบ 3", "Please read before continuing • Test version 3"), 15, false);
         intro.setPadding(0, dp(8), 0, dp(16));
         root.addView(intro);
 
