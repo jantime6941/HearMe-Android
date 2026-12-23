@@ -1,8 +1,8 @@
-name: Build VoxSila Step 121.2 Information Menu
+name: Build VoxSila Step 121.3 Guide Button
 
 on:
   push:
-    branches: [step-121-2-info-menu]
+    branches: [step-121-3-guide-button]
   workflow_dispatch:
 
 jobs:
@@ -145,6 +145,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step121-2-InfoMenu
+          name: VoxSila-Step121-3-GuideButton
           path: dist/VoxSila.apk
           if-no-files-found: error
