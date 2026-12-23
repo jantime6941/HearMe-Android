@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 final class LegalNotice {
-    static final int VERSION = 2;
+    static final int VERSION = 3;
     static final String PREF = "voxsila_terms";
     static final String MIC = "mic_disclosure_v2", PLAYBACK = "playback_disclosure_v2";
     private LegalNotice() {}
@@ -24,13 +24,13 @@ final class LegalNotice {
             + "2. การใช้โดยชอบ\nใช้กับเสียงที่คุณมีสิทธิ์เข้าถึงและประมวลผลตามกฎหมายเท่านั้น แจ้งผู้เกี่ยวข้องและขออนุญาตเมื่อจำเป็น ห้ามใช้เพื่อเฝ้าติดตาม แอบฟังโดยมิชอบ คุกคาม ละเมิดความเป็นส่วนตัว หรือนำข้อความส่วนบุคคลไปเผยแพร่โดยไม่มีสิทธิ์\n\n"
             + "3. ลิขสิทธิ์\nการมีสิทธิ์รับชมไม่ได้หมายถึงมีสิทธิ์คัดลอก แปล เผยแพร่ หรือขายเนื้อหานั้นทุกกรณี ใช้เพื่ออ่านหรือสื่อสารโดยชอบตามกฎหมายและเงื่อนไขของแหล่งเนื้อหา ห้ามหลบเลี่ยงมาตรการป้องกันหรือเผยแพร่ซับที่ไม่มีสิทธิ์ VoxSila ไม่ใช่ผู้ให้บริการ YouTube หรือแพลตฟอร์มสื่ออื่น\n\n"
             + "4. การรับเสียง\nคุณเลือกแหล่งเสียงและกดเริ่มเอง แอปขอสิทธิ์แยกต่างหาก สามารถหยุดและถอนความยินยอมรับเสียงจากการตั้งค่าได้ การยอมรับเงื่อนไขไม่ใช่ความยินยอมแทนบุคคลอื่น\n\n"
-            + "5. สมาชิก\nฉบับทดสอบนี้ไม่มีการเรียกเก็บเงิน แผนที่เสนอคือทดลองฟรี 7 วันสำหรับผู้มีสิทธิ์ แล้ว 299 บาทต่อ 6 เดือนในไทย ต่ออายุอัตโนมัติเมื่อเปิดระบบจริงและผู้ใช้ยืนยันซื้อ ราคาจริงและวิธียกเลิกต้องแสดงก่อนซื้อ ไม่ตัดสิทธิ์คืนเงินหรือสิทธิตามกฎหมาย\n\n"
+            + "5. สมาชิก\nฉบับทดสอบนี้ไม่มีการเรียกเก็บเงิน แผนที่เสนอสำหรับตลาดทั่วโลกคือทดลองฟรี 7 วันสำหรับผู้มีสิทธิ์ แล้วต่ออายุอัตโนมัติทุก 6 เดือนเมื่อเปิดระบบจริงและผู้ใช้ยืนยันซื้อ ราคาฐานประเทศไทย 299 บาท ราคาจริง สกุลเงิน ภาษี และความพร้อมให้บริการขึ้นอยู่กับประเทศหรือภูมิภาคของบัญชี Google Play ราคา เงื่อนไขการทดลอง และวิธียกเลิกต้องแสดงก่อนซื้อ ไม่ตัดสิทธิ์คืนเงินหรือสิทธิตามกฎหมาย\n\n"
             + "6. สิทธิผู้ใช้\nไม่มีข้อความใดในข้อตกลงนี้ตัดสิทธิ์หรือความรับผิดที่กฎหมายไม่อนุญาตให้ยกเว้น หากไม่ยอมรับให้ออกจากแอป เมื่อแก้เงื่อนไขสาระสำคัญจะขอให้ยอมรับใหม่"
             : "1. Purpose and limitations\nVoxSila assists with reading speech and communication. Recognition and translation may be inaccurate, incomplete or delayed. Verify against the source; do not rely on it alone for emergencies, medical, legal, financial or other important decisions.\n\n"
             + "2. Lawful use\nUse only audio you are legally entitled to access and process. Inform others and obtain permission where required. Do not use for unlawful surveillance, covert listening, harassment, privacy violations or unauthorized disclosure of personal information.\n\n"
             + "3. Copyright\nPermission to view content does not always include permission to copy, translate, distribute or sell it. Use for lawful reading and communication in accordance with applicable law and source terms. Do not circumvent protections or distribute unauthorized captions. VoxSila is not affiliated with YouTube or other media platforms.\n\n"
             + "4. Audio controls\nYou choose the source and initiate capture. Separate permissions are required. You may stop and withdraw audio consent in Settings. Accepting terms is not consent on behalf of other people.\n\n"
-            + "5. Membership\nThis test build does not charge money. Proposed plan: eligible users receive 7 days free, then THB 299 per six months in Thailand, renewing automatically after billing is launched and the purchase is confirmed. Actual price and cancellation terms must be shown before purchase. Statutory refund and consumer rights remain unaffected.\n\n"
+            + "5. Membership\nThis test build does not charge money. Proposed global plan: eligible users receive 7 days free, then automatic renewal every six months after billing is launched and the purchase is confirmed. Thailand reference price: THB 299. Actual price, currency, taxes and availability depend on the Google Play account country or region. Price, trial eligibility and cancellation terms must be shown before purchase. Statutory refund and consumer rights remain unaffected.\n\n"
             + "6. User rights\nNothing excludes rights or liability that cannot lawfully be excluded. Exit if you disagree. Material changes will require renewed acceptance.";
     }
     static String privacy(boolean th) {
