@@ -378,8 +378,8 @@ public class MainActivity extends Activity {
         guideButton.setBackgroundTintList(null);
         guideButton.setBackground(shape(0xFFFCFAFF, 0xFFD5C9FA, 26));
         guideButton.setElevation(dp(4));
-        guideButton.setContentDescription(HearMeText.t("วิธีใช้งาน"));
-        guideButton.setOnClickListener(v -> showUsageGuide());
+        guideButton.setContentDescription(helpText("ข้อมูล", "Information"));
+        guideButton.setOnClickListener(v -> { setSettingsOpen(false); showInfoMenu(); });
         android.widget.FrameLayout.LayoutParams guideParams = new android.widget.FrameLayout.LayoutParams(
                 dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
         guideParams.rightMargin = dp(56);
@@ -472,14 +472,7 @@ public class MainActivity extends Activity {
                 getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putInt(MAIN_FONT_PREF, mainFontSize).apply();
             }
         });
-        // Usage guide now lives beside Settings, not inside the options panel.
-        // Keep support/privacy/about implementations for the release checklist,
-        // but remove their standalone rows from the test UI.
-        addDivider(options);
-        addHelpRow(options, helpText("ข้อตกลงการใช้งาน", "Terms of use"), this::showLegalTerms);
-        addHelpRow(options, helpText("นโยบายความเป็นส่วนตัว", "Privacy notice"), this::showPrivacyNotice);
-        addHelpRow(options, helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"), this::withdrawAudioPermission);
-        addHelpRow(options, helpText("แจ้งปัญหา", "Report an issue"), this::showIssueReport);
+        // Help, legal and privacy controls now live in the information menu.
         setSettingsOpen(false);
         settingsButton.setOnClickListener(v -> setSettingsOpen(options.getVisibility() != View.VISIBLE));
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
@@ -916,6 +909,30 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void showInfoMenu() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(8), dp(16), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(helpText("ข้อมูล", "Information"))
+                .setView(scroll)
+                .setPositiveButton(helpText("ปิด", "Close"), null)
+                .create();
+        addHelpRow(body, "📖 " + helpText("วิธีใช้งาน", "How to use"),
+                () -> { dialog.dismiss(); showUsageGuide(); });
+        addHelpRow(body, "📄 " + helpText("ข้อตกลงการใช้งาน", "Terms of use"),
+                () -> { dialog.dismiss(); showLegalTerms(); });
+        addHelpRow(body, "🔒 " + helpText("นโยบายความเป็นส่วนตัว", "Privacy notice"),
+                () -> { dialog.dismiss(); showPrivacyNotice(); });
+        addHelpRow(body, "🎤 " + helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"),
+                () -> { dialog.dismiss(); withdrawAudioPermission(); });
+        addHelpRow(body, "⚠️ " + helpText("แจ้งปัญหา", "Report an issue"),
+                () -> { dialog.dismiss(); showIssueReport(); });
+        dialog.show();
+    }
+
     private void showUsageGuide() {
         String[] steps = {
                 "เลือกแหล่งเสียง: ไมโครโฟน หรือเสียงภายในเครื่อง",
@@ -931,7 +948,7 @@ public class MainActivity extends Activity {
         }
         boolean first = !getSharedPreferences(PREF_UI, MODE_PRIVATE).getBoolean("onboarding_done_v1", false);
         new AlertDialog.Builder(this)
-                .setTitle(HearMeText.t("วิธีใช้งาน"))
+                .setTitle("📖 " + HearMeText.t("วิธีใช้งาน"))
                 .setMessage(message.toString())
                 .setPositiveButton(HearMeText.t("เข้าใจแล้ว"), (dialog, which) ->
                         getSharedPreferences(PREF_UI, MODE_PRIVATE).edit()
@@ -968,7 +985,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 121)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 121.2)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
