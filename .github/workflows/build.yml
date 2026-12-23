@@ -1,8 +1,8 @@
-name: Build VoxSila Step 120.1 Global Pricing
+name: Build VoxSila Step 120.2 Clean Captions
 
 on:
   push:
-    branches: [step-120-1-global-pricing]
+    branches: [step-120-2-clean-captions]
   workflow_dispatch:
 
 jobs:
@@ -139,6 +139,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step120-1-GlobalPricing
+          name: VoxSila-Step120-2-CleanCaptions
           path: dist/VoxSila.apk
           if-no-files-found: error
