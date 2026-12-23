@@ -16,7 +16,7 @@ final class LiveCaptionText {
         if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
         if (gapMs < -350 || gapMs > 300 || a.length() + b.length() > 160) return false;
         // Avoid combining independent sentences or explicit speaker changes.
-        return !a.matches("(?s).*[.!?。！？]$") && !b.matches("^\\s*[-–—].*");
+        return !a.matches("(?s).*[.!?。！？؟۔।॥…]$") && !b.matches("^\\s*[-–—].*");
     }
     // An editorial-looking bracketed fragment is a reason to verify,
     // not proof that the words are invented. Preserve confirmed speech.
@@ -41,5 +41,79 @@ final class LiveCaptionText {
         }
         return false;
     }
+    // Manual Whisper Small has no Irish or Esperanto language tokens.
+    // Both remain available as translation targets.
+    static boolean supportsInternalSource(String code) {
+        return code != null && !code.isEmpty() && !"ga".equals(code) && !"eo".equals(code);
+    }
+
+    // Generalize the Korean verification gate to other manual languages.
+    // A bracketed fragment or repeated phrase is evidence for a second
+    // acoustic pass, never evidence to delete a real spoken phrase.
+    static boolean needsRecheck(String text) {
+        if (text == null) return false;
+        String s = text.trim();
+        if (needsKoreanRecheck(s)) return true;
+        if (s.startsWith("【") && (!s.contains("】") || s.endsWith("】"))) return true;
+        return repeatScore(s) > 0;
+    }
+
+    private static int[] letters(String value) {
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+                .toLowerCase(java.util.Locale.ROOT).codePoints()
+                .filter(cp -> Character.isLetterOrDigit(cp)
+                        || Character.getType(cp) == Character.NON_SPACING_MARK)
+                .limit(512).toArray();
+    }
+
+    // Only flag three or more consecutive copies of a substantial phrase.
+    // Ordinary short repetitions like "yes yes" are not candidates.
+    private static int repeatScore(String text) {
+        int[] a = letters(text);
+        for (int width = 5; width <= Math.min(36, a.length / 3); width++) {
+            for (int i = 0; i + 3 * width <= a.length; i++) {
+                boolean same = true;
+                for (int j = 0; j < 2 * width; j++) {
+                    if (a[i + j] != a[i + width + j]) { same = false; break; }
+                }
+                if (same) return width;
+            }
+        }
+        return 0;
+    }
+
+    static boolean preferAlternative(String original, String alternative) {
+        if (!needsRecheck(original) || alternative == null || alternative.trim().isEmpty()
+                || needsRecheck(alternative)) return false;
+        int[] a = letters(original), b = letters(alternative);
+        if (b.length < 4 || b.length > Math.max(12, a.length * 2)
+                || b.length < Math.max(4, a.length / (repeatScore(original) > 0 ? 4 : 2))) return false;
+        // Require overlapping text (not a translation or unrelated guess).
+        int anchor = Math.min(8, Math.max(4, b.length / 2));
+        for (int i = 0; i + anchor <= a.length; i++) {
+            for (int j = 0; j + anchor <= b.length; j++) {
+                int k = 0;
+                while (k < anchor && a[i+k] == b[j+k]) k++;
+                if (k == anchor) return true;
+            }
+        }
+        return false;
+    }
+
+    static String joinSource(String a, String b, String language) {
+        // Chinese and Japanese normally do not insert a space between
+        // adjacent ideographs/kana; preserve spaces in mixed Latin text.
+        if (("zh".equals(language) || "ja".equals(language)) && !a.isEmpty() && !b.isEmpty()) {
+            int x = a.codePointBefore(a.length()), y = b.codePointAt(0);
+            if (eastAsian(x) && eastAsian(y)) return a + b;
+        }
+        return a + " " + b;
+    }
+    private static boolean eastAsian(int cp) {
+        Character.UnicodeScript s = Character.UnicodeScript.of(cp);
+        return s == Character.UnicodeScript.HAN || s == Character.UnicodeScript.HIRAGANA
+                || s == Character.UnicodeScript.KATAKANA;
+    }
+
     private LiveCaptionText() {}
 }
