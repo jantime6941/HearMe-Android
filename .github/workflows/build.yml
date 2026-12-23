@@ -1,8 +1,8 @@
-name: Build VoxSila Step 121.1 Korean Audio
+name: Build VoxSila Step 121.2 Information Menu
 
 on:
   push:
-    branches: [step-121-1-korean-audio]
+    branches: [step-121-2-info-menu]
   workflow_dispatch:
 
 jobs:
@@ -145,6 +145,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step121-1-KoreanAudio
+          name: VoxSila-Step121-2-InfoMenu
           path: dist/VoxSila.apk
           if-no-files-found: error
