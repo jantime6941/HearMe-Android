@@ -613,8 +613,9 @@ public class InternalAudioService extends Service {
         SpeechFilters filters = null;
         MusicGate musicGate = null;
         String engineSource = null;
-        LanguageConfig failedConfig = null;
-        long autoEngineRetryAt = 0L;
+        String failedSource = null;
+        int failedEpoch = -1, engineFailures = 0;
+        long engineRetryAt = 0L;
         float[] previousThaiTail = null;
         String previousThaiText = "";
         int previousThaiEpoch = -1;
@@ -656,7 +657,7 @@ public class InternalAudioService extends Service {
                     startupModelMs = SystemClock.elapsedRealtime() - modelStart;
                     if (running) aiStatus = "กำลังรอเสียงพูด";
                 } catch (InterruptedException e) { throw e; }
-                catch (Exception | LinkageError e) {
+                catch (Exception | LinkageError | OutOfMemoryError e) {
                     android.util.Log.w("VoxSilaLatency", "Initial ASR preload failed; will retry on audio", e);
                 }
             }
@@ -713,11 +714,15 @@ public class InternalAudioService extends Service {
                     }
                     cfg = languageConfig;
                 }
-                if (failedConfig == cfg) {
-                    if (!"auto".equals(cfg.source)
-                            || SystemClock.elapsedRealtime() < autoEngineRetryAt) continue;
-                    failedConfig = null;
+                // Recovery is tied to the capture epoch and source, not the
+                // LanguageConfig object (which survives Stop/Start).
+                if (failedEpoch != epoch || !cfg.source.equals(failedSource)) {
+                    failedSource = cfg.source;
+                    failedEpoch = epoch;
+                    engineFailures = 0;
+                    engineRetryAt = 0L;
                 }
+                if (engineFailures > 0 && SystemClock.elapsedRealtime() < engineRetryAt) continue;
                 try {
                     if (engine == null || !cfg.source.equals(engineSource)) {
                         aiStatus = "กำลังโหลด AI ภาษาใหม่...";
@@ -985,6 +990,8 @@ public class InternalAudioService extends Service {
                     filterStatus += String.format(Locale.US,
                             "\nเสียง %.1f วิ | รอคิว %.2f วิ | กรอง+VAD %.2f วิ | ตรวจเพลง %.2f วิ | ลดเพลง %.2f วิ | AI ใช้ %.2f วิ",
                             recognitionAudio.length / (double) ASR_RATE, queueMs / 1000.0, filterMs / 1000.0, taggingMs / 1000.0, adaptiveMs / 1000.0, decodeMs / 1000.0);
+                    engineFailures = 0;
+                    engineRetryAt = 0L;
                     if (text.isEmpty()) {
                         emptyRecognitions.incrementAndGet();
                         aiStatus = "กำลังรอเสียงพูด"; continue;
@@ -1004,30 +1011,41 @@ public class InternalAudioService extends Service {
                         enqueueTranslation(text, epoch, targetCfg, timing, spokenLanguage);
                     }
                     aiStatus = "ถอดเสียงแล้ว";
-                } catch (Exception | LinkageError e) {
+                } catch (Exception | LinkageError | OutOfMemoryError e) {
                     android.util.Log.e("HearMeWhisper", "Language engine failed", e);
-                    if (!isCurrentLanguage(epoch, cfg)) continue;
-                    failedConfig = cfg;
-                    if ("auto".equals(cfg.source)) {
-                        // A transient ASR failure must not disable the entire automatic session.
-                        autoEngineRetryAt = SystemClock.elapsedRealtime() + 2000L;
-                        if (engine != null) {
-                            try { engine.close(); } catch (RuntimeException | LinkageError ignored) { }
-                            engine = null;
-                        }
-                        engineSource = null;
-                        aiStatus = "AI ตรวจภาษาไม่พร้อม — กำลังลองใหม่เมื่อมีเสียง";
+                    if (verifier != null) {
+                        try { verifier.close(); } catch (RuntimeException | LinkageError ignored) { }
+                        verifier = null;
+                    }
+                    if (autoThai != null) {
+                        try { autoThai.close(); } catch (RuntimeException | LinkageError ignored) { }
+                        autoThai = null;
+                    }
+                    if (engine != null) {
+                        try { engine.close(); } catch (RuntimeException | LinkageError ignored) { }
+                        engine = null;
+                    }
+                    engineSource = null;
+                    previousThaiTail = null;
+                    if (!isCurrent(epoch) || !cfg.source.equals(languageConfig.source)) continue;
+                    engineFailures++;
+                    if (engineFailures >= 3 && !"auto".equals(cfg.source)) {
+                        final String message = "ระบบถอดเสียงไม่พร้อม — กรุณากดเริ่มและอนุญาตใหม่";
+                        aiStatus = message;
+                        engineRetryAt = Long.MAX_VALUE;
+                        main.post(() -> {
+                            if (isCurrent(epoch) && cfg.source.equals(languageConfig.source)) fail(message);
+                        });
                         continue;
                     }
-                    aiStatus = "เปิด AI ภาษานี้ไม่ได้ — กรุณาเลือกภาษาอื่น";
-                    main.post(() -> {
-                        if (isCurrentLanguage(epoch, cfg)) Toast.makeText(this, HearMeText.status(aiStatus), Toast.LENGTH_LONG).show();
-                    });
+                    engineRetryAt = SystemClock.elapsedRealtime() + Math.min(6000L, 1000L * engineFailures);
+                    aiStatus = "ระบบถอดเสียงกำลังเริ่มใหม่...";
+                    captureStatus = aiStatus;
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception | LinkageError e) {
+        } catch (Exception | LinkageError | OutOfMemoryError e) {
             android.util.Log.e("HearMeWhisper", "Audio worker failed", e);
             main.post(() -> { if (running) fail("เปิด AI ไม่สำเร็จ: " + e.getClass().getSimpleName()); });
         } finally {
