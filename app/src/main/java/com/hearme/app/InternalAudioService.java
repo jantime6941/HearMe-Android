@@ -160,10 +160,10 @@ public class InternalAudioService extends Service {
             if (autoThaiDecodeMs >= 0) out.append(String.format(Locale.US, " | Zipformer ล่าสุด %.2f วิ", autoThaiDecodeMs / 1000.0));
         }
         out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
-                ? "\nช่วงเสียง: ตัดตามจังหวะพัก สูงสุด 2.8 วิ"
+                ? "\nช่วงเสียง: ตัดตามจังหวะพัก (ไทย 2.8 วิ / ภาษาอื่น 2.4 วิ)"
                 : "\nช่วงเสียง: เพิ่มบริบทเฉพาะพูดต่อเนื่อง สูงสุด +0.6 วิ");
         if (!"auto".equals(cfg.source) && !"th".equals(cfg.source))
-            out.append("\nStep 119: ช่วงเป้าหมาย 1.6 วิ; รักษาบริบทและตัดตามจังหวะพัก");
+            out.append("\nStep 121: ช่วงเป้าหมาย 1.4 วิ; รักษาบริบทและตัดตามจังหวะพัก");
         if (!lastTranslationSource.isEmpty()) {
             out.append("\n\nตัวอย่างคู่แปลล่าสุด (เฉพาะในหน่วยความจำ)");
             out.append("\nต้นฉบับ: ").append(lastTranslationSource);
@@ -237,8 +237,9 @@ public class InternalAudioService extends Service {
     private static final int OTHER_CHUNK_SIZE = ASR_RATE * 2;
     // Manual non-Thai speech may end sooner at a natural pause.
     // Keep the existing hard maximum and continuous-speech context.
-    private static final int MANUAL_OTHER_TARGET_SIZE = ASR_RATE * 16 / 10;
-    private static final int MANUAL_OTHER_CHUNK_SIZE = ASR_RATE * 28 / 10;
+    private static final int MANUAL_OTHER_TARGET_SIZE = ASR_RATE * 14 / 10;
+    private static final int MANUAL_OTHER_CHUNK_SIZE = ASR_RATE * 24 / 10;
+    private static final int FOREIGN_TRANSLATION_EXTRA = ASR_RATE * 2 / 10;
     // Step 92: give cross-language ASR/translation a little more continuous
     // context. Keep the first segment, pauses and same-language limits intact.
     private static final int TRANSLATION_CONTEXT_EXTRA = ASR_RATE * 6 / 10;
@@ -266,11 +267,14 @@ public class InternalAudioService extends Service {
         final String text;
         final int epoch;
         final LanguageConfig config;
-        final long queuedAt = SystemClock.elapsedRealtime();
+        final long queuedAt;
         final CaptionTiming timing;
         final String spokenLanguage;
         TranslationChunk(String text, int epoch, LanguageConfig config, CaptionTiming timing, String spokenLanguage) {
-            this.text = text; this.epoch = epoch; this.config = config; this.timing = timing; this.spokenLanguage = spokenLanguage;
+            this(text, epoch, config, timing, spokenLanguage, SystemClock.elapsedRealtime());
+        }
+        TranslationChunk(String text, int epoch, LanguageConfig config, CaptionTiming timing, String spokenLanguage, long queuedAt) {
+            this.text = text; this.epoch = epoch; this.config = config; this.timing = timing; this.spokenLanguage = spokenLanguage; this.queuedAt = queuedAt;
         }
     }
     private final ArrayBlockingQueue<TranslationChunk> translations = new ArrayBlockingQueue<>(6);
@@ -456,6 +460,7 @@ public class InternalAudioService extends Service {
             }
             if (!floatingManager.show()) return false;
             floatingManager.setLowLatencyReading("auto".equals(languageConfig.source));
+            floatingManager.setForeignLiveReading(!"th".equals(languageConfig.source) && !"auto".equals(languageConfig.source));
             floatingManager.setTranslationCredit(!history.isEmpty() && latestTranslated);
             floatingManager.showReadingCaption(history.isEmpty() ? "" : history.peekLast());
             return true;
@@ -560,6 +565,7 @@ public class InternalAudioService extends Service {
             if (floatingManager != null) {
                 try {
                     floatingManager.setLowLatencyReading("auto".equals(cfg.source));
+                    floatingManager.setForeignLiveReading(!"th".equals(cfg.source) && !"auto".equals(cfg.source));
                     if (latestTranslated) floatingManager.setTranslationCredit(true);
                     floatingManager.updateReadingCaption(text);
                 }
@@ -673,6 +679,7 @@ public class InternalAudioService extends Service {
                                     clean = filters.attenuateNonSpeech(clean);
                                 if (previewCurrent(draft) && chunks.isEmpty()) {
                                     String draftText = engine.transcribe(clean, ASR_RATE);
+                                    if (!"th".equals(engineSource)) draftText = LiveCaptionText.clean(draftText);
                                     if (!draftText.trim().isEmpty() && (!"th".equals(engineSource) || !isGreetingCandidate(draftText)))
                                         publishPreview(draft, draftText);
                                 }
@@ -778,6 +785,7 @@ public class InternalAudioService extends Service {
                     WhisperEngine.Recognition recognized = engine.recognize(recognitionAudio, ASR_RATE);
                     String text = recognized.text;
                     String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
+                    if (!"th".equals(spokenLanguage)) text = LiveCaptionText.clean(text);
                     if ("auto".equals(cfg.source)) {
                         autoWhisperMs = SystemClock.elapsedRealtime() - decodeStart;
                         if (!isCurrent(epoch)) continue;
@@ -1172,6 +1180,26 @@ public class InternalAudioService extends Service {
                     if (!isCurrentLanguage(epoch, cfg)) continue;
                     if (automatic && translations.peek() != head) continue;
                     item = translations.poll();
+                    // No extra waiting: combine only already queued adjacent foreign speech.
+                    // Keep the earliest queue deadline and the full source content.
+                    if (item != null && !automatic && !"th".equals(spoken)) {
+                        TranslationChunk next = translations.peek();
+                        if (next != null && next.config == item.config && next.epoch == item.epoch
+                                && next.spokenLanguage.equals(item.spokenLanguage)
+                                && next.timing.segmentId == item.timing.segmentId + 1
+                                && SystemClock.elapsedRealtime() - item.queuedAt < MAX_TRANSLATION_AGE_MS - 900L
+                                && LiveCaptionText.canJoin(item.text, next.text,
+                                        next.timing.queuedAt - next.timing.audioMs - item.timing.queuedAt)) {
+                            translations.poll();
+                            CaptionTiming a = item.timing, b = next.timing;
+                            CaptionTiming merged = new CaptionTiming(
+                                    Math.max(a.audioMs, b.queuedAt - a.queuedAt + a.audioMs), b.queuedAt,
+                                    a.asrQueueMs + b.asrQueueMs, a.filterMs + b.filterMs, a.tagMs + b.tagMs,
+                                    a.maskMs + b.maskMs, a.asrMs + b.asrMs, 0, 0, 0, b.segmentId);
+                            item = new TranslationChunk(item.text + " " + next.text, item.epoch,
+                                    item.config, merged, item.spokenLanguage, item.queuedAt);
+                        }
+                    }
                 }
                 if (item == null) {
                     Thread.sleep(40);
@@ -1753,10 +1781,12 @@ public class InternalAudioService extends Service {
             // After the first actual emission, return to the exact Step 85
             // segmentation settings. Keep the existing pause and activity rules.
             int currentTarget = firstSegment ? Math.min(targetSamples, FIRST_TARGET_SIZE) : targetSamples;
-            int limit = normalMaxSamples + (segmentUsesTranslationContext ? TRANSLATION_CONTEXT_EXTRA : 0);
+            boolean foreignManual = normalMaxSamples == MANUAL_OTHER_CHUNK_SIZE;
+            int extra = foreignManual ? FOREIGN_TRANSLATION_EXTRA : TRANSLATION_CONTEXT_EXTRA;
+            int limit = normalMaxSamples + (segmentUsesTranslationContext ? extra : 0);
             boolean manual = normalMaxSamples != OTHER_CHUNK_SIZE;
             int currentLimit = firstSegment ? Math.min(normalMaxSamples,
-                    manual ? ASR_RATE * 2 : FIRST_CHUNK_SIZE) : limit;
+                    foreignManual ? ASR_RATE * 16 / 10 : manual ? ASR_RATE * 2 : FIRST_CHUNK_SIZE) : limit;
             int softPause = manual ? 10 : SOFT_PAUSE_FRAMES;
             boolean naturalEnd = silentFrames >= END_FRAMES
                     || (segmentAt >= currentTarget && silentFrames >= softPause);
