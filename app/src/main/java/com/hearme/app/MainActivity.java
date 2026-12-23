@@ -88,7 +88,8 @@ public class MainActivity extends Activity {
         return audioSourceSpinner != null && audioSourceSpinner.getSelectedItemPosition() == 1;
     }
     // Code for ML Kit, requested speech locale, Thai display name.
-    static final String[][] LANGUAGES = {
+    // Keep the original catalogue and stable order for future releases.
+    private static final String[][] WORLD_LANGUAGES = {
         {"th", "th-TH", "ไทย"},
         {"en", "en-US", "อังกฤษ"},
         {"zh", "zh-CN", "จีน (กลาง)"},
@@ -149,6 +150,9 @@ public class MainActivity extends Activity {
         {"uk", "uk-UA", "ยูเครน"},
         {"ur", "ur-PK", "อูรดู"}
     };
+
+    // Pilot release: only Thai and English are selectable for speech and captions.
+    static final String[][] LANGUAGES = java.util.Arrays.copyOf(WORLD_LANGUAGES, 2);
 
     private String[] languageLabels(String prefix) {
         String[] labels = new String[LANGUAGES.length];
@@ -496,8 +500,12 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences choices = getSharedPreferences("world_languages", MODE_PRIVATE);
         // First launch: choose the device language if supported. Preserve existing user choices.
         android.content.SharedPreferences.Editor defaults = choices.edit();
-        if (!choices.contains("source")) defaults.putInt("source", HearMeText.defaultLanguageIndex());
-        if (!choices.contains("target")) defaults.putInt("target", HearMeText.defaultLanguageIndex());
+        // Migrate older saved indexes without changing valid Thai/English selections.
+        for (String key : new String[]{"source", "target", "internal_source_v931"}) {
+            int saved = choices.getInt(key, -1);
+            if (saved < 0 || saved >= LANGUAGES.length)
+                defaults.putInt(key, HearMeText.defaultLanguageIndex());
+        }
         defaults.apply();
         languageSpinner.setSelection(safeIndex(choices.getInt("source", HearMeText.defaultLanguageIndex())));
         translationSpinner.setSelection(safeIndex(choices.getInt("target", HearMeText.defaultLanguageIndex())));
@@ -871,7 +879,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < labels.length; i++) {
             String locale = "";
             if (i > 0) {
-                for (String[] item : LANGUAGES) {
+                for (String[] item : WORLD_LANGUAGES) {
                     if (item[0].equals(APP_LANGUAGE_CODES[i])) {
                         locale = item[1];
                         break;
@@ -961,7 +969,7 @@ public class MainActivity extends Activity {
                 {"📖", "ยินดีต้อนรับสู่ VoxSila", "Welcome to VoxSila", "อ่านคำพูดเป็นซับและแปลภาษาเพื่อช่วยสื่อสารในชีวิตประจำวัน\n\nเรียนรู้ทีละหน้า หรือกดข้ามเพื่อเริ่มใช้แอป เปิดบทสอนซ้ำได้จากปุ่ม 📖 บนหน้าหลัก", "Read speech as captions and translate to communicate in everyday life.\n\nFollow the short guide or skip it. Tap 📖 on the main screen to return anytime."},
                 {"⚙︎  •  🎬", "ดูหนังและ YouTube", "Movies and YouTube", "กด ⚙︎ ตั้งค่า → แหล่งเสียง → ภายในเครื่อง\n\nเหมาะกับหนัง ซีรีส์ YouTube และคลิปในแอปที่อนุญาตให้ Android รับเสียงสื่อ แอปบางแห่งหรือเนื้อหาที่มีการป้องกันอาจไม่รองรับ", "Tap ⚙︎ Settings → Audio source → Internal audio.\n\nUse this for movies, series, YouTube and videos from apps that allow Android playback capture. Some apps or protected content may not work."},
                 {"⚙︎  •  🎤", "ฟังเสียงคนรอบตัว", "Listen to people nearby", "กด ⚙︎ ตั้งค่า → แหล่งเสียง → ไมโครโฟน\n\nเหมาะกับการคุยกับคนรอบตัว เรียน ประชุม หรือดูทีวีจริง ควรแจ้งผู้พูดและขออนุญาตเมื่อจำเป็น", "Tap ⚙︎ Settings → Audio source → Microphone.\n\nUse it for conversations, lessons, meetings or a physical TV. Inform speakers and obtain permission where required."},
-                {"🌐", "เลือกภาษาเสียงและภาษาซับ", "Choose speech and caption languages", "ใน ⚙︎ ตั้งค่า เลือกภาษาเสียงของผู้พูด และภาษาซับที่อยากอ่าน\n\nไทย → ไทย : ถอดเสียงภาษาไทย\nเกาหลี → เกาหลี : ถอดเสียงเกาหลี\nเกาหลี → ไทย : แปลเป็นภาษาไทย\n\nเลือกภาษาเดียวกันถ้าไม่ต้องการแปล", "In ⚙︎ Settings, select the spoken language and the language you want to read.\n\nThai → Thai: Thai captions\nKorean → Korean: Korean captions\nKorean → Thai: Thai translation\n\nUse the same language if you do not want translation."},
+                {"🌐", "เลือกภาษาเสียงและภาษาซับ", "Choose speech and caption languages", "ใน ⚙︎ ตั้งค่า เลือกภาษาเสียงของผู้พูด และภาษาซับที่อยากอ่าน\n\nไทย → ไทย : ถอดเสียงภาษาไทย\nอังกฤษ → อังกฤษ : ถอดเสียงอังกฤษ\nอังกฤษ → ไทย : แปลเป็นภาษาไทย\nไทย → อังกฤษ : แปลเป็นภาษาอังกฤษ\n\nเลือกภาษาเดียวกันถ้าไม่ต้องการแปล", "In ⚙︎ Settings, select the spoken language and the language you want to read.\n\nThai → Thai: Thai captions\nEnglish → English: English captions\nEnglish → Thai: Thai translation\nThai → English: English translation\n\nUse the same language if you do not want translation."},
                 {"▶  /  ■", "เริ่มและหยุดรับเสียง", "Start and stop listening", "กด ▶ ปุ่มกลางเพื่อเริ่ม และอนุญาตสิทธิ์รับเสียงเมื่อระบบถาม\n\nกด ■ ปุ่มเดิมเพื่อหยุด เมื่อเริ่มรอบใหม่ ข้อความเดิมอาจถูกล้าง หากต้องการเก็บข้อความ ให้อ่านหรือคัดลอกก่อนเริ่มรอบใหม่", "Tap the center ▶ button to start and allow audio access when prompted.\n\nTap the same button ■ to stop. Starting a new session may clear previous text; read or copy any text you need first."},
                 {"CC", "เปิดหน้าต่างซับลอย", "Open floating captions", "หลังเริ่มรับเสียงแล้ว กดปุ่ม CC ด้านล่างซ้าย\n\nครั้งแรกอาจต้องอนุญาตให้ VoxSila แสดงทับแอปอื่นในหน้าตั้งค่าของ Android แล้วกลับมาแตะ CC อีกครั้ง", "After starting audio capture, tap CC at the bottom left.\n\nOn first use, Android may require permission to display over other apps. Enable it for VoxSila, return, and tap CC again."},
                 {"⌂  →  ▶", "ออกไปดูแอปอื่น", "Go to another app", "เมื่อซับลอยเปิดแล้ว กดปุ่ม Home ของมือถือ หรือปัดขึ้นเพื่อกลับหน้าหลักของ Android แล้วเปิด YouTube หรือแอปที่ต้องการ\n\nไม่ต้องกดหยุดรับเสียงหรือบังคับปิด VoxSila ซับลอยจะแสดงระหว่างที่เซสชันยังทำงานและแอปต้นทางอนุญาตให้รับเสียง", "With floating captions open, press your phone's Home button or use the Home gesture, then open YouTube or another app.\n\nDo not stop capture or force-close VoxSila. Captions can remain visible while the session is active and the source permits audio capture."},
@@ -1048,7 +1056,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 123.2)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 124)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
