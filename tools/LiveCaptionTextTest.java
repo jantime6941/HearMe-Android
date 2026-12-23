@@ -24,6 +24,23 @@ public final class LiveCaptionTextTest {
         check(LiveCaptionText.preferKoreanAlternative("[두 번째 요리는]", "두 번째 요리는 뭐야?"));
         check(!LiveCaptionText.preferKoreanAlternative("[두 번째 요리는]", "오늘 날씨가 좋아"));
         check(!LiveCaptionText.preferKoreanAlternative("[두 번째 요리는]", ""));
+        check(LiveCaptionText.needsRecheck("[second course]"));
+        check(LiveCaptionText.needsRecheck("【第二道菜】"));
+        check(LiveCaptionText.needsRecheck("good morning good morning good morning"));
+        check(!LiveCaptionText.needsRecheck("yes yes"));
+        check(!LiveCaptionText.needsRecheck("오늘 같이 가자"));
+        check(LiveCaptionText.preferAlternative("[second course]", "second course"));
+        check(LiveCaptionText.preferAlternative("good morning good morning good morning", "good morning"));
+        check(!LiveCaptionText.preferAlternative("[second course]", "I like apples"));
+        check(!LiveCaptionText.preferAlternative("[second course]", ""));
+        check(!LiveCaptionText.canJoin("مرحبا؟", "أهلا", 100));
+        expect("今日は晴れ", LiveCaptionText.joinSource("今日は", "晴れ", "ja"));
+        expect("你好世界", LiveCaptionText.joinSource("你好", "世界", "zh"));
+        expect("hello world", LiveCaptionText.joinSource("hello", "world", "en"));
+        check(!LiveCaptionText.supportsInternalSource("eo"));
+        check(!LiveCaptionText.supportsInternalSource("ga"));
+        check(LiveCaptionText.supportsInternalSource("th"));
+        check(LiveCaptionText.supportsInternalSource("ko"));
         System.out.println("LiveCaptionText checks passed");
     }
 }
