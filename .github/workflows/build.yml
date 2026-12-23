@@ -1,8 +1,8 @@
-name: Build VoxSila Step 123.1 Korean Zipformer Trial
+name: Build VoxSila Step 123.2 Thai Recovery
 
 on:
   push:
-    branches: [step-123-1-korean-zipformer]
+    branches: [step-123-2-thai-recovery]
   workflow_dispatch:
 
 jobs:
@@ -160,6 +160,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step123-1-KoreanZipformerTrial
+          name: VoxSila-Step123-2-ThaiRecovery
           path: dist/VoxSila.apk
           if-no-files-found: error
