@@ -425,6 +425,10 @@ public class FloatingWindowManager {
         caption.setShadowLayer(dp(2),0,0,Color.BLACK);
         captionScroll.addView(caption,new ScrollView.LayoutParams(-1,-2));
         addFull(captionPanel,captionScroll,0,-2);
+        TextView translationCredit = label("Translations: Google Translate", 11);
+        translationCredit.setGravity(Gravity.CENTER);
+        translationCredit.setShadowLayer(dp(2), 0, 0, Color.BLACK);
+        addFull(captionPanel, translationCredit, 0, -2);
     }
 
     private String[] languageNames() {
