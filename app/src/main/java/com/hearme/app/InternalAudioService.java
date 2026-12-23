@@ -680,7 +680,7 @@ public class InternalAudioService extends Service {
                                 if (musicGate.mixedMusic && filters.hasDenoiser())
                                     clean = filters.attenuateNonSpeech(clean);
                                 if (previewCurrent(draft) && chunks.isEmpty()) {
-                                    float[] draftAudio = !"th".equals(engineSource) && musicGate.clearSpeech
+                                    float[] draftAudio = !"auto".equals(engineSource) && musicGate.clearSpeech
                                             ? draft.samples : clean;
                                     String draftText = engine.transcribe(draftAudio, ASR_RATE);
                                     if (!"th".equals(engineSource)) draftText = LiveCaptionText.clean(draftText);
@@ -776,9 +776,9 @@ public class InternalAudioService extends Service {
                     // speech and unknown scenes. Only mixed music/speech gets
                     // a gentle speech-guided attenuation pass.
                     long adaptiveStart = SystemClock.elapsedRealtime();
-                    // Preserve original consonants for all manual Whisper languages when speech is clean.
+                    // Step 124.2: preserve original speech for both Thai Zipformer and English Whisper when confidently clean.
                     // Speech validation remains active and mixed/noisy audio retains enhancement.
-                    float[] recognitionAudio = !"th".equals(cfg.source) && !"auto".equals(cfg.source) && musicGate.clearSpeech
+                    float[] recognitionAudio = !"auto".equals(cfg.source) && musicGate.clearSpeech
                             ? chunk.samples : cleaned;
                     if (musicGate.mixedMusic && filters.hasDenoiser()) {
                         // Only apply the new spectral filter when music AND speech
@@ -797,6 +797,30 @@ public class InternalAudioService extends Service {
                     long decodeStart = SystemClock.elapsedRealtime();
                     WhisperEngine.Recognition recognized = engine.recognize(recognitionAudio, ASR_RATE);
                     String text = recognized.text;
+                    // If the clean Thai source yields no words, use the existing
+                    // enhanced waveform as a bounded fallback, not a new model.
+                    if ("th".equals(cfg.source) && text.trim().isEmpty()
+                            && recognitionAudio == chunk.samples && cleaned != chunk.samples
+                            && chunks.isEmpty() && isCurrentLanguage(epoch, cfg)
+                            && SystemClock.elapsedRealtime() - decodeStart <= 350L
+                            && SystemClock.elapsedRealtime() >= contextCooldown) {
+                        long retryStart = SystemClock.elapsedRealtime();
+                        try {
+                            String alternative = engine.transcribe(cleaned, ASR_RATE);
+                            if (isCurrentLanguage(epoch, cfg) && hasThaiText(alternative)) {
+                                text = alternative;
+                                recognitionAudio = cleaned;
+                                filterStatus += " | ใช้เสียงกรองสำรอง";
+                            }
+                        } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
+                            android.util.Log.w("VoxSilaThaiClear", "Optional fallback failed", error);
+                            contextCooldown = SystemClock.elapsedRealtime() + 10000L;
+                        } finally {
+                            long now = SystemClock.elapsedRealtime();
+                            if (now - retryStart > 350L || !chunks.isEmpty())
+                                contextCooldown = Math.max(contextCooldown, now + 4000L);
+                        }
+                    }
                     String spokenLanguage = "auto".equals(cfg.source) ? recognized.language : cfg.source;
                     if (!"th".equals(spokenLanguage)) text = LiveCaptionText.clean(text);
                     // Compare a second acoustic path for suspicious fragments or repeated
