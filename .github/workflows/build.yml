@@ -1,8 +1,8 @@
-name: Build VoxSila Step 120.2 Clean Captions
+name: Build VoxSila Step 120.3 Overlay Clean
 
 on:
   push:
-    branches: [step-120-2-clean-captions]
+    branches: [step-120-3-overlay-clean]
   workflow_dispatch:
 
 jobs:
@@ -139,6 +139,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step120-2-CleanCaptions
+          name: VoxSila-Step120-3-OverlayClean
           path: dist/VoxSila.apk
           if-no-files-found: error
