@@ -1,8 +1,8 @@
-name: Build VoxSila Step 118.1 Thai Word Spacing
+name: Build VoxSila Step 119 Multilingual Live Accuracy
 
 on:
   push:
-    branches: [step-118-1-thai-word-spacing]
+    branches: [step-119-multilingual-live-accuracy]
   workflow_dispatch:
 
 jobs:
@@ -139,6 +139,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step118-1-ThaiWordSpacing
+          name: VoxSila-Step119-MultilingualLiveAccuracy
           path: dist/VoxSila.apk
           if-no-files-found: error
