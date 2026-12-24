@@ -8,11 +8,17 @@ final class ConversationRow {
     final long id;
     final String text;
     final boolean paragraphStart;
+    // Optional original input to the translator, kept only with in-memory live rows.
+    final String translationSource;
     ConversationRow(long id, String text) { this(id, text, true); }
     ConversationRow(long id, String text, boolean paragraphStart) {
+        this(id, text, paragraphStart, null);
+    }
+    ConversationRow(long id, String text, boolean paragraphStart, String translationSource) {
         this.id = id;
         this.text = text;
         this.paragraphStart = paragraphStart;
+        this.translationSource = translationSource;
     }
     static long nextId() {
         return LAST.updateAndGet(previous -> Math.max(previous + 1L,

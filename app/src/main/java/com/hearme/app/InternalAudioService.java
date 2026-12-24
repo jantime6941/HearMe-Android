@@ -558,7 +558,7 @@ public class InternalAudioService extends Service {
                     || timing.queuedAt - timing.audioMs - paragraphAudioEnd >= 450L;
             paragraphAudioEnd = paragraphEpoch == epoch ? Math.max(paragraphAudioEnd, timing.queuedAt) : timing.queuedAt;
             paragraphEpoch = epoch;
-            rows.add(new ConversationRow(rowId, text, paragraphStart));
+            rows.add(new ConversationRow(rowId, text, paragraphStart, latestTranslated ? sourceText : null));
             while (rows.size() > 100) rows.remove(0);
             conversationRows = java.util.Collections.unmodifiableList(rows);
             captionText = android.text.TextUtils.join("\n", history);

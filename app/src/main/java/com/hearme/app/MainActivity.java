@@ -965,9 +965,40 @@ public class MainActivity extends Activity {
                 () -> { dialog.dismiss(); showPrivacyNotice(); });
         addHelpRow(body, "🎤 " + helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"),
                 () -> { dialog.dismiss(); withdrawAudioPermission(); });
+        addHelpRow(body, "🔎 " + helpText("ตรวจคำแปล", "Compare translation"),
+                () -> { dialog.dismiss(); showTranslationComparison(); });
         addHelpRow(body, "⚠️ " + helpText("แจ้งปัญหา", "Report an issue"),
                 () -> { dialog.dismiss(); showIssueReport(); });
         dialog.show();
+    }
+
+    // Inspect exactly the recognized input sent to ML Kit and its paired result.
+    // No new recognition, network, clipboard, persistent storage or sharing.
+    private void showTranslationComparison() {
+        final java.util.List<ConversationRow> rows = InternalAudioService.getConversationRows();
+        java.util.ArrayList<ConversationRow> pairs = new java.util.ArrayList<>();
+        for (ConversationRow row : rows)
+            if (row.translationSource != null && !row.translationSource.trim().isEmpty()) pairs.add(row);
+        StringBuilder report = new StringBuilder();
+        if (!internalMode() || pairs.isEmpty()) {
+            report.append(helpText("ยังไม่มีคู่คำแปลจากเสียงภายในเครื่องในรอบนี้ กรุณาเลือกภาษาต่างกัน เริ่มรับเสียง แล้วกลับมาเปิดเมนูนี้ก่อนเริ่มรอบใหม่",
+                    "No paired playback translations in this session. Select different speech and caption languages, start capture, and reopen this menu before starting a new session."));
+        } else {
+            report.append(helpText("ต้นฉบับคือข้อความที่ AI ถอดจากเสียงจริง ไม่ใช่ข้อความอ้างอิงที่รับรองว่าถูกต้อง ผลคำแปลด้านล่างมาจากข้อความเดียวกัน ข้อมูลอยู่ในเครื่องและไม่ถูกส่งอัตโนมัติ",
+                    "Source is the actual recognized text, not verified reference speech. The translation below uses that exact input. Nothing is shared automatically."));
+            for (int i = Math.max(0, pairs.size() - 12); i < pairs.size(); i++) {
+                ConversationRow row = pairs.get(i);
+                report.append("\n\n").append(i + 1).append(". ")
+                        .append(helpText("AI ได้ยิน: ", "Recognized: ")).append(row.translationSource)
+                        .append("\n").append(helpText("คำแปล: ", "Translated: ")).append(row.text);
+            }
+            report.append("\n\nPowered by Google Translate");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(helpText("ตรวจคำแปล (เสียงภายในเครื่อง)", "Compare playback translations"))
+                .setMessage(report.toString())
+                .setPositiveButton(helpText("ปิด", "Close"), null)
+                .show();
     }
 
     // The tutorial never starts capture or requests permissions. The same pages
@@ -1078,7 +1109,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 126)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 126.1)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
