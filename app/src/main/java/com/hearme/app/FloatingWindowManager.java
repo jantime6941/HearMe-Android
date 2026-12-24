@@ -41,7 +41,8 @@ public class FloatingWindowManager {
         }
     };
     private LinearLayout root, captionPanel, controls, menuBody;
-    private TextView caption, opacityLabel, translationCredit;
+    private TextView caption, opacityLabel;
+    private android.widget.ImageView translationCredit;
     private boolean translationCreditVisible;
     public void setTranslationCredit(boolean visible) {
         translationCreditVisible = visible;
@@ -395,13 +396,30 @@ public class FloatingWindowManager {
         android.widget.FrameLayout dragArea = new android.widget.FrameLayout(context);
         dragArea.setContentDescription(HearMeText.t("ลากเพื่อย้ายตำแหน่งซับ"));
         header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(48),1f));
-        translationCredit = label("Powered by Google Translate", 11);
-        translationCredit.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        translationCredit.setPadding(dp(6), 0, dp(4), 0);
-        translationCredit.setMaxLines(2);
-        translationCredit.setShadowLayer(dp(2), 0, 0, Color.BLACK);
+        // The official badge is unchanged. A small solid white background
+        // keeps the logo legible even when caption opacity is set to zero.
+        translationCredit = new android.widget.ImageView(context);
+        translationCredit.setImageResource(R.drawable.google_translate_attribution);
+        translationCredit.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        translationCredit.setContentDescription("Powered by Google Translate");
+        translationCredit.setPadding(dp(4), dp(3), dp(4), dp(3));
+        translationCredit.setBackgroundColor(Color.WHITE);
         translationCredit.setVisibility(translationCreditVisible ? View.VISIBLE : View.GONE);
-        dragArea.addView(translationCredit, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        android.widget.FrameLayout.LayoutParams badgeParams =
+                new android.widget.FrameLayout.LayoutParams(dp(184), dp(22), Gravity.START | Gravity.CENTER_VERTICAL);
+        // Use at most the space available inside the existing drag strip.
+        dragArea.addView(translationCredit, badgeParams);
+        dragArea.addOnLayoutChangeListener((v, l, t, r, bottom, ol, ot, or, ob) -> {
+            if (translationCredit == null || translationCredit.getParent() != dragArea) return;
+            int available = r - l;
+            if (available <= 0) return;
+            int width = Math.min(dp(184), available);
+            android.view.ViewGroup.LayoutParams p = translationCredit.getLayoutParams();
+            if (p.width != width) {
+                p.width = width;
+                translationCredit.setLayoutParams(p);
+            }
+        });
         arrow = button("▼", 10, true);
         arrow.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
