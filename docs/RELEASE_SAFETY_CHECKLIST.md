@@ -46,3 +46,5 @@ https://developer.android.com/media/platform/av-capture
 - Keep initial distribution limited to jurisdictions for which legal and consumer compliance has been reviewed. Thai/English language support does not itself require worldwide availability.
 
 - Step 125.4: floating overlay uses the original Google-provided `png/white-short@2x.png` (244 × 32; SHA-256 `82c2b7ad57de43de1d37cddf80bb74d8518a40b5609636839693f465c6570e5b`) in a separate compact bottom-left footer on black backing. Main-screen attribution unchanged. Verify legibility, caption layout, drag, translation switching and 0–100% opacity on device.
+
+- Step 125.5: moved the same unmodified compact white badge from the footer back into the top-left drag strip at the user's request. No added footer row. Main-screen attribution unchanged; verify readability, drag, and visibility on device.
