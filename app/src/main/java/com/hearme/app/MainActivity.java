@@ -248,7 +248,7 @@ public class MainActivity extends Activity {
     private boolean faceMode;
     private float faceRatio = .5f;
     private LinearLayout mainLayout, mainControls;
-    private TextView versionFooter, translationCredit;
+    private TextView versionFooter, translationCredit, translationActionLabel;
     private boolean typedHasTranslation, restoredHasTranslation;
     private final java.util.ArrayList<TextView> typedViews = new java.util.ArrayList<>();
     private final java.util.ArrayList<Long> typedIds = new java.util.ArrayList<>();
@@ -593,6 +593,12 @@ public class MainActivity extends Activity {
             setFaceMode(state.getBoolean("face_mode", false));
         } else setFaceMode(false);
         // Composer is attached at the bottom of the main layout below.
+
+        // Keep the icon controls; disclose the translation provider before starting or typing.
+        translationActionLabel = label("Translate with Google", 12, INK, false);
+        translationActionLabel.setGravity(Gravity.CENTER);
+        translationActionLabel.setVisibility(View.GONE);
+        layout.addView(translationActionLabel, fullRow(2));
 
         // Three icon-only controls, with accessible names and existing click handlers.
         LinearLayout buttonRow = new LinearLayout(this);
@@ -1065,7 +1071,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 125)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 125.2)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2262,6 +2268,11 @@ public class MainActivity extends Activity {
         }
         boolean canStop = internal ? (internalActive && !paused) : connected && listening;
         start.setStopGlyph(canStop);
+        if (translationActionLabel != null && languageSpinner != null && translationSpinner != null) {
+            boolean translating = !typedSelectedSource().equals(typedSelectedTarget());
+            translationActionLabel.setVisibility(translating ? View.VISIBLE : View.GONE);
+            if (translating) start.setContentDescription(canStop ? HearMeText.t("หยุด") : "Translate with Google");
+        }
         start.setEnabled(canStop || idle || (internal && paused));
         audioSourceSpinner.setEnabled(idle || paused);
         floatingButton.setEnabled(internal ? internalActive && !paused : connected && !internalBusy);
