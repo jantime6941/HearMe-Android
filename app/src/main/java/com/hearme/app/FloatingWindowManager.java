@@ -481,7 +481,15 @@ public class FloatingWindowManager {
         int current = currentIndex(field,choices.length);
         for (int i=0;i<choices.length;i++) {
             final int selected=i;
-            Button item=button((i==current ? "✓  " : "") + choices[i],15,false);
+            String option = (i==current ? "✓  " : "") + choices[i];
+            // The pilot offers only Thai and English, so differing indexes
+            // mean that choosing this option enables Google translation.
+            if (!MainActivity.AUTO_SOURCE_ENABLED && ("source".equals(field) || "target".equals(field))) {
+                String other = "source".equals(field) ? "target" : "source";
+                if (i != currentIndex(other, MainActivity.LANGUAGES.length))
+                    option += "\nTranslate with Google";
+            }
+            Button item=button(option,15,false);
             item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             item.setOnClickListener(v -> {
                 if (selected == current) buildSettings();
