@@ -57,6 +57,15 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.canCompleteEnglish("Have a", "Have a safe trip.", 250));
         check(!LiveCaptionText.canCompleteEnglish("How was", "What are you doing?", 100));
         check(!LiveCaptionText.canCompleteEnglish("How was", "your weekend.", 1000));
+        check(LiveCaptionText.incompleteEnglish("Her boyfriend is..."));
+        check(LiveCaptionText.incompleteEnglish("Her boyfriend is…"));
+        check(!LiveCaptionText.incompleteEnglish("I have nothing."));
+        check(!LiveCaptionText.incompleteEnglish("Of course..."));
+        check(LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "So handsome.", 400));
+        expect("Her boyfriend is So handsome.", LiveCaptionText.completeEnglish("Her boyfriend is...", "So handsome."));
+        check(!LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "Her boyfriend is...", 200));
+        check(!LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "Her boyfriend is nice.", 200));
+        check(!LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "What are you doing?", 200));
         System.out.println("LiveCaptionText checks passed");
     }
 }

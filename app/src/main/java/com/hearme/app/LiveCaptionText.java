@@ -32,14 +32,23 @@ final class LiveCaptionText {
     // Conservative fragment detection: do not delay punctuated sentences.
     static boolean incompleteEnglish(String text) {
         if (text == null) return false;
-        String s = text.trim().toLowerCase(java.util.Locale.ROOT);
+        String s = stripTrailingEllipsis(text).toLowerCase(java.util.Locale.ROOT);
         if (s.isEmpty() || s.matches("(?s).*[.!?…]$")) return false;
         return s.matches("(?s)(?:.*\\b)?(?:a|an|the|my|your|his|her|our|their|to|of|for|with|was|were|is|are|am|can|could|will|would|should|have|has|had|do|does|did)\\s*$");
+    }
+    private static String stripTrailingEllipsis(String text) {
+        return text.trim().replaceFirst("(?:\\.{3,}|…+)\\s*$", "").trim();
+    }
+    static String completeEnglish(String a, String b) {
+        return stripTrailingEllipsis(a) + " " + b.trim();
     }
     static boolean canCompleteEnglish(String a, String b, long gapMs) {
         if (!incompleteEnglish(a) || b == null || b.trim().isEmpty()) return false;
         if (gapMs < -350 || gapMs > 650 || a.length() + b.length() > 160) return false;
         String s = b.trim().toLowerCase(java.util.Locale.ROOT);
+        String previous = stripTrailingEllipsis(a).toLowerCase(java.util.Locale.ROOT);
+        String next = stripTrailingEllipsis(b).toLowerCase(java.util.Locale.ROOT);
+        if (next.equals(previous) || next.startsWith(previous + " ")) return false;
         if (s.startsWith("-") || s.startsWith("–") || s.startsWith("—") || s.startsWith("[") || s.startsWith("(")) return false;
         // Do not join a restarted sentence or a new question.
         return !s.matches("^(what|where|when|why|who|whom|whose|which|how|do|does|did|is|are|was|were|can|could|will|would|should|have|has|had|yes|no|hello|hi|i|we|they|he|she|it|you)\\b.*");

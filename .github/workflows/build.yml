@@ -1,4 +1,4 @@
-name: Build VoxSila Step 126.2 English Fragment Context
+name: Build VoxSila Step 126.3 English Pause Context
 
 on:
   push:
@@ -228,6 +228,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step126-2-EnglishFragmentContext
+          name: VoxSila-Step126-3-EnglishPauseContext
           path: dist/VoxSila.apk
           if-no-files-found: error

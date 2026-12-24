@@ -1118,7 +1118,7 @@ public class InternalAudioService extends Service {
     // Do not pre-download all languages or change the speech recognition pipeline.
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
-    private static final long ENGLISH_FRAGMENT_WAIT_MS = 1800L;
+    private static final long ENGLISH_FRAGMENT_WAIT_MS = 2400L;
     private static final long AUTO_MODEL_WAIT_MS = 900L;
     private static final long AUTO_TRANSLATION_BACKLOG_MS = 2500L;
     private static final class TranslationClient {
@@ -1286,7 +1286,12 @@ public class InternalAudioService extends Service {
                                     Math.max(a.audioMs, b.queuedAt - a.queuedAt + a.audioMs), b.queuedAt,
                                     a.asrQueueMs + b.asrQueueMs, a.filterMs + b.filterMs, a.tagMs + b.tagMs,
                                     a.maskMs + b.maskMs, a.asrMs + b.asrMs, 0, 0, 0, b.segmentId);
-                            item = new TranslationChunk(LiveCaptionText.joinSource(item.text, next.text, spoken), item.epoch,
+                            boolean completingEnglish = "en".equals(spoken)
+                                    && LiveCaptionText.canCompleteEnglish(item.text, next.text,
+                                         next.timing.queuedAt - next.timing.audioMs - item.timing.queuedAt);
+                            String joined = completingEnglish ? LiveCaptionText.completeEnglish(item.text, next.text)
+                                    : LiveCaptionText.joinSource(item.text, next.text, spoken);
+                            item = new TranslationChunk(joined, item.epoch,
                                     item.config, merged, item.spokenLanguage, item.queuedAt);
                         }
                     }
@@ -1879,8 +1884,11 @@ public class InternalAudioService extends Service {
             boolean manual = normalMaxSamples != OTHER_CHUNK_SIZE;
             int currentLimit = firstSegment ? Math.min(normalMaxSamples,
                     foreignManual ? ASR_RATE * 22 / 10 : manual ? ASR_RATE * 2 : FIRST_CHUNK_SIZE) : limit;
-            int softPause = manual ? 10 : SOFT_PAUSE_FRAMES;
-            boolean naturalEnd = silentFrames >= END_FRAMES
+            // Preserve short hesitations in English translation, not Thai or same-language.
+            boolean englishTranslation = foreignManual && segmentUsesTranslationContext;
+            int softPause = englishTranslation ? 18 : manual ? 10 : SOFT_PAUSE_FRAMES;
+            int endPause = englishTranslation ? 24 : END_FRAMES;
+            boolean naturalEnd = silentFrames >= endPause
                     || (segmentAt >= currentTarget && silentFrames >= softPause);
             if (naturalEnd || segmentAt >= currentLimit) {
                 boolean continuous = !naturalEnd;
