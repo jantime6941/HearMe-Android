@@ -1,4 +1,4 @@
-name: Build VoxSila Step 125.3 Google Attribution
+name: Build VoxSila Step 125.4 Compact Overlay Attribution
 
 on:
   push:
@@ -228,6 +228,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step125-3-GoogleAttribution
+          name: VoxSila-Step125-4-CompactOverlayAttribution
           path: dist/VoxSila.apk
           if-no-files-found: error

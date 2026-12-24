@@ -392,34 +392,10 @@ public class FloatingWindowManager {
 
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        // Reuse the existing drag strip; no additional row below the captions.
+        // Keep the entire upper strip available for dragging.
         android.widget.FrameLayout dragArea = new android.widget.FrameLayout(context);
         dragArea.setContentDescription(HearMeText.t("ลากเพื่อย้ายตำแหน่งซับ"));
         header.addView(dragArea,new LinearLayout.LayoutParams(0,dp(48),1f));
-        // The official badge is unchanged. A small solid white background
-        // keeps the logo legible even when caption opacity is set to zero.
-        translationCredit = new android.widget.ImageView(context);
-        translationCredit.setImageResource(R.drawable.google_translate_attribution);
-        translationCredit.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        translationCredit.setContentDescription("Powered by Google Translate");
-        translationCredit.setPadding(dp(4), dp(3), dp(4), dp(3));
-        translationCredit.setBackgroundColor(Color.WHITE);
-        translationCredit.setVisibility(translationCreditVisible ? View.VISIBLE : View.GONE);
-        android.widget.FrameLayout.LayoutParams badgeParams =
-                new android.widget.FrameLayout.LayoutParams(dp(184), dp(22), Gravity.START | Gravity.CENTER_VERTICAL);
-        // Use at most the space available inside the existing drag strip.
-        dragArea.addView(translationCredit, badgeParams);
-        dragArea.addOnLayoutChangeListener((v, l, t, r, bottom, ol, ot, or, ob) -> {
-            if (translationCredit == null || translationCredit.getParent() != dragArea) return;
-            int available = r - l;
-            if (available <= 0) return;
-            int width = Math.min(dp(184), available);
-            android.view.ViewGroup.LayoutParams p = translationCredit.getLayoutParams();
-            if (p.width != width) {
-                p.width = width;
-                translationCredit.setLayoutParams(p);
-            }
-        });
         arrow = button("▼", 10, true);
         arrow.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -461,6 +437,21 @@ public class FloatingWindowManager {
         caption.setShadowLayer(dp(2),0,0,Color.BLACK);
         captionScroll.addView(caption,new ScrollView.LayoutParams(-1,-2));
         addFull(captionPanel,captionScroll,0,-2);
+
+        // Use Google's supplied white compact badge on dark backing. Keep it
+        // in a separate footer so it never overlaps a reading line or controls.
+        translationCredit = new android.widget.ImageView(context);
+        translationCredit.setImageResource(R.drawable.google_translate_attribution_white_short);
+        translationCredit.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        translationCredit.setContentDescription("Translated by Google");
+        translationCredit.setPadding(dp(2), dp(1), dp(2), dp(1));
+        translationCredit.setBackgroundColor(Color.BLACK);
+        translationCredit.setVisibility(translationCreditVisible ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(dp(126), dp(18));
+        badgeParams.gravity = Gravity.START;
+        badgeParams.leftMargin = dp(4);
+        badgeParams.bottomMargin = dp(3);
+        captionPanel.addView(translationCredit, badgeParams);
 
     }
 

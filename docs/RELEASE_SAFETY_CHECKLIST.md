@@ -44,3 +44,5 @@ https://developer.android.com/media/platform/av-capture
 - Play Console Data safety: determine collection/sharing based on actual SDK and device tests; do not declare no collection merely because on-device ASR is used. Inspect platform speech provider behavior and ML Kit metrics. No form has been submitted.
 - PDPA: confirm applicable data-controller status, lawful bases, required notices, rights response process, overseas transfers, and security/breach procedures. See https://mdes.go.th/law/detail/3577-Personal-Data-Protection-Act-B-E2562-2019- and obtain qualified review.
 - Keep initial distribution limited to jurisdictions for which legal and consumer compliance has been reviewed. Thai/English language support does not itself require worldwide availability.
+
+- Step 125.4: floating overlay uses the original Google-provided `png/white-short@2x.png` (244 × 32; SHA-256 `82c2b7ad57de43de1d37cddf80bb74d8518a40b5609636839693f465c6570e5b`) in a separate compact bottom-left footer on black backing. Main-screen attribution unchanged. Verify legibility, caption layout, drag, translation switching and 0–100% opacity on device.
