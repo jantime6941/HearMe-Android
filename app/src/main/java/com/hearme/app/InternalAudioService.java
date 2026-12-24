@@ -1118,6 +1118,7 @@ public class InternalAudioService extends Service {
     // Do not pre-download all languages or change the speech recognition pipeline.
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
+    private static final long ENGLISH_FRAGMENT_WAIT_MS = 1800L;
     private static final long AUTO_MODEL_WAIT_MS = 900L;
     private static final long AUTO_TRANSLATION_BACKLOG_MS = 2500L;
     private static final class TranslationClient {
@@ -1257,8 +1258,17 @@ public class InternalAudioService extends Service {
                 synchronized (captureLock) {
                     if (!isCurrentLanguage(epoch, cfg)) continue;
                     if (automatic && translations.peek() != head) continue;
-                    item = translations.poll();
-                    // No extra waiting: combine only already queued adjacent foreign speech.
+                    // Briefly hold unfinished English in the queue, without sleeping under the lock.
+                    TranslationChunk pending = translations.peek();
+                    if (!automatic && "en".equals(spoken) && pending != null
+                            && translations.size() == 1
+                            && LiveCaptionText.incompleteEnglish(pending.text)
+                            && SystemClock.elapsedRealtime() - pending.queuedAt < ENGLISH_FRAGMENT_WAIT_MS) {
+                        item = null;
+                    } else {
+                        item = translations.poll();
+                    }
+                    // Combine adjacent speech, including plausible English continuations.
                     // Keep the earliest queue deadline and the full source content.
                     if (item != null && !automatic && !"th".equals(spoken)) {
                         TranslationChunk next = translations.peek();
@@ -1266,8 +1276,10 @@ public class InternalAudioService extends Service {
                                 && next.spokenLanguage.equals(item.spokenLanguage)
                                 && next.timing.segmentId == item.timing.segmentId + 1
                                 && SystemClock.elapsedRealtime() - item.queuedAt < MAX_TRANSLATION_AGE_MS - 900L
-                                && LiveCaptionText.canJoinForTranslation(item.text, next.text, spoken,
-                                        next.timing.queuedAt - next.timing.audioMs - item.timing.queuedAt)) {
+                                && (LiveCaptionText.canJoinForTranslation(item.text, next.text, spoken,
+                                         next.timing.queuedAt - next.timing.audioMs - item.timing.queuedAt)
+                                    || ("en".equals(spoken) && LiveCaptionText.canCompleteEnglish(item.text, next.text,
+                                         next.timing.queuedAt - next.timing.audioMs - item.timing.queuedAt)))) {
                             translations.poll();
                             CaptionTiming a = item.timing, b = next.timing;
                             CaptionTiming merged = new CaptionTiming(

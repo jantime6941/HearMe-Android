@@ -47,6 +47,16 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.supportsInternalSource("ga"));
         check(LiveCaptionText.supportsInternalSource("th"));
         check(LiveCaptionText.supportsInternalSource("ko"));
+        check(LiveCaptionText.incompleteEnglish("How was"));
+        check(LiveCaptionText.incompleteEnglish("Have a"));
+        check(LiveCaptionText.incompleteEnglish("Have a safe trip. Have a"));
+        check(!LiveCaptionText.incompleteEnglish("Have a safe trip."));
+        check(!LiveCaptionText.incompleteEnglish("How was your weekend?"));
+        check(LiveCaptionText.canCompleteEnglish("How was", "your weekend.", 400));
+        check(LiveCaptionText.canCompleteEnglish("Have a", "Safe trip.", 250));
+        check(!LiveCaptionText.canCompleteEnglish("Have a", "Have a safe trip.", 250));
+        check(!LiveCaptionText.canCompleteEnglish("How was", "What are you doing?", 100));
+        check(!LiveCaptionText.canCompleteEnglish("How was", "your weekend.", 1000));
         System.out.println("LiveCaptionText checks passed");
     }
 }
