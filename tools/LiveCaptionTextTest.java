@@ -34,6 +34,12 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.preferAlternative("[second course]", "I like apples"));
         check(!LiveCaptionText.preferAlternative("[second course]", ""));
         check(!LiveCaptionText.canJoin("مرحبا؟", "أهلا", 100));
+        check(!LiveCaptionText.canJoinForTranslation("Where are you", "Where are you going", "en", 50));
+        check(!LiveCaptionText.canJoinForTranslation("Where are you", "do you miss me", "en", 50));
+        check(!LiveCaptionText.canJoinForTranslation("Do you miss me", "still have to ask", "en", 50));
+        check(!LiveCaptionText.canJoinForTranslation("I miss", "you", "en", 200));
+        check(LiveCaptionText.canJoinForTranslation("I miss", "you", "en", 50));
+        check(LiveCaptionText.canJoinForTranslation("오늘 우리", "같이 가자", "ko", 100));
         expect("今日は晴れ", LiveCaptionText.joinSource("今日は", "晴れ", "ja"));
         expect("你好世界", LiveCaptionText.joinSource("你好", "世界", "zh"));
         expect("hello world", LiveCaptionText.joinSource("hello", "world", "en"));

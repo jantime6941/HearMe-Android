@@ -1078,7 +1078,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 125.5)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 126)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }

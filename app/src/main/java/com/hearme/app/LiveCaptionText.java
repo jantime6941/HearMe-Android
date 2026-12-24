@@ -18,6 +18,17 @@ final class LiveCaptionText {
         // Avoid combining independent sentences or explicit speaker changes.
         return !a.matches("(?s).*[.!?。！？؟۔।॥…]$") && !b.matches("^\\s*[-–—].*");
     }
+    // Do not fuse separate English turns just because Whisper omitted punctuation.
+    // Only combine a plausible continuation with very little acoustic gap.
+    static boolean canJoinForTranslation(String a, String b, String language, long gapMs) {
+        if (!canJoin(a, b, gapMs)) return false;
+        if (!"en".equals(language)) return true;
+        String next = b.trim();
+        if (next.isEmpty() || gapMs > 120) return false;
+        if (Character.isUpperCase(next.codePointAt(0))) return false;
+        return !next.toLowerCase(java.util.Locale.ROOT).matches(
+                "^(what|where|when|why|who|whom|whose|which|how|do|does|did|is|are|was|were|can|could|will|would|should|have|has|had|still|want|of course|yes|no)\\b.*");
+    }
     // An editorial-looking bracketed fragment is a reason to verify,
     // not proof that the words are invented. Preserve confirmed speech.
     static boolean needsKoreanRecheck(String text) {
