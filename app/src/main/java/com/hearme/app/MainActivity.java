@@ -248,7 +248,8 @@ public class MainActivity extends Activity {
     private boolean faceMode;
     private float faceRatio = .5f;
     private LinearLayout mainLayout, mainControls;
-    private TextView versionFooter, translationCredit, translationActionLabel;
+    private TextView versionFooter, translationActionLabel;
+    private android.widget.ImageView translationCredit;
     private boolean typedHasTranslation, restoredHasTranslation;
     private final java.util.ArrayList<TextView> typedViews = new java.util.ArrayList<>();
     private final java.util.ArrayList<Long> typedIds = new java.util.ArrayList<>();
@@ -570,8 +571,11 @@ public class MainActivity extends Activity {
         TextView transcriptHeading = label(HearMeText.t("ข้อความจากเสียงพูด"), 17, INK, true);
         transcriptHeader.addView(transcriptHeading, new LinearLayout.LayoutParams(0,-2,1f));
         transcriptCard.addView(transcriptHeader, fullRow(0));
-        translationCredit = label("Powered by Google Translate", 11, INK, false);
-        translationCredit.setGravity(Gravity.END);
+        translationCredit = new android.widget.ImageView(this);
+        translationCredit.setImageResource(R.drawable.google_translate_attribution);
+        translationCredit.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        translationCredit.setContentDescription("Powered by Google Translate");
+        translationCredit.setBackgroundColor(Color.WHITE);
         translationCredit.setVisibility(View.GONE);
         transcriptScroll = new ScrollView(this);
         transcriptScroll.setFillViewport(true);
@@ -587,7 +591,10 @@ public class MainActivity extends Activity {
         transcriptScroll.addView(transcriptBody, new ScrollView.LayoutParams(-1,-2));
         createOppositePanel(transcriptCard);
         transcriptCard.addView(transcriptScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        transcriptCard.addView(translationCredit, fullRow(2));
+        LinearLayout.LayoutParams creditParams = new LinearLayout.LayoutParams(dp(176), dp(20));
+        creditParams.gravity = Gravity.END;
+        creditParams.topMargin = dp(2);
+        transcriptCard.addView(translationCredit, creditParams);
         if (state != null) {
             faceRatio = Math.max(.2f, Math.min(.8f, state.getFloat("face_ratio", .5f)));
             setFaceMode(state.getBoolean("face_mode", false));
@@ -1071,7 +1078,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 125.2)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 125.3)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2271,7 +2278,8 @@ public class MainActivity extends Activity {
         if (translationActionLabel != null && languageSpinner != null && translationSpinner != null) {
             boolean translating = !typedSelectedSource().equals(typedSelectedTarget());
             translationActionLabel.setVisibility(translating ? View.VISIBLE : View.GONE);
-            if (translating) start.setContentDescription(canStop ? HearMeText.t("หยุด") : "Translate with Google");
+            start.setContentDescription(canStop ? HearMeText.t("หยุด") : translating
+                    ? "Translate with Google" : HearMeText.t("▶  เริ่ม"));
         }
         start.setEnabled(canStop || idle || (internal && paused));
         audioSourceSpinner.setEnabled(idle || paused);
