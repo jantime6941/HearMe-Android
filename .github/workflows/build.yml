@@ -1,4 +1,4 @@
-name: Build VoxSila Step 127 English Only Model
+name: Build VoxSila Step 127.1 Compact ARM
 
 on:
   push:
@@ -71,8 +71,7 @@ jobs:
         with:
           path: |
             app/src/main/assets/whisper
-            app/src/main/assets/whisper_auto
-          key: voxsila-whisper-small-base-int8-step1232-v1
+          key: voxsila-whisper-small-only-int8-step1271-v1
 
       - name: Retrieve successful Step 123.2 APK for model assets
         if: steps.whisper-cache.outputs.cache-hit != 'true'
@@ -95,7 +94,7 @@ jobs:
           apk = pathlib.Path('/tmp/voxsila-prior-models/VoxSila.apk')
           root = pathlib.Path('app/src/main/assets')
           with zipfile.ZipFile(apk) as z:
-              for folder in ('whisper', 'whisper_auto'):
+              for folder in ('whisper',):
                   for name in ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt'):
                       member = 'assets/' + folder + '/' + name
                       info = z.getinfo(member)
@@ -139,12 +138,10 @@ jobs:
             return 1
           }
           SMALL=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main
-          BASE=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main
           for file in encoder.int8.onnx decoder.int8.onnx tokens.txt; do
             fetch "$SMALL/small-$file" "app/src/main/assets/whisper/base-$file"
-            fetch "$BASE/base-$file" "app/src/main/assets/whisper_auto/base-$file"
           done
-          for folder in whisper whisper_auto; do
+          for folder in whisper; do
             for file in base-encoder.int8.onnx base-decoder.int8.onnx base-tokens.txt; do
               test -s "app/src/main/assets/$folder/$file"
             done
@@ -157,8 +154,7 @@ jobs:
         with:
           path: |
             app/src/main/assets/whisper
-            app/src/main/assets/whisper_auto
-          key: voxsila-whisper-small-base-int8-step1232-v1
+          key: voxsila-whisper-small-only-int8-step1271-v1
 
       - name: Restore English-only model
         id: english-cache
@@ -238,8 +234,16 @@ jobs:
             javap -classpath /tmp/hearme-sherpa-classes.jar com.k2fsa.sherpa.onnx.$cls || true
           done
 
+      - name: Exclude inactive automatic-language model
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf app/src/main/assets/whisper_auto
+          grep -F 'AUTO_SOURCE_ENABLED = false' app/src/main/java/com/hearme/app/MainActivity.java
+          du -sh app/src/main/assets/*
+
       - name: Build APK
-        run: gradle assembleDebug "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
+        run: gradle assembleDebug -PvoxsilaArmOnly=true "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
 
       - name: Verify VoxSila app label and name APK
         shell: bash
@@ -266,11 +270,29 @@ jobs:
           for file in small.en-encoder.int8.onnx small.en-decoder.int8.onnx small.en-tokens.txt; do
             unzip -Z1 "$APK" | grep -Fx "assets/whisper_en/$file"
           done
+          python3 - "$APK" <<'PY'
+          import pathlib, sys, zipfile
+          apk = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(apk) as z:
+              names = z.namelist()
+              assert not any(n.startswith('assets/whisper_auto/') for n in names)
+              assert not any(n.startswith(('lib/x86/', 'lib/x86_64/')) for n in names)
+              for folder, files in {
+                  'whisper': ['base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt'],
+                  'whisper_en': ['small.en-encoder.int8.onnx', 'small.en-decoder.int8.onnx', 'small.en-tokens.txt'],
+                  'zipformer_th': ['encoder-epoch-12-avg-5.int8.onnx', 'decoder-epoch-12-avg-5.onnx', 'joiner-epoch-12-avg-5.int8.onnx', 'tokens.txt'],
+                  'speech_filters': ['gtcrn_simple.onnx', 'silero_vad.onnx'],
+                  'audio_tagging': ['model.int8.onnx', 'class_labels_indices.csv'],
+              }.items():
+                  for name in files:
+                      assert z.getinfo(f'assets/{folder}/{name}').file_size > 0
+          print(f'Compact ARM APK: {apk.stat().st_size:,} bytes')
+          PY
           mkdir -p dist
           cp "$APK" dist/VoxSila.apk
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step127-EnglishOnlyModel
+          name: VoxSila-Step127-1-CompactARM
           path: dist/VoxSila.apk
           if-no-files-found: error

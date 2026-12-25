@@ -170,7 +170,9 @@ public class WhisperEngine {
             // Step 127: manual English uses the dedicated English checkpoint.
             // Thai Zipformer and the multilingual Thai verifier are unchanged.
             boolean englishOnly = "en".equals(language);
-            String modelDir = englishOnly ? "whisper_en/" : "auto".equals(language) ? "whisper_auto/" : "whisper/";
+            // The disabled auto mode can reuse multilingual Small if enabled later.
+            // Do not package a second multilingual checkpoint solely for hidden auto mode.
+            String modelDir = englishOnly ? "whisper_en/" : "whisper/";
             String prefix = englishOnly ? "small.en-" : "base-";
             whisper.setEncoder(modelDir + prefix + "encoder.int8.onnx");
             whisper.setDecoder(modelDir + prefix + "decoder.int8.onnx");

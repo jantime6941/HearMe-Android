@@ -12,6 +12,10 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.0.2-beta"
+        // Opt-in ARM handset test APK; ordinary builds retain all supported ABIs.
+        if (project.findProperty("voxsilaArmOnly") == "true") {
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        }
     }
 }
 dependencies {
