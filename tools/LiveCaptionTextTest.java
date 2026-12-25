@@ -66,6 +66,19 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "Her boyfriend is...", 200));
         check(!LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "Her boyfriend is nice.", 200));
         check(!LiveCaptionText.canCompleteEnglish("Her boyfriend is...", "What are you doing?", 200));
+        check(LiveCaptionText.incompleteEnglish("It's been"));
+        check(LiveCaptionText.incompleteEnglish("It's been..."));
+        check(LiveCaptionText.incompleteEnglish("That is very"));
+        check(!LiveCaptionText.incompleteEnglish("Where have you been"));
+        check(!LiveCaptionText.incompleteEnglish("It's been a long day."));
+        check(LiveCaptionText.canCompleteEnglish("It's been", "a long day.", 400));
+        expect("It's been a long day.", LiveCaptionText.completeEnglish("It's been", "a long day."));
+        check(!LiveCaptionText.canCompleteEnglish("It's been", "Do you have a pen?", 200));
+        check(!LiveCaptionText.canCompleteEnglish("The", "Have a pen.", 200));
+        check(LiveCaptionText.invalidArticleTranslation("The", "0"));
+        check(LiveCaptionText.invalidArticleTranslation("the", "๐"));
+        check(!LiveCaptionText.invalidArticleTranslation("zero", "0"));
+        check(!LiveCaptionText.invalidArticleTranslation("The", "ที่"));
         System.out.println("LiveCaptionText checks passed");
     }
 }

@@ -34,7 +34,19 @@ final class LiveCaptionText {
         if (text == null) return false;
         String s = stripTrailingEllipsis(text).toLowerCase(java.util.Locale.ROOT);
         if (s.isEmpty() || s.matches("(?s).*[.!?…]$")) return false;
+        // Perfect/progressive auxiliary tails often need their complement.
+        // A complete unpunctuated question such as "where have you been" does not.
+        if (s.matches("(?s).*(?:\\bbeen|\\bbeing)$"))
+            return !s.matches("^(what|where|when|why|who|how|have|has|had)\\b.*");
+        if (s.matches("(?s).*\\b(?:very|quite|rather)$")) return true;
         return s.matches("(?s)(?:.*\\b)?(?:a|an|the|my|your|his|her|our|their|to|of|for|with|was|were|is|are|am|can|could|will|would|should|have|has|had|do|does|did)\\s*$");
+    }
+    // An isolated article does not denote a number. Preserve the source
+    // rather than present a numeric hallucination as its translation.
+    static boolean invalidArticleTranslation(String source, String translated) {
+        if (source == null || translated == null) return false;
+        return stripTrailingEllipsis(source).matches("(?i)^(a|an|the)$")
+                && translated.trim().matches("[\\p{Nd}]+");
     }
     private static String stripTrailingEllipsis(String text) {
         return text.trim().replaceFirst("(?:\\.{3,}|…+)\\s*$", "").trim();

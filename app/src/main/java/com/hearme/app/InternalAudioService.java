@@ -1118,7 +1118,7 @@ public class InternalAudioService extends Service {
     // Do not pre-download all languages or change the speech recognition pipeline.
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
-    private static final long ENGLISH_FRAGMENT_WAIT_MS = 2400L;
+    private static final long ENGLISH_FRAGMENT_WAIT_MS = 3200L;
     private static final long AUTO_MODEL_WAIT_MS = 900L;
     private static final long AUTO_TRANSLATION_BACKLOG_MS = 2500L;
     private static final class TranslationClient {
@@ -1354,6 +1354,10 @@ public class InternalAudioService extends Service {
                     if (!result.isSuccessful()) throw new IllegalStateException("Translation unavailable");
                     String translated = result.getResult();
                     if (translated != null && !translated.trim().isEmpty()) {
+                        if ("en".equals(item.spokenLanguage) && "th".equals(item.config.target)
+                                && LiveCaptionText.invalidArticleTranslation(item.text, translated)) {
+                            translated = "[" + item.text + " — แปลไม่สมบูรณ์]";
+                        }
                         if (retried) translationRecovered.incrementAndGet();
                         publishCaption(translated, item.epoch, item.config, item.timing.translated(
                                 translateStart - item.queuedAt, SystemClock.elapsedRealtime() - translateStart), item.text);
