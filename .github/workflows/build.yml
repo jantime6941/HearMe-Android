@@ -1,4 +1,4 @@
-name: Build VoxSila Step 126.4 English Auxiliary Context
+name: Build VoxSila Step 127 English Only Model
 
 on:
   push:
@@ -160,6 +160,46 @@ jobs:
             app/src/main/assets/whisper_auto
           key: voxsila-whisper-small-base-int8-step1232-v1
 
+      - name: Restore English-only model
+        id: english-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/whisper_en
+          key: voxsila-whisper-small-en-int8-d9533f6-v1
+
+      - name: Download and verify dedicated English Whisper model
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en/resolve/d9533f69affd85061aee349af7fea5cb2996dbbe
+          DIR=app/src/main/assets/whisper_en
+          mkdir -p "$DIR"
+          cd "$DIR"
+          verify_download() {
+            local file="$1" hash="$2"
+            if test -s "$file" && printf '%s  %s\n' "$hash" "$file" | sha256sum --check --status; then return; fi
+            rm -f "$file" "$file.part"
+            curl --http1.1 -fL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 "$MODEL/$file" -o "$file.part"
+            printf '%s  %s\n' "$hash" "$file.part" | sha256sum --check
+            mv "$file.part" "$file"
+          }
+          verify_download small.en-encoder.int8.onnx 8bdac288f369aa94ee2194059238c465ed82ea9d47ee8fa4a8c0a891873e462f
+          verify_download small.en-decoder.int8.onnx 710ccf890e10f3faa15f51ec346081a2723c9f3adb6e4da81c6573a5a6f877fb
+          if ! test -s small.en-tokens.txt; then
+            curl --http1.1 -fL --retry 5 --retry-all-errors "$MODEL/small.en-tokens.txt" -o small.en-tokens.txt.part
+            mv small.en-tokens.txt.part small.en-tokens.txt
+          fi
+          test "$(wc -l < small.en-tokens.txt)" -gt 50000
+          sha256sum small.en-tokens.txt
+
+      - name: Save English-only model cache
+        if: steps.english-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/whisper_en
+          key: voxsila-whisper-small-en-int8-d9533f6-v1
+
       - name: Download Thai Zipformer Model
         run: |
           mkdir -p app/src/main/assets/zipformer_th
@@ -223,11 +263,14 @@ jobs:
             echo "Unexpected old application label"
             exit 1
           fi
+          for file in small.en-encoder.int8.onnx small.en-decoder.int8.onnx small.en-tokens.txt; do
+            unzip -Z1 "$APK" | grep -Fx "assets/whisper_en/$file"
+          done
           mkdir -p dist
           cp "$APK" dist/VoxSila.apk
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step126-4-EnglishAuxiliaryContext
+          name: VoxSila-Step127-EnglishOnlyModel
           path: dist/VoxSila.apk
           if-no-files-found: error
