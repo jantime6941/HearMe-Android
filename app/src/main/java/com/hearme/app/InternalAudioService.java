@@ -1140,10 +1140,10 @@ public class InternalAudioService extends Service {
     // Do not pre-download all languages or change the speech recognition pipeline.
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
-    // Allow an unfinished English phrase to receive the next 3.4s audio chunk.
-    // Complete sentences, other languages and automatic mode retain the normal budget.
-    private static final long ENGLISH_FRAGMENT_WAIT_MS = 4300L;
-    private static final long ENGLISH_FRAGMENT_AGE_MS = 6200L;
+    // Step 130 may produce a 4.2s chunk. Allow time for its recognition
+    // only when the preceding English phrase is grammatically unfinished.
+    private static final long ENGLISH_FRAGMENT_WAIT_MS = 5000L;
+    private static final long ENGLISH_FRAGMENT_AGE_MS = 7000L;
     private static long translationAgeLimit(TranslationChunk item) {
         return "en".equals(item.config.source) && LiveCaptionText.incompleteEnglish(item.text)
                 ? ENGLISH_FRAGMENT_AGE_MS : MAX_TRANSLATION_AGE_MS;
