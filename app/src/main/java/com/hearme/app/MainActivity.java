@@ -986,6 +986,15 @@ public class MainActivity extends Activity {
         } else {
             report.append(helpText("ต้นฉบับคือข้อความที่ AI ถอดจากเสียงจริง ไม่ใช่ข้อความอ้างอิงที่รับรองว่าถูกต้อง ผลคำแปลด้านล่างมาจากข้อความเดียวกัน ข้อมูลอยู่ในเครื่องและไม่ถูกส่งอัตโนมัติ",
                     "Source is the actual recognized text, not verified reference speech. The translation below uses that exact input. Nothing is shared automatically."));
+            int[] counts = InternalAudioService.comparisonCounters();
+            if (counts != null) {
+                report.append("\n\n").append(helpText("ตรวจการตกหล่น (รอบที่กำลังรับเสียง)", "Live capture counters"))
+                        .append("\n").append(helpText("ข้ามช่วงเสียง: ", "Dropped audio: ")).append(counts[0])
+                        .append(" | ").append(helpText("AI ไม่พบคำ: ", "Empty ASR: ")).append(counts[1])
+                        .append("\n").append(helpText("แปลข้าม/ผิดพลาด: ", "Dropped/failed translations: ")).append(counts[2])
+                        .append("\n").append(helpText("รอถอดเสียง / รอแปล: ", "Queued ASR / translation: "))
+                        .append(counts[3]).append(" / ").append(counts[4]);
+            }
             for (int i = Math.max(0, pairs.size() - 12); i < pairs.size(); i++) {
                 ConversationRow row = pairs.get(i);
                 report.append("\n\n").append(i + 1).append(". ")
@@ -1109,7 +1118,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 129)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 130)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
