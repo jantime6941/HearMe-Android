@@ -54,6 +54,13 @@ public class InternalAudioService extends Service {
     private String endMessage = "หยุดรับเสียงภายในเครื่องแล้ว";
     public static boolean isCaptureActive() { return captureActive; }
     public static String getCaptureStatus() { return captureStatus; }
+    // Current capture counters only; no recorded speech or persistent data.
+    static int[] comparisonCounters() {
+        InternalAudioService s = activeInstance;
+        if (s == null || !s.running || (s.captureEpoch & 1) != 0) return null;
+        return new int[] {s.droppedChunks, s.emptyRecognitions.get(),
+                s.droppedTranslations.get(), s.chunks.size(), s.translations.size()};
+    }
     private long lastUpdate;
     private long lastNotificationUpdate;
     private DevicePerformanceMonitor deviceMonitor;
@@ -1846,6 +1853,7 @@ public class InternalAudioService extends Service {
         private final float[] segment;
         private final int targetSamples;
         private final int normalMaxSamples;
+        private final boolean english;
         private final java.util.function.BooleanSupplier crossLanguage;
         private boolean segmentUsesTranslationContext;
         private boolean continuation;
@@ -1856,13 +1864,15 @@ public class InternalAudioService extends Service {
         private boolean started;
 
         SpeechSegmenter(int targetSamples, int maxSamples, SegmentOutput output, SegmentOutput preview,
-                java.util.function.BooleanSupplier crossLanguage) {
+                boolean english, java.util.function.BooleanSupplier crossLanguage) {
             if (maxSamples % FRAME != 0 || targetSamples % FRAME != 0
                     || targetSamples < PRE_ROLL * FRAME + FRAME || targetSamples > maxSamples)
                 throw new IllegalArgumentException("Invalid segment length");
             this.targetSamples = targetSamples;
             this.normalMaxSamples = maxSamples;
-            this.segment = new float[maxSamples + TRANSLATION_CONTEXT_EXTRA];
+            this.english = english;
+            this.segment = new float[maxSamples + TRANSLATION_CONTEXT_EXTRA
+                    + (english ? ASR_RATE * EnglishSpeechBoundary.EXTRA_MS / 1000 : 0)];
             this.crossLanguage = crossLanguage;
             this.output = output;
             this.preview = preview;
@@ -1918,13 +1928,19 @@ public class InternalAudioService extends Service {
             int endPause = englishTranslation ? 24 : END_FRAMES;
             boolean naturalEnd = silentFrames >= endPause
                     || (segmentAt >= currentTarget && silentFrames >= softPause);
-            if (naturalEnd || segmentAt >= currentLimit) {
+            // English translation gets up to 800 ms to find a real pause
+            // instead of cutting a word at the nominal time limit.
+            // Same-language captions and all other languages keep their old path.
+            boolean adaptiveEnglish = english && englishTranslation;
+            int englishCut = adaptiveEnglish && !naturalEnd && segmentAt >= currentLimit
+                    ? EnglishSpeechBoundary.cut(segment, segmentAt, currentLimit, ASR_RATE, ACTIVE_RMS) : 0;
+            if (naturalEnd || (adaptiveEnglish ? englishCut > 0 : segmentAt >= currentLimit)) {
                 boolean continuous = !naturalEnd;
                 int end = continuous ? segmentAt
                         : segmentAt - Math.max(0, silentFrames - 10) * FRAME;
                 // Use the same acoustic pause boundary for every supported language.
                 // Carry every sample after the chosen boundary into the next chunk.
-                if (continuous) end = recentQuietCut(segment, segmentAt);
+                if (continuous) end = adaptiveEnglish ? englishCut : recentQuietCut(segment, segmentAt);
                 int minActive = continuation ? MIN_CONTINUATION : MIN_ACTIVE;
                 if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end), segmentId);
@@ -2090,7 +2106,7 @@ public class InternalAudioService extends Service {
                             : "auto".equals(languageConfig.source) ? OTHER_CHUNK_SIZE : MANUAL_OTHER_TARGET_SIZE;
                     segmenter = new SpeechSegmenter(targetSamples, maxSamples,
                             (audio, id) -> enqueue(audio, epoch, id),
-                            (audio, id) -> enqueuePreview(audio, epoch, id), () -> {
+                            (audio, id) -> enqueuePreview(audio, epoch, id), "en".equals(languageConfig.source), () -> {
                                 LanguageConfig current = languageConfig;
                                 return !"auto".equals(current.source) && !current.source.equals(current.target);
                             }); // Optional same-language live drafts; final audio remains authoritative.
