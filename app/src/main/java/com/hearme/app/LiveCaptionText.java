@@ -36,6 +36,10 @@ final class LiveCaptionText {
         if (s.isEmpty() || s.matches("(?s).*[.!?…]$")) return false;
         // An unfinished list also benefits from the next acoustic segment.
         if (s.endsWith(",") && s.codePoints().anyMatch(Character::isLetter)) return true;
+        // A few strongly transitive verbs at a clause boundary need an object.
+        // Require an explicit subject so an unrelated noun such as "put" is
+        // not sufficient to delay a caption.
+        if (s.matches("(?s).*(?:\\b(?:i|you|we|they|he|she|it)\\s+(?:(?:also|now|just|still)\\s+)?(?:put|puts|need|needs|want|wants))$")) return true;
         // Perfect/progressive auxiliary tails often need their complement.
         // A complete unpunctuated question such as "where have you been" does not.
         if (s.matches("(?s).*(?:\\bbeen|\\bbeing)$"))
@@ -54,11 +58,23 @@ final class LiveCaptionText {
         return text.trim().replaceFirst("(?:\\.{3,}|…+)\\s*$", "").trim();
     }
     static String completeEnglish(String a, String b) {
-        return stripTrailingEllipsis(a) + " " + b.trim();
+        String left = stripTrailingEllipsis(a);
+        String right = b.trim();
+        // At a verified continuation boundary only, smooth an immediately
+        // duplicated connector. Never remove repeated content words.
+        java.util.regex.Matcher tail = Pattern.compile("(?i)\\b(to|of|for|with|in|on|at|from|the|a|an)$").matcher(left);
+        if (tail.find()) {
+            java.util.regex.Matcher head = Pattern.compile("(?i)^" + tail.group(1) + "\\s+").matcher(right);
+            if (head.find() && Character.isLowerCase(right.codePointAt(0))) right = right.substring(head.end());
+        }
+        return left + " " + right;
     }
     static boolean canCompleteEnglish(String a, String b, long gapMs) {
         if (!incompleteEnglish(a) || b == null || b.trim().isEmpty()) return false;
-        if (gapMs < -350 || gapMs > 650 || a.length() + b.length() > 160) return false;
+        // Capture queue timestamps are approximate; tolerate a short
+        // pre-roll/quiet-tail discrepancy only for lower-case continuations.
+        long maxGap = Character.isLowerCase(b.trim().codePointAt(0)) ? 950L : 650L;
+        if (gapMs < -600 || gapMs > maxGap || a.length() + b.length() > 160) return false;
         String s = b.trim().toLowerCase(java.util.Locale.ROOT);
         String previous = stripTrailingEllipsis(a).toLowerCase(java.util.Locale.ROOT);
         String next = stripTrailingEllipsis(b).toLowerCase(java.util.Locale.ROOT);
