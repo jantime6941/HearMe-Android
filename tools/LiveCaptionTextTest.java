@@ -93,6 +93,16 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.preferEnglishLoopAlternative(loop, loop));
         check(!LiveCaptionText.strongEnglishLoop("Yes yes yes yes."));
         check(!LiveCaptionText.strongEnglishLoop("I really like it, I really like it."));
+        check(LiveCaptionText.incompleteEnglish("of milk. The milk is cold. I put"));
+        check(LiveCaptionText.canCompleteEnglish("The milk is cold. I put", "the milk in my shopping cart.", 800));
+        expect("The milk is cold. I put the milk in my shopping cart.", LiveCaptionText.completeEnglish("The milk is cold. I put", "the milk in my shopping cart."));
+        check(LiveCaptionText.canCompleteEnglish("Sometimes I eat eggs with", "with bread.", 300));
+        expect("Sometimes I eat eggs with bread.", LiveCaptionText.completeEnglish("Sometimes I eat eggs with", "with bread."));
+        check(LiveCaptionText.canCompleteEnglish("Then I see them. There are", "boxes of eggs.", 800));
+        check(!LiveCaptionText.canCompleteEnglish("I put", "What is next?", 100));
+        check(!LiveCaptionText.canCompleteEnglish("There are", "boxes of eggs.", 1200));
+        check(!LiveCaptionText.incompleteEnglish("I put the milk away."));
+        expect("That is very very nice.", LiveCaptionText.completeEnglish("That is very", "very nice."));
         System.out.println("LiveCaptionText checks passed");
     }
 }
