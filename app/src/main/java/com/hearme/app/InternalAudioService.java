@@ -826,21 +826,36 @@ public class InternalAudioService extends Service {
                     // Compare a second acoustic path for suspicious fragments or repeated
                     // phrases. Never strip legitimate spoken repetition, and never queue
                     // extra inference when the worker is already behind.
+                    boolean englishLoop = "en".equals(cfg.source) && LiveCaptionText.strongEnglishLoop(text);
+                    long recheckNow = SystemClock.elapsedRealtime();
                     if (!"th".equals(cfg.source) && !"auto".equals(cfg.source)
-                            && LiveCaptionText.needsRecheck(text)
-                            && cleaned != chunk.samples && chunks.isEmpty()
-                            && SystemClock.elapsedRealtime() >= foreignRecheckAfter
-                            && SystemClock.elapsedRealtime() - decodeStart <= 400L
+                            && (englishLoop || LiveCaptionText.needsRecheck(text))
+                            && (englishLoop || cleaned != chunk.samples) && chunks.isEmpty()
+                            && recheckNow >= foreignRecheckAfter
+                            && (englishLoop ? recheckNow - chunk.queuedAt <= 2800L
+                                            : recheckNow - decodeStart <= 400L)
                             && isCurrentLanguage(epoch, cfg)) {
                         long recheckStart = SystemClock.elapsedRealtime();
                         try {
                             float[] secondAudio = recognitionAudio == chunk.samples ? cleaned : chunk.samples;
+                            if (englishLoop && secondAudio == recognitionAudio) {
+                                // A different leading context can break a decoder loop when
+                                // the denoiser is unavailable. Preserve every original sample.
+                                int pad = ASR_RATE / 5;
+                                secondAudio = new float[recognitionAudio.length + 2 * pad];
+                                System.arraycopy(recognitionAudio, 0, secondAudio, pad, recognitionAudio.length);
+                            }
                             String alternative = LiveCaptionText.clean(engine.transcribe(secondAudio, ASR_RATE));
-                            if (isCurrentLanguage(epoch, cfg) && (LiveCaptionText.preferAlternative(text, alternative)
-                                    || ("ko".equals(cfg.source) && LiveCaptionText.preferKoreanAlternative(text, alternative)
-                                        && !LiveCaptionText.needsRecheck(alternative)))) {
+                            boolean preferred = englishLoop
+                                    ? LiveCaptionText.preferEnglishLoopAlternative(text, alternative)
+                                    : LiveCaptionText.preferAlternative(text, alternative)
+                                        || ("ko".equals(cfg.source) && LiveCaptionText.preferKoreanAlternative(text, alternative)
+                                            && !LiveCaptionText.needsRecheck(alternative));
+                            if (isCurrentLanguage(epoch, cfg) && preferred) {
                                 text = alternative;
                                 filterStatus += " | ตรวจซ้ำเสียงต้นฉบับ/เสียงกรอง";
+                            } else if (englishLoop) {
+                                filterStatus += " | English repeat: unconfirmed";
                             }
                         } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
                             android.util.Log.w("VoxSilaMultilingual", "Optional recheck failed", error);
