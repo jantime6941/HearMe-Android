@@ -1,8 +1,8 @@
-name: Build VoxSila Step 128 English Context
+name: Build VoxSila Step 129 English Accuracy
 
 on:
   push:
-    branches: [step-128-english-context]
+    branches: [step-129-english-accuracy]
   workflow_dispatch:
 
 permissions:
@@ -293,6 +293,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step128-EnglishContext
+          name: VoxSila-Step129-EnglishAccuracy
           path: dist/VoxSila.apk
           if-no-files-found: error
