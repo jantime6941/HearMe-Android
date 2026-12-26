@@ -86,6 +86,13 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.canCompleteEnglish("Red apples,", "and brown potatoes.", 1000));
         expect("I push my shopping cart to the next section.", LiveCaptionText.completeEnglish("I push my shopping cart to the...", "next section."));
         check(!LiveCaptionText.incompleteEnglish("I see apples."));
+        String loop = "Red apples, yellow bananas, red tomatoes, red tomatoes, red tomatoes, red tomatoes, red tomatoes";
+        check(LiveCaptionText.strongEnglishLoop(loop));
+        check(LiveCaptionText.preferEnglishLoopAlternative(loop, "Red apples, yellow bananas, red tomatoes and brown potatoes."));
+        check(!LiveCaptionText.preferEnglishLoopAlternative(loop, "red tomatoes"));
+        check(!LiveCaptionText.preferEnglishLoopAlternative(loop, loop));
+        check(!LiveCaptionText.strongEnglishLoop("Yes yes yes yes."));
+        check(!LiveCaptionText.strongEnglishLoop("I really like it, I really like it."));
         System.out.println("LiveCaptionText checks passed");
     }
 }
