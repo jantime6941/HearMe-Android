@@ -131,6 +131,57 @@ final class LiveCaptionText {
         return 0;
     }
 
+    // English decoder loops: four or more consecutive copies of a multiword
+    // phrase. Preserve ordinary emphasis ("very very") and genuine repeated
+    // speech unless a second acoustic reading supports a different result.
+    private static String englishWords(String text) {
+        return text == null ? "" : text.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^a-z0-9'’]+", " ").replace('’', '\'').trim();
+    }
+
+    private static String englishLoopAnchor(String text) {
+        String normalized = englishWords(text);
+        if (normalized.isEmpty()) return "";
+        String[] words = normalized.split(" ");
+        for (int start = 0; start < words.length; start++) {
+            for (int width = 2; width <= 6 && start + 4 * width <= words.length; width++) {
+                int end = start + width;
+                while (end + width <= words.length) {
+                    boolean same = true;
+                    for (int j = 0; j < width; j++) {
+                        if (!words[start + j].equals(words[end + j])) { same = false; break; }
+                    }
+                    if (!same) break;
+                    end += width;
+                }
+                if (end - start < 4 * width) continue;
+                StringBuilder anchor = new StringBuilder();
+                for (int i = 0; i < words.length; i++) {
+                    if (i >= start + width && i < end) continue;
+                    if (anchor.length() > 0) anchor.append(' ');
+                    anchor.append(words[i]);
+                }
+                return anchor.toString();
+            }
+        }
+        return "";
+    }
+
+    static boolean strongEnglishLoop(String text) {
+        return !englishLoopAnchor(text).isEmpty();
+    }
+
+    static boolean preferEnglishLoopAlternative(String original, String alternative) {
+        String anchor = englishLoopAnchor(original);
+        String candidate = englishWords(alternative);
+        if (anchor.isEmpty() || candidate.isEmpty() || needsRecheck(alternative)) return false;
+        // Do not accept an isolated matching phrase that loses the rest of the
+        // sentence. The alternate acoustic pass must retain the full anchor.
+        return candidate.equals(anchor) || (candidate.startsWith(anchor + " ")
+                && candidate.length() <= anchor.length() + 48
+                && candidate.length() < englishWords(original).length());
+    }
+
     static boolean preferAlternative(String original, String alternative) {
         if (!needsRecheck(original) || alternative == null || alternative.trim().isEmpty()
                 || needsRecheck(alternative)) return false;
