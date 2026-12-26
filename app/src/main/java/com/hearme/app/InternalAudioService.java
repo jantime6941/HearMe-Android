@@ -1118,7 +1118,14 @@ public class InternalAudioService extends Service {
     // Do not pre-download all languages or change the speech recognition pipeline.
     private static final int MAX_TRANSLATORS = 2;
     private static final long MAX_TRANSLATION_AGE_MS = 4500L;
-    private static final long ENGLISH_FRAGMENT_WAIT_MS = 3200L;
+    // Allow an unfinished English phrase to receive the next 3.4s audio chunk.
+    // Complete sentences, other languages and automatic mode retain the normal budget.
+    private static final long ENGLISH_FRAGMENT_WAIT_MS = 4300L;
+    private static final long ENGLISH_FRAGMENT_AGE_MS = 6200L;
+    private static long translationAgeLimit(TranslationChunk item) {
+        return "en".equals(item.config.source) && LiveCaptionText.incompleteEnglish(item.text)
+                ? ENGLISH_FRAGMENT_AGE_MS : MAX_TRANSLATION_AGE_MS;
+    }
     private static final long AUTO_MODEL_WAIT_MS = 900L;
     private static final long AUTO_TRANSLATION_BACKLOG_MS = 2500L;
     private static final class TranslationClient {
@@ -1186,7 +1193,7 @@ public class InternalAudioService extends Service {
                     TranslationChunk pending;
                     while ((pending = translations.peek()) != null
                             && (!isCurrentLanguage(pending.epoch, pending.config)
-                            || SystemClock.elapsedRealtime() - pending.queuedAt > MAX_TRANSLATION_AGE_MS)) {
+                            || SystemClock.elapsedRealtime() - pending.queuedAt > translationAgeLimit(pending))) {
                         translations.poll();
                         if (isCurrentLanguage(pending.epoch, pending.config)) {
                             droppedTranslations.incrementAndGet();
@@ -1255,6 +1262,7 @@ public class InternalAudioService extends Service {
                     translationStatus = "";
                 }
                 TranslationChunk item;
+                long itemAgeLimit = MAX_TRANSLATION_AGE_MS;
                 synchronized (captureLock) {
                     if (!isCurrentLanguage(epoch, cfg)) continue;
                     if (automatic && translations.peek() != head) continue;
@@ -1268,6 +1276,7 @@ public class InternalAudioService extends Service {
                     } else {
                         item = translations.poll();
                     }
+                    if (item != null) itemAgeLimit = translationAgeLimit(item);
                     // Combine adjacent speech, including plausible English continuations.
                     // Keep the earliest queue deadline and the full source content.
                     if (item != null && !automatic && !"th".equals(spoken)) {
@@ -1275,7 +1284,7 @@ public class InternalAudioService extends Service {
                         if (next != null && next.config == item.config && next.epoch == item.epoch
                                 && next.spokenLanguage.equals(item.spokenLanguage)
                                 && next.timing.segmentId == item.timing.segmentId + 1
-                                && SystemClock.elapsedRealtime() - item.queuedAt < MAX_TRANSLATION_AGE_MS - 900L
+                                && SystemClock.elapsedRealtime() - item.queuedAt < translationAgeLimit(item) - 900L
                                 && (LiveCaptionText.canJoinForTranslation(item.text, next.text, spoken,
                                          next.timing.queuedAt - next.timing.audioMs - item.timing.queuedAt)
                                     || ("en".equals(spoken) && LiveCaptionText.canCompleteEnglish(item.text, next.text,
@@ -1301,7 +1310,7 @@ public class InternalAudioService extends Service {
                     continue;
                 }
                 if (!isCurrentLanguage(item.epoch, item.config) || !spoken.equals(item.spokenLanguage)) continue;
-                if (SystemClock.elapsedRealtime() - item.queuedAt > MAX_TRANSLATION_AGE_MS) {
+                if (SystemClock.elapsedRealtime() - item.queuedAt > itemAgeLimit) {
                     droppedTranslations.incrementAndGet();
                     if (!automatic) translationExpired.incrementAndGet();
                     continue;
@@ -1310,7 +1319,7 @@ public class InternalAudioService extends Service {
                     translationStatus = "กำลังแปลข้อความ...";
                     long translateStart = SystemClock.elapsedRealtime();
                     Task<String> result = client.translator.translate(item.text);
-                    long deadline = Math.min(item.queuedAt + MAX_TRANSLATION_AGE_MS,
+                    long deadline = Math.min(item.queuedAt + itemAgeLimit,
                             SystemClock.elapsedRealtime() + 15000L);
                     // Preserve the longer deadline for isolated speech. Under
                     // automatic-mode backlog, stop waiting on older inference
