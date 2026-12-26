@@ -1,8 +1,8 @@
-name: Build VoxSila Step 127.1 Compact ARM
+name: Build VoxSila Step 128 English Context
 
 on:
   push:
-    branches: [step-125-release-compliance]
+    branches: [step-128-english-context]
   workflow_dispatch:
 
 permissions:
@@ -293,6 +293,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step127-1-CompactARM
+          name: VoxSila-Step128-EnglishContext
           path: dist/VoxSila.apk
           if-no-files-found: error
