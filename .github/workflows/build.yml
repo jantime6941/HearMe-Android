@@ -1,8 +1,8 @@
-name: Build VoxSila Step 130 English Boundaries
+name: Build VoxSila Step 131 English Sentence Context
 
 on:
   push:
-    branches: [step-130-english-boundaries]
+    branches: [step-131-english-sentence-context]
   workflow_dispatch:
 
 permissions:
@@ -299,6 +299,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step130-EnglishBoundaries
+          name: VoxSila-Step131-EnglishSentenceContext
           path: dist/VoxSila.apk
           if-no-files-found: error
