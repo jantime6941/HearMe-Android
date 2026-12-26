@@ -984,8 +984,8 @@ public class MainActivity extends Activity {
             report.append(helpText("ยังไม่มีคู่คำแปลจากเสียงภายในเครื่องในรอบนี้ กรุณาเลือกภาษาต่างกัน เริ่มรับเสียง แล้วกลับมาเปิดเมนูนี้ก่อนเริ่มรอบใหม่",
                     "No paired playback translations in this session. Select different speech and caption languages, start capture, and reopen this menu before starting a new session."));
         } else {
-            report.append(helpText("ต้นฉบับคือข้อความที่ AI ถอดจากเสียงจริง ไม่ใช่ข้อความอ้างอิงที่รับรองว่าถูกต้อง ผลคำแปลด้านล่างมาจากข้อความเดียวกัน ข้อมูลอยู่ในเครื่องและไม่ถูกส่งอัตโนมัติ",
-                    "Source is the actual recognized text, not verified reference speech. The translation below uses that exact input. Nothing is shared automatically."));
+            report.append(helpText("ต้นฉบับคือข้อความ AI ที่ส่งเข้าแปล อาจรวมช่วงเสียงติดกันและลดคำเชื่อมซ้ำตรงรอยต่อ ไม่ใช่ข้อความอ้างอิงที่รับรองว่าถูกต้อง ข้อมูลอยู่ในเครื่องและไม่ถูกส่งอัตโนมัติ",
+                    "Source is the recognized text sent to translation; adjacent segments may be joined and repeated connectors at their boundary smoothed. It is not verified reference speech. Nothing is shared automatically."));
             int[] counts = InternalAudioService.comparisonCounters();
             if (counts != null) {
                 report.append("\n\n").append(helpText("ตรวจการตกหล่น (รอบที่กำลังรับเสียง)", "Live capture counters"))
@@ -1118,7 +1118,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 130)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 131)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
