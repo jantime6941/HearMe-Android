@@ -34,6 +34,8 @@ final class LiveCaptionText {
         if (text == null) return false;
         String s = stripTrailingEllipsis(text).toLowerCase(java.util.Locale.ROOT);
         if (s.isEmpty() || s.matches("(?s).*[.!?…]$")) return false;
+        // An unfinished list also benefits from the next acoustic segment.
+        if (s.endsWith(",") && s.codePoints().anyMatch(Character::isLetter)) return true;
         // Perfect/progressive auxiliary tails often need their complement.
         // A complete unpunctuated question such as "where have you been" does not.
         if (s.matches("(?s).*(?:\\bbeen|\\bbeing)$"))
