@@ -79,6 +79,13 @@ public final class LiveCaptionTextTest {
         check(LiveCaptionText.invalidArticleTranslation("the", "๐"));
         check(!LiveCaptionText.invalidArticleTranslation("zero", "0"));
         check(!LiveCaptionText.invalidArticleTranslation("The", "ที่"));
+        check(LiveCaptionText.incompleteEnglish("Red apples, yellow bananas, red tomatoes,"));
+        check(LiveCaptionText.canCompleteEnglish("Red apples, yellow bananas, red tomatoes,", "and brown potatoes.", 200));
+        expect("Red apples, yellow bananas, red tomatoes, and brown potatoes.", LiveCaptionText.completeEnglish("Red apples, yellow bananas, red tomatoes,", "and brown potatoes."));
+        check(!LiveCaptionText.canCompleteEnglish("Red apples,", "What is next?", 200));
+        check(!LiveCaptionText.canCompleteEnglish("Red apples,", "and brown potatoes.", 1000));
+        expect("I push my shopping cart to the next section.", LiveCaptionText.completeEnglish("I push my shopping cart to the...", "next section."));
+        check(!LiveCaptionText.incompleteEnglish("I see apples."));
         System.out.println("LiveCaptionText checks passed");
     }
 }
