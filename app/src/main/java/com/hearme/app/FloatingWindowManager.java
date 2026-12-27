@@ -435,7 +435,11 @@ public class FloatingWindowManager {
             }
         });
         if (clipCutAction != null) {
-            Button cut = button("⏭", 20, true);
+            android.widget.ImageButton cut = new android.widget.ImageButton(context);
+            cut.setImageResource(R.drawable.ic_next_clip_outline);
+            cut.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            cut.setPadding(dp(4), dp(4), dp(4), dp(4));
+            cut.setBackgroundColor(Color.TRANSPARENT);
             cut.setContentDescription("ตัดซับคลิปเดิม / Clear old clip captions");
             header.addView(cut,new LinearLayout.LayoutParams(dp(48),dp(48)));
             cut.setOnClickListener(v -> { if (clipCutAction != null) clipCutAction.run(); });
