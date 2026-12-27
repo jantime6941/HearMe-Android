@@ -39,6 +39,7 @@ final class LiveCaptionText {
         if (s.matches("(?s).*\\b(?:and|or|but|because)$")) return true;
         if (s.matches("(?s).*\\bbut\\s+(?:today|now|this time)$")) return true;
         if (s.matches("(?s).*\\bi[-–—]{1,3}$")) return true;
+        if (s.matches("(?s).*\\b(?:love|like|need|want|not)[-–—]{1,3}$")) return true;
         // A few strongly transitive verbs at a clause boundary need an object.
         // Require an explicit subject so an unrelated noun such as "put" is
         // not sufficient to delay a caption.
@@ -66,6 +67,8 @@ final class LiveCaptionText {
         // Only remove a cut-off "I--" if the adjacent acoustic result repeats I.
         if (left.matches("(?is).*\\bI[-–—]{1,3}$") && right.matches("(?is)^I\\s+.+"))
             return left.replaceFirst("(?i)\\bI[-–—]{1,3}$", "").trim() + " " + right;
+        // Remove a decoder truncation marker only when a following segment is joined.
+        left = left.replaceFirst("(?i)\\b(love|like|need|want|not)[-–—]{1,3}$", "$1");
         // At a verified continuation boundary only, smooth an immediately
         // duplicated connector. Never remove repeated content words.
         java.util.regex.Matcher tail = Pattern.compile("(?i)\\b(to|of|for|with|in|on|at|from|the|a|an)$").matcher(left);
