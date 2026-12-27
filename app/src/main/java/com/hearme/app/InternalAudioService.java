@@ -160,7 +160,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 138 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 139 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -1991,11 +1991,14 @@ public class InternalAudioService extends Service {
             energy += (double) sample * sample;
             if (frameAt != FRAME) return;
             boolean active = Math.sqrt(energy / FRAME) >= ACTIVE_RMS;
-            // 240 ms near-digital silence (RMS <= 0.0001). Ordinary low
-            // speech is not sufficient; a pause may still be mistaken for a cut.
+            // English translation needs context across ordinary pauses.
+            // Require 900 ms near-digital silence for a probable clip change;
+            // preserve the previous 240 ms behavior for other modes.
+            boolean englishCross = english && crossLanguage.getAsBoolean();
+            int digitalGapFrames = englishCross ? 45 : 12;
             digitalQuietFrames = energy / FRAME <= 1e-8
-                    ? Math.min(12,digitalQuietFrames+1) : 0;
-            boolean digitalGap = digitalQuietFrames >= 12;
+                    ? Math.min(45,digitalQuietFrames+1) : 0;
+            boolean digitalGap = digitalQuietFrames >= digitalGapFrames;
             if (digitalGap && everEmitted) clipGapPending = true;
             float[] complete = frame;
             frame = new float[FRAME];
