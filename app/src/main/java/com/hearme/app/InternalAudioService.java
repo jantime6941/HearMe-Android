@@ -160,7 +160,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 137 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 138 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
