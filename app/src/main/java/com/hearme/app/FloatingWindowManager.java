@@ -49,6 +49,8 @@ public class FloatingWindowManager {
         if (translationCredit != null) translationCredit.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
     private Button arrow;
+    private Runnable clipCutAction;
+    public void setClipCutAction(Runnable action) { clipCutAction = action; }
     private ScrollView captionScroll, settingsScroll;
     private WindowManager.LayoutParams params;
     private GradientDrawable panelBackground;
@@ -432,6 +434,12 @@ public class FloatingWindowManager {
                 translationCredit.setLayoutParams(p);
             }
         });
+        if (clipCutAction != null) {
+            Button cut = button("⏭", 20, true);
+            cut.setContentDescription("ตัดซับคลิปเดิม / Clear old clip captions");
+            header.addView(cut,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            cut.setOnClickListener(v -> { if (clipCutAction != null) clipCutAction.run(); });
+        }
         arrow = button("▼", 10, true);
         arrow.setContentDescription(HearMeText.t("ตั้งค่า"));
         header.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
