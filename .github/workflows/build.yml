@@ -1,8 +1,8 @@
-name: Build VoxSila Step 134 Fast Clip Transition
+name: Build VoxSila Step 135 Scroll Cut
 
 on:
   push:
-    branches: [step-134-fast-clip-transition]
+    branches: [step-135-scroll-cut]
   workflow_dispatch:
 
 permissions:
@@ -376,6 +376,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step134-FastClipTransition
+          name: VoxSila-Step135-ScrollCut
           path: dist/VoxSila.apk
           if-no-files-found: error
