@@ -1,8 +1,8 @@
-name: Build VoxSila Step 133.1 Download Progress
+name: Build VoxSila Step 133.2 Direct Thai Models
 
 on:
   push:
-    branches: [step-133-1-download-progress]
+    branches: [step-133-2-direct-thai-model]
   workflow_dispatch:
 
 permissions:
@@ -261,7 +261,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib, json, pathlib, shutil, tarfile
+          import hashlib, json, pathlib, shutil, tarfile, subprocess
           assets = pathlib.Path('app/src/main/assets')
           def info(path):
               with path.open('rb') as f:
@@ -293,9 +293,31 @@ jobs:
                   name = prefix+suffix
                   files.append(dict(info(assets/group/name), name=name, url=url+'/'+upstream+suffix))
               models[group] = {'files': files}
+          # Preserve Step 133/133.1 identities before changing delivery.
+          legacy = {group: hashlib.sha256(json.dumps(pack,sort_keys=True).encode()).hexdigest()
+                    for group, pack in models.items()}
+          # The original Thai checkpoint is also available as individual files.
+          # Do not ship this pilot unless every direct file is byte-identical
+          # to the previously tested archive. No new model or third-party mirror.
+          direct = 'https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9'
+          for f in thai['files']:
+              name = f['name']
+              relative = 'data/lang_bpe_2000/'+name if name == 'tokens.txt' else 'exp/'+name
+              url = direct+'/'+relative
+              tmp = pathlib.Path('/tmp/direct-thai-check')/name
+              tmp.parent.mkdir(parents=True,exist_ok=True)
+              subprocess.run(['curl','--http1.1','-fL','--retry','4','--retry-all-errors','--connect-timeout','30','--max-time','900',url,'-o',str(tmp)],check=True)
+              actual = info(tmp)
+              assert actual == {'size':f['size'],'sha256':f['sha256']}, ('Direct Thai file differs from tested archive',name)
+              tmp.unlink()
+              f.pop('entry')
+              f['url'] = url
+          thai.pop('archive')
           for group, pack in models.items():
-              pack['revision'] = hashlib.sha256(json.dumps(pack,sort_keys=True).encode()).hexdigest()
-              print(group, 'installed bytes:', sum(f['size'] for f in pack['files']))
+              pack['legacyRevision'] = legacy[group]
+              identity = sorted((f['name'],f['size'],f['sha256']) for f in pack['files'])
+              pack['revision'] = hashlib.sha256(json.dumps(identity,separators=(',',':')).encode()).hexdigest()
+              print(group, 'installed/download bytes:', sum(f['size'] for f in pack['files']))
           (assets/'model-packs.json').write_text(json.dumps(models,indent=2))
           for group in models:
               shutil.rmtree(assets/group)
@@ -336,6 +358,9 @@ jobs:
               assert not any(n.startswith(('lib/x86/', 'lib/x86_64/')) for n in names)
               manifest = json.loads(z.read('assets/model-packs.json'))
               assert set(manifest) == {'whisper','whisper_en','zipformer_th'}
+              assert 'archive' not in manifest['zipformer_th']
+              assert len(manifest['zipformer_th']['files']) == 4
+              assert all(f['url'].startswith('https://huggingface.co/') for f in manifest['zipformer_th']['files'])
               for pack in manifest.values():
                   assert all(f['size'] > 0 and len(f['sha256']) == 64 for f in pack['files'])
               for folder, files in {
@@ -351,6 +376,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step133-1-DownloadProgress
+          name: VoxSila-Step133-2-DirectThaiModels
           path: dist/VoxSila.apk
           if-no-files-found: error
