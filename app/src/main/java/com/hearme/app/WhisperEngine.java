@@ -90,7 +90,7 @@ public class WhisperEngine {
     // Called only while the visible Activity is idle and Thai internal audio is selected.
     static void prepareThai(Context context) { prepareLanguage(context, "th"); }
     static void prepareLanguage(Context context, String language) {
-        if (!"th".equals(language) && !"auto".equals(language)) { discardThaiPreload(); return; }
+        if (!"th".equals(language) && !"auto".equals(language) && !"en".equals(language)) { discardThaiPreload(); return; }
         if (!ModelPacks.ready(context, ModelPacks.group(language, false)) || ModelPacks.busy.get()) { discardThaiPreload(); return; }
         WARM_MAIN.removeCallbacks(EXPIRE_WARM);
         synchronized (WARM_LOCK) {
