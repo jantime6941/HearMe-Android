@@ -967,11 +967,31 @@ public class MainActivity extends Activity {
                 () -> { dialog.dismiss(); withdrawAudioPermission(); });
         addHelpRow(body, "⬇ " + helpText("จัดการโมเดลภาษาเสียง", "Speech model downloads"),
                 () -> { dialog.dismiss(); showModelPacks(); });
+        addHelpRow(body, "↕ " + helpText("เปลี่ยนซับทันทีเมื่อปัดคลิป (ทดลอง)", "Cut captions on scroll (pilot)"),
+                () -> { dialog.dismiss(); showClipScrollSettings(); });
         addHelpRow(body, "🔎 " + helpText("ตรวจคำแปล", "Compare translation"),
                 () -> { dialog.dismiss(); showTranslationComparison(); });
         addHelpRow(body, "⚠️ " + helpText("แจ้งปัญหา", "Report an issue"),
                 () -> { dialog.dismiss(); showIssueReport(); });
         dialog.show();
+    }
+
+    private void showClipScrollSettings() {
+        boolean enabled = getSharedPreferences(ClipScrollService.PREF, MODE_PRIVATE)
+                .getBoolean("enabled", false);
+        new AlertDialog.Builder(this)
+                .setTitle(helpText("เปลี่ยนซับตามการปัดคลิป", "Scroll-synchronized captions"))
+                .setMessage(helpText(
+                    "ฟังก์ชันเสริมนี้ใช้บริการช่วยเหลือการเข้าถึง Android เพื่อรับเหตุการณ์เลื่อนจาก TikTok, Facebook, Instagram และ YouTube ขณะรับเสียงภายในเท่านั้น แล้วตัดคิวซับเดิม ไม่อ่านข้อความหรือเนื้อหาหน้าจอ ไม่บันทึกหรือส่งเหตุการณ์ และไม่ควบคุมการปัด อาจตัดซับเมื่อเลื่อนรายการอื่นในแอปเหล่านี้ และบางคลิปอาจไม่ส่งเหตุการณ์ สามารถปิดได้ที่นี่และในการตั้งค่า Android",
+                    "This optional feature uses Android Accessibility to receive scrolling events from TikTok, Facebook, Instagram and YouTube while playback captions are active, to discard stale captions. It does not read screen text or content, store or transmit events, or control gestures. Other scrolling in those apps may also trigger a cut; some clips may not report events. Disable here or in Android settings."))
+                .setNegativeButton(helpText("ปิดฟังก์ชัน", "Disable feature"), (d,w) ->
+                    getSharedPreferences(ClipScrollService.PREF,MODE_PRIVATE).edit().putBoolean("enabled",false).apply())
+                .setNeutralButton(helpText("ยกเลิก", "Cancel"),null)
+                .setPositiveButton(enabled ? helpText("ตั้งค่า Android", "Android settings") : helpText("ยินยอมและเปิดตั้งค่า", "Agree and open settings"), (d,w) -> {
+                    getSharedPreferences(ClipScrollService.PREF,MODE_PRIVATE).edit().putBoolean("enabled",true).apply();
+                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                    catch(RuntimeException e) { showStatusMessage(helpText("เปิดการตั้งค่า Android ไม่สำเร็จ", "Could not open Android settings")); }
+                }).show();
     }
 
     private String packName(String id) {
@@ -1259,7 +1279,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 134)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 135)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
