@@ -57,7 +57,7 @@ public class InternalAudioService extends Service {
     // Current capture counters only; no recorded speech or persistent data.
     static int[] comparisonCounters() {
         InternalAudioService s = activeInstance;
-        if (s == null || !s.running || (s.captureEpoch & 1) != 0) return null;
+        if (s == null || !s.running) return null;
         return new int[] {s.droppedChunks, s.emptyRecognitions.get(),
                 s.droppedTranslations.get(), s.chunks.size(), s.translations.size()};
     }
@@ -70,6 +70,9 @@ public class InternalAudioService extends Service {
     private volatile long actualModelLoadMs = -1;
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
+    private int baselineStale;
+    private final java.util.concurrent.atomic.AtomicInteger thaiCleanFast = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineThaiCleanFast;
     private volatile String detectedLanguage = "";
     private volatile long autoWhisperMs = -1, autoThaiLoadMs = -1, autoThaiDecodeMs = -1;
     private volatile String autoThaiStatus = "ยังไม่ได้ใช้";
@@ -135,6 +138,8 @@ public class InternalAudioService extends Service {
         baselineUnknownLanguage = unknownLanguage.get();
         baselineAutoThai = autoThaiCount.get();
         baselineAutoThaiUnavailable = autoThaiUnavailable.get();
+        baselineStale = staleAudioSkipped;
+        baselineThaiCleanFast = thaiCleanFast.get();
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
         baselineTranslationDropped = droppedTranslations.get();
@@ -152,7 +157,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 101 / AI Benchmark (translation recovery)");
+        StringBuilder out = new StringBuilder("Step 132 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -181,7 +186,9 @@ public class InternalAudioService extends Service {
                 " | รอหลังเริ่ม %.2f วิ", startupModelMs / 1000.0));
         if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
-        out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(staleAudioSkipped);
+        out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(Math.max(0, staleAudioSkipped - baselineStale));
+        if ("th".equals(cfg.source) && "th".equals(cfg.target))
+            out.append("\nเสียงไทยชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0, thaiCleanFast.get() - baselineThaiCleanFast)).append(" ช่วง");
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
         out.append("\nซับชั่วคราวภาษาเดียวกัน: ").append(previewPublished).append(" ครั้ง");
         if (floatingManager != null) out.append("\nซับลอยรอแสดง ").append(floatingManager.getReadingPendingLines())
@@ -417,9 +424,13 @@ public class InternalAudioService extends Service {
             previewPending.set(null);
             translations.clear();
             translationStatus = "";
-            droppedTranslations.set(0);
-            droppedChunks = 0;
-            emptyRecognitions.set(0);
+            // Keep the last session's counters when stopping, for the report.
+            // Reset only on actual restart, together with the new history.
+            if (!pause) {
+                droppedTranslations.set(0);
+                droppedChunks = 0;
+                emptyRecognitions.set(0);
+            }
         }
         // Step 87: Stop keeps the transcript available for reading.
         // A real paused -> running transition starts a fresh transcript.
@@ -751,12 +762,28 @@ public class InternalAudioService extends Service {
                     // Step 80: enhance the audio before both VAD and ASR.
                     // GTCRN is speech enhancement, not a perfect music/voice separator.
                     // If it is unavailable, clean() falls back to original audio.
-                    long filterStart = SystemClock.elapsedRealtime();
                     long queueMs = SystemClock.elapsedRealtime() - chunk.queuedAt;
-                    float[] cleaned = filters.clean(chunk.samples);
-                    boolean hasSpeech = filters.hasSpeech(cleaned);
+                    // Thai-to-Thai only: the classifier already identifies very clear
+                    // speech. A positive raw VAD may avoid unnecessary denoising.
+                    // Unknown/mixed audio and raw VAD rejection use the old path.
+                    boolean thaiLocal = "th".equals(cfg.source) && "th".equals(cfg.target);
+                    boolean musicOnly = false;
+                    long taggingMs = 0L;
+                    if (thaiLocal) {
+                        long taggingStart = SystemClock.elapsedRealtime();
+                        musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
+                        taggingMs = SystemClock.elapsedRealtime() - taggingStart;
+                    }
+                    if (!isCurrent(epoch)) continue;
+                    long filterStart = SystemClock.elapsedRealtime();
+                    boolean fastThai = thaiLocal && !musicOnly && musicGate.clearSpeech
+                            && !musicGate.mixedMusic && filters.hasSpeech(chunk.samples);
+                    float[] cleaned = fastThai ? chunk.samples : filters.clean(chunk.samples);
+                    boolean hasSpeech = fastThai || filters.hasSpeech(cleaned);
                     long filterMs = SystemClock.elapsedRealtime() - filterStart;
+                    if (fastThai && isCurrentLanguage(epoch, cfg)) thaiCleanFast.incrementAndGet();
                     filterStatus = filters.status();
+                    if (fastThai) filterStatus += " | เสียงไทยชัด: VAD ผ่านโดยไม่กรองซ้ำ";
                     if (!isCurrent(epoch)) continue;
                     // Step 75.2: never bypass speech validation solely because
                     // the language is Thai or the segment is short. Noise-only
@@ -768,10 +795,12 @@ public class InternalAudioService extends Service {
                     // Classify the ORIGINAL mixture; denoising can conceal music cues.
                     // Only skip high-confidence music/singing with little speech evidence.
                     // Never reject a segment merely because music is present.
-                    long taggingStart = SystemClock.elapsedRealtime();
-                    // Do not bypass song detection simply because a queue has formed.
-                    boolean musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
-                    long taggingMs = SystemClock.elapsedRealtime() - taggingStart;
+                    // Other languages keep the original filter-then-classify order.
+                    if (!thaiLocal) {
+                        long taggingStart = SystemClock.elapsedRealtime();
+                        musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
+                        taggingMs = SystemClock.elapsedRealtime() - taggingStart;
+                    }
                     filterStatus += " | " + musicGate.status;
                     filterStatus += String.format(Locale.US, " (%.2f วิ)", taggingMs/1000.0);
                     if (!isCurrent(epoch)) continue;
@@ -807,13 +836,17 @@ public class InternalAudioService extends Service {
                     // If the clean Thai source yields no words, use the existing
                     // enhanced waveform as a bounded fallback, not a new model.
                     if ("th".equals(cfg.source) && text.trim().isEmpty()
-                            && recognitionAudio == chunk.samples && cleaned != chunk.samples
+                            && recognitionAudio == chunk.samples && (fastThai || cleaned != chunk.samples)
                             && chunks.isEmpty() && isCurrentLanguage(epoch, cfg)
-                            && SystemClock.elapsedRealtime() - decodeStart <= 350L
+                            && SystemClock.elapsedRealtime() - decodeStart <= (fastThai ? 1200L : 350L)
                             && SystemClock.elapsedRealtime() >= contextCooldown) {
                         long retryStart = SystemClock.elapsedRealtime();
                         try {
-                            String alternative = engine.transcribe(cleaned, ASR_RATE);
+                            if (fastThai) cleaned = filters.clean(chunk.samples);
+                            String alternative = cleaned != chunk.samples
+                                    && (!fastThai || filters.hasSpeech(cleaned))
+                                    && isCurrentLanguage(epoch, cfg) && chunks.isEmpty()
+                                    ? engine.transcribe(cleaned, ASR_RATE) : "";
                             if (isCurrentLanguage(epoch, cfg) && hasThaiText(alternative)) {
                                 text = alternative;
                                 recognitionAudio = cleaned;
