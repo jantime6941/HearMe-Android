@@ -42,6 +42,8 @@ public class InternalAudioService extends Service {
     public static final String EXTRA_RESULT_CODE = "capture_result_code";
     public static final String EXTRA_RESULT_DATA = "capture_result_data";
     private static final String STOP = "com.hearme.app.STOP_INTERNAL_AUDIO";
+    private static final String CUT = "com.hearme.app.CUT_INTERNAL_CLIP";
+    private int clipCuts;
     private static final String CHANNEL = "hearme_internal_audio";
     private static final int NOTIFICATION_ID = 1002;
     private static final int SAMPLE_RATE = 48000;
@@ -130,6 +132,7 @@ public class InternalAudioService extends Service {
         benchmarkStartedAt = SystemClock.elapsedRealtime();
         benchmarkFirstMs = -1;
         benchmarkPublished = 0;
+        clipCuts = 0;
         lastTranslationSource = "";
         lastTranslationTarget = "";
         previewPublished = 0;
@@ -157,7 +160,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 134 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 135.1 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -186,6 +189,7 @@ public class InternalAudioService extends Service {
                 " | รอหลังเริ่ม %.2f วิ", startupModelMs / 1000.0));
         if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
+        out.append("\nตัดคิวคลิปโดยผู้ใช้ ").append(clipCuts);
         out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(Math.max(0, staleAudioSkipped - baselineStale));
         if ("th".equals(cfg.source) && "th".equals(cfg.target))
             out.append("\nเสียงไทยชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0, thaiCleanFast.get() - baselineThaiCleanFast)).append(" ช่วง");
@@ -432,6 +436,29 @@ public class InternalAudioService extends Service {
         InternalAudioService s = activeInstance;
         return s != null && s.running && (s.captureEpoch & 1) != 0;
     }
+    // Explicit user action only. Invalidate old queued/in-flight results
+    // while keeping the audio session, loaded models and saved history.
+    public static boolean cutCurrentClip() {
+        InternalAudioService s = activeInstance;
+        if (s == null) return false;
+        synchronized (s.captureLock) {
+            if (!s.running || s.projection == null || (s.captureEpoch & 1) != 0) return false;
+            s.captureEpoch += 2;
+            s.chunks.clear();
+            s.previewPending.set(null);
+            s.translations.clear();
+            s.translationStatus = "";
+            s.latestClipBoundary = null;
+            s.previewCooldownUntil = 0L;
+            s.clipCuts++;
+        }
+        s.clearPreview();
+        if (s.floatingManager != null) {
+            try { s.floatingManager.startNewReadingClip(); }
+            catch(RuntimeException e) { s.hideOverlay(); }
+        }
+        return true;
+    }
     public static boolean pauseCapture() {
         InternalAudioService s = activeInstance;
         return s != null && s.changePause(true);
@@ -500,6 +527,7 @@ public class InternalAudioService extends Service {
                             .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
                 }
                 floatingManager = new FloatingWindowManager(context);
+                floatingManager.setClipCutAction(() -> cutCurrentClip());
             }
             if (!floatingManager.show()) return false;
             floatingManager.setLowLatencyReading("auto".equals(languageConfig.source));
@@ -1819,6 +1847,10 @@ public class InternalAudioService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (CUT.equals(intent.getAction())) {
+            if (started) cutCurrentClip(); else stopSelf();
+            return START_NOT_STICKY;
+        }
         if (started) return START_NOT_STICKY;
         if (!LegalNotice.audioAllowed(this, true)) {
             stopSelf();
@@ -1884,6 +1916,9 @@ public class InternalAudioService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 21,
                 new Intent(this, InternalAudioService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent cut = PendingIntent.getService(this, 22,
+                new Intent(this, InternalAudioService.class).setAction(CUT),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setContentTitle(HearMeText.t("VoxSila - เสียงภายในเครื่อง"))
                 .setContentText(HearMeText.status(message))
@@ -1893,6 +1928,8 @@ public class InternalAudioService extends Service {
                 .setProgress(100, level, false)
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this,
                         android.R.drawable.ic_media_pause), HearMeText.t("สิ้นสุดการใช้งาน"), stop).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this,
+                        android.R.drawable.ic_media_next), "ตัดซับคลิปเดิม / Next clip", cut).build())
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
