@@ -1,0 +1,4 @@
+<resources>
+    <string name="clip_scroll_label">VoxSila – เปลี่ยนซับตามการเลื่อน / Scroll sync</string>
+    <string name="clip_scroll_description">Optional: detects scrolling in supported video apps while playback captions are active to discard stale captions. No screen content, text, or gesture control. ปรับซับตามการเลื่อน ไม่อ่านข้อความบนหน้าจอ ไม่ควบคุมการปัด</string>
+</resources>
