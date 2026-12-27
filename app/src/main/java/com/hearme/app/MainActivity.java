@@ -988,7 +988,7 @@ public class MainActivity extends Activity {
                     "Source is the recognized text sent to translation; adjacent segments may be joined and repeated connectors at their boundary smoothed. It is not verified reference speech. Nothing is shared automatically."));
             int[] counts = InternalAudioService.comparisonCounters();
             if (counts != null) {
-                report.append("\n\n").append(helpText("ตรวจการตกหล่น (รอบที่กำลังรับเสียง)", "Live capture counters"))
+                report.append("\n\n").append(helpText("ตรวจการตกหล่น (รอบล่าสุด)", "Latest capture counters"))
                         .append("\n").append(helpText("ข้ามช่วงเสียง: ", "Dropped audio: ")).append(counts[0])
                         .append(" | ").append(helpText("AI ไม่พบคำ: ", "Empty ASR: ")).append(counts[1])
                         .append("\n").append(helpText("แปลข้าม/ผิดพลาด: ", "Dropped/failed translations: ")).append(counts[2])
@@ -1118,7 +1118,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 131)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 132)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
