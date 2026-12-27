@@ -18,5 +18,17 @@ final class EnglishSpeechBoundary {
         }
         return length >= nominal + rate * EXTRA_MS / 1000 ? length : 0;
     }
+    // Merge only already queued, adjacent segments under load. Never wait for
+    // future audio here; keep the total waveform and age strictly bounded.
+    static boolean canRecover(int firstSamples, int nextSamples, int rate,
+                              long firstEnd, long nextEnd, long now) {
+        long gap = nextEnd - Math.round(nextSamples * 1000.0 / rate) - firstEnd;
+        long oldAge = now - firstEnd, newAge = now - nextEnd;
+        return firstSamples > 0 && nextSamples > 0
+                && (long) firstSamples + nextSamples <= rate * 7L
+                && oldAge >= 1800 && oldAge <= 10000
+                && newAge >= 0 && newAge <= 6500
+                && nextEnd > firstEnd && gap >= -450 && gap <= 650;
+    }
     private EnglishSpeechBoundary() {}
 }
