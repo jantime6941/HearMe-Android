@@ -1259,7 +1259,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 138)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 139)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
