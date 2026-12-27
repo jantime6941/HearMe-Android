@@ -1,8 +1,8 @@
-name: Build VoxSila Step 131 English Sentence Context
+name: Build VoxSila Step 132 Thai Clean Speech
 
 on:
   push:
-    branches: [step-131-english-sentence-context]
+    branches: [step-132-thai-clean-speech]
   workflow_dispatch:
 
 permissions:
@@ -299,6 +299,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step131-EnglishSentenceContext
+          name: VoxSila-Step132-ThaiCleanSpeech
           path: dist/VoxSila.apk
           if-no-files-found: error
