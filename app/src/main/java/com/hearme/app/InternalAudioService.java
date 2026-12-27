@@ -61,7 +61,9 @@ public class InternalAudioService extends Service {
         InternalAudioService s = activeInstance;
         if (s == null || !s.running) return null;
         return new int[] {s.droppedChunks, s.emptyRecognitions.get(),
-                s.droppedTranslations.get(), s.chunks.size(), s.translations.size()};
+                s.droppedTranslations.get(), s.chunks.size(), s.translations.size(),
+                Math.max(0,s.audioOverflow.get()-s.baselineAudioOverflow),
+                Math.max(0,s.staleAudioSkipped-s.baselineStale)};
     }
     private long lastUpdate;
     private long lastNotificationUpdate;
@@ -73,6 +75,10 @@ public class InternalAudioService extends Service {
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
     private int baselineStale;
+    private final java.util.concurrent.atomic.AtomicInteger audioOverflow = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineAudioOverflow;
+    private final java.util.concurrent.atomic.AtomicInteger englishCleanFast = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineEnglishCleanFast;
     private final java.util.concurrent.atomic.AtomicInteger thaiCleanFast = new java.util.concurrent.atomic.AtomicInteger();
     private int baselineThaiCleanFast;
     private volatile String detectedLanguage = "";
@@ -142,6 +148,8 @@ public class InternalAudioService extends Service {
         baselineAutoThai = autoThaiCount.get();
         baselineAutoThaiUnavailable = autoThaiUnavailable.get();
         baselineStale = staleAudioSkipped;
+        baselineAudioOverflow = audioOverflow.get();
+        baselineEnglishCleanFast = englishCleanFast.get();
         baselineThaiCleanFast = thaiCleanFast.get();
         baselineDropped = droppedChunks;
         baselineEmpty = emptyRecognitions.get();
@@ -160,7 +168,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 139 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 140 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -193,6 +201,8 @@ public class InternalAudioService extends Service {
         out.append("\nข้ามคิวเก่าเกินกำหนด (อังกฤษแปล 6.5 วิ / อื่น 4 วิ) ").append(Math.max(0, staleAudioSkipped - baselineStale));
         if ("th".equals(cfg.source) && "th".equals(cfg.target))
             out.append("\nเสียงไทยชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0, thaiCleanFast.get() - baselineThaiCleanFast)).append(" ช่วง");
+        out.append("\nข้ามเสียงเพราะคิวเต็ม ").append(Math.max(0,audioOverflow.get()-baselineAudioOverflow));
+        if ("en".equals(cfg.source)) out.append("\nเสียงอังกฤษชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0,englishCleanFast.get()-baselineEnglishCleanFast));
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
         out.append("\nซับชั่วคราวภาษาเดียวกัน: ").append(previewPublished).append(" ครั้ง");
         if (floatingManager != null) out.append("\nซับลอยรอแสดง ").append(floatingManager.getReadingPendingLines())
@@ -669,8 +679,7 @@ public class InternalAudioService extends Service {
             previewPending.set(null);
             AudioChunk chunk = new AudioChunk(audio, epoch, segmentId, null);
             if (!chunks.offer(chunk)) {
-                chunks.poll();
-                droppedChunks++;
+                if (chunks.poll() != null) { droppedChunks++; audioOverflow.incrementAndGet(); }
                 chunks.offer(chunk);
             }
         }
@@ -707,7 +716,7 @@ public class InternalAudioService extends Service {
                 final long modelStart = SystemClock.elapsedRealtime();
                 aiStatus = "กำลังโหลด AI ภาษาใหม่...";
                 try {
-                    if ("th".equals(initialSource) || "auto".equals(initialSource)) {
+                    if ("th".equals(initialSource) || "auto".equals(initialSource) || "en".equals(initialSource)) {
                         WhisperEngine.PreparedThai prepared = WhisperEngine.acquireLanguage(this, initialSource);
                         if (prepared != null) {
                             engine = prepared.engine;
@@ -825,22 +834,28 @@ public class InternalAudioService extends Service {
                     // speech. A positive raw VAD may avoid unnecessary denoising.
                     // Unknown/mixed audio and raw VAD rejection use the old path.
                     boolean thaiLocal = "th".equals(cfg.source) && "th".equals(cfg.target);
+                    boolean englishTranslation = "en".equals(cfg.source) && !cfg.source.equals(cfg.target);
+                    boolean classifyFirst = thaiLocal || englishTranslation;
                     boolean musicOnly = false;
                     long taggingMs = 0L;
-                    if (thaiLocal) {
+                    if (classifyFirst) {
                         long taggingStart = SystemClock.elapsedRealtime();
                         musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
                         taggingMs = SystemClock.elapsedRealtime() - taggingStart;
                     }
                     if (!isCurrent(epoch)) continue;
                     long filterStart = SystemClock.elapsedRealtime();
-                    boolean fastThai = thaiLocal && !musicOnly && musicGate.clearSpeech
+                    boolean fastClean = classifyFirst && !musicOnly && musicGate.clearSpeech
                             && !musicGate.mixedMusic && filters.hasSpeech(chunk.samples);
-                    float[] cleaned = fastThai ? chunk.samples : filters.clean(chunk.samples);
-                    boolean hasSpeech = fastThai || filters.hasSpeech(cleaned);
+                    boolean fastThai = thaiLocal && fastClean;
+                    boolean fastEnglish = englishTranslation && fastClean;
+                    float[] cleaned = fastClean ? chunk.samples : filters.clean(chunk.samples);
+                    boolean hasSpeech = fastClean || filters.hasSpeech(cleaned);
                     long filterMs = SystemClock.elapsedRealtime() - filterStart;
                     if (fastThai && isCurrentLanguage(epoch, cfg)) thaiCleanFast.incrementAndGet();
+                    if (fastEnglish && isCurrentLanguage(epoch, cfg)) englishCleanFast.incrementAndGet();
                     filterStatus = filters.status();
+                    if (fastEnglish) filterStatus += " | เสียงอังกฤษชัด: VAD ผ่านโดยไม่กรองซ้ำ";
                     if (fastThai) filterStatus += " | เสียงไทยชัด: VAD ผ่านโดยไม่กรองซ้ำ";
                     if (!isCurrent(epoch)) continue;
                     // Step 75.2: never bypass speech validation solely because
@@ -854,7 +869,7 @@ public class InternalAudioService extends Service {
                     // Only skip high-confidence music/singing with little speech evidence.
                     // Never reject a segment merely because music is present.
                     // Other languages keep the original filter-then-classify order.
-                    if (!thaiLocal) {
+                    if (!classifyFirst) {
                         long taggingStart = SystemClock.elapsedRealtime();
                         musicOnly = musicGate.isLikelyMusicOnly(chunk.samples);
                         taggingMs = SystemClock.elapsedRealtime() - taggingStart;
@@ -928,13 +943,14 @@ public class InternalAudioService extends Service {
                     long recheckNow = SystemClock.elapsedRealtime();
                     if (!"th".equals(cfg.source) && !"auto".equals(cfg.source)
                             && (englishLoop || LiveCaptionText.needsRecheck(text))
-                            && (englishLoop || cleaned != chunk.samples) && chunks.isEmpty()
+                            && (englishLoop || fastEnglish || cleaned != chunk.samples) && chunks.isEmpty()
                             && recheckNow >= foreignRecheckAfter
                             && (englishLoop ? recheckNow - chunk.queuedAt <= 2800L
                                             : recheckNow - decodeStart <= 400L)
                             && isCurrentLanguage(epoch, cfg)) {
                         long recheckStart = SystemClock.elapsedRealtime();
                         try {
+                            if (fastEnglish) cleaned = filters.clean(chunk.samples);
                             float[] secondAudio = recognitionAudio == chunk.samples ? cleaned : chunk.samples;
                             if (englishLoop && secondAudio == recognitionAudio) {
                                 // A different leading context can break a decoder loop when
