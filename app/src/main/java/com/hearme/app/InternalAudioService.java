@@ -345,7 +345,8 @@ public class InternalAudioService extends Service {
     // Main-thread only. Never stop the MediaProjection or remove the floating window.
     public static boolean changeLanguages(String source, String target, boolean both) {
         InternalAudioService s = activeInstance;
-        if (s == null || !supported(source, target)) return false;
+        if (s == null || !supported(source, target) || ModelPacks.busy.get()
+                || !ModelPacks.ready(s, ModelPacks.group(source, false))) return false;
         boolean targetChanged;
         synchronized (s.captureLock) {
             if (!s.running || s.projection == null) return false;
@@ -984,7 +985,8 @@ public class InternalAudioService extends Service {
                     // Verify the recurring standalone false greeting against an
                     // independent model, not a blacklist of legitimate words.
                     if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
-                        if (verifier == null && !verifierUnavailable) {
+                        if (verifier == null && !verifierUnavailable
+                                && ModelPacks.ready(this, ModelPacks.group("th", true))) {
                             android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
                             android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
                             if (am != null) am.getMemoryInfo(memory);
@@ -1808,8 +1810,9 @@ public class InternalAudioService extends Service {
             source = MainActivity.LANGUAGES[HearMeText.defaultLanguageIndex()][0];
         else if (source == null) source = "auto";
         if (target == null) target = source;
-        if (!supported(source, target)) {
-            fail("โมเดลนี้ยังไม่รองรับภาษาต้นทางหรือภาษาซับที่เลือก");
+        if (!supported(source, target) || ModelPacks.busy.get()
+                || !ModelPacks.ready(this, ModelPacks.group(source, false))) {
+            fail("กรุณาดาวน์โหลดโมเดลภาษาเสียงก่อนเริ่ม");
             return START_NOT_STICKY;
         }
         languageConfig = new LanguageConfig(source, target, false);
