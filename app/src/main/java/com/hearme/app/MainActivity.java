@@ -1134,7 +1134,9 @@ public class MainActivity extends Activity {
                         .append(" | ").append(helpText("AI ไม่พบคำ: ", "Empty ASR: ")).append(counts[1])
                         .append("\n").append(helpText("แปลข้าม/ผิดพลาด: ", "Dropped/failed translations: ")).append(counts[2])
                         .append("\n").append(helpText("รอถอดเสียง / รอแปล: ", "Queued ASR / translation: "))
-                        .append(counts[3]).append(" / ").append(counts[4]);
+                        .append(counts[3]).append(" / ").append(counts[4])
+                        .append("\n").append(helpText("สาเหตุข้าม: คิวเต็ม ", "Audio loss: queue full ")).append(counts[5])
+                        .append(helpText(" / คิวเก่า ", " / expired ")).append(counts[6]);
             }
             for (int i = Math.max(0, pairs.size() - 12); i < pairs.size(); i++) {
                 ConversationRow row = pairs.get(i);
@@ -1259,7 +1261,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 139)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 140)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2590,7 +2592,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, INTERNAL_NOTIFICATION_REQUEST);
             return;
         }
-        if ("th".equals(sourceCode) || "auto".equals(sourceCode)) WhisperEngine.prepareLanguage(this, sourceCode);
+        if ("th".equals(sourceCode) || "auto".equals(sourceCode) || "en".equals(sourceCode)) WhisperEngine.prepareLanguage(this, sourceCode);
         else WhisperEngine.discardThaiPreload();
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         internalRequestPending = true;
