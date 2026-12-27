@@ -157,7 +157,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 132 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 134 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -265,6 +265,30 @@ public class InternalAudioService extends Service {
     private final Object captureLock = new Object();
     // Even = capturing, odd = paused. Every transition invalidates old audio/results.
     private volatile int captureEpoch;
+    // Approximate clip boundary from near-digital silence, NOT a touch event.
+    private static final class ClipBoundary {
+        final int epoch;
+        final long id;
+        ClipBoundary(int epoch,long id) { this.epoch=epoch; this.id=id; }
+    }
+    private volatile ClipBoundary latestClipBoundary;
+    private boolean beforeLatestClip(int epoch,long id) {
+        ClipBoundary b=latestClipBoundary;
+        return b!=null && b.epoch==epoch && id<b.id;
+    }
+    private void onAudioTransition(int epoch,long id) {
+        if (!isCurrent(epoch)) return;
+        ClipBoundary b=new ClipBoundary(epoch,id);
+        latestClipBoundary=b;
+        main.post(()->{
+            if (!isCurrent(epoch) || latestClipBoundary!=b) return;
+            clearPreview();
+            if (floatingManager!=null) {
+                try { floatingManager.startNewReadingClip(); }
+                catch(RuntimeException e) { hideOverlay(); }
+            }
+        });
+    }
     private static final class AudioChunk {
         final float[] samples;
         final int epoch;
@@ -515,7 +539,8 @@ public class InternalAudioService extends Service {
     private void publishPreview(AudioChunk item, String rawText) {
         String text = normalizeCaption(rawText.trim()) + "…";
         main.post(() -> {
-            if (activeInstance != this || !isCurrentLanguage(item.epoch, item.previewConfig)) return;
+            if (activeInstance != this || !isCurrentLanguage(item.epoch, item.previewConfig)
+                    || beforeLatestClip(item.epoch,item.segmentId)) return;
             // Decode worker posts this before the matching final result even
             // if capture queued the final while preview decoding was in flight.
             boolean paragraphStart = conversationRows.isEmpty() || paragraphEpoch != item.epoch
@@ -581,7 +606,7 @@ public class InternalAudioService extends Service {
             while (rows.size() > 100) rows.remove(0);
             conversationRows = java.util.Collections.unmodifiableList(rows);
             captionText = android.text.TextUtils.join("\n", history);
-            if (floatingManager != null) {
+            if (floatingManager != null && !beforeLatestClip(epoch,timing.segmentId)) {
                 try {
                     floatingManager.setLowLatencyReading("auto".equals(cfg.source));
                     floatingManager.setForeignLiveReading(!"th".equals(cfg.source) && !"auto".equals(cfg.source));
@@ -1327,6 +1352,7 @@ public class InternalAudioService extends Service {
                     TranslationChunk pending = translations.peek();
                     if (!automatic && "en".equals(spoken) && pending != null
                             && translations.size() == 1
+                            && !beforeLatestClip(pending.epoch,pending.timing.segmentId)
                             && LiveCaptionText.incompleteEnglish(pending.text)
                             && SystemClock.elapsedRealtime() - pending.queuedAt < ENGLISH_FRAGMENT_WAIT_MS) {
                         item = null;
@@ -1883,6 +1909,7 @@ public class InternalAudioService extends Service {
         private static final double ACTIVE_RMS = 0.003; // about -50 dBFS; tune on real audio
         private interface SegmentOutput { void accept(float[] audio, long segmentId); }
         private final SegmentOutput output, preview;
+        private final java.util.function.LongConsumer transition;
         private long segmentId;
         private boolean previewSent;
         private final ArrayDeque<float[]> pre = new ArrayDeque<>();
@@ -1894,13 +1921,16 @@ public class InternalAudioService extends Service {
         private boolean segmentUsesTranslationContext;
         private boolean continuation;
         private boolean firstSegment = true;
+        private boolean everEmitted, clipGapPending;
+        private int digitalQuietFrames;
         private float[] frame = new float[FRAME];
         private int frameAt, segmentAt, consecutive, activeFrames, silentFrames;
         private double energy;
         private boolean started;
 
         SpeechSegmenter(int targetSamples, int maxSamples, SegmentOutput output, SegmentOutput preview,
-                boolean english, java.util.function.BooleanSupplier crossLanguage) {
+                boolean english, java.util.function.BooleanSupplier crossLanguage,
+                java.util.function.LongConsumer transition) {
             if (maxSamples % FRAME != 0 || targetSamples % FRAME != 0
                     || targetSamples < PRE_ROLL * FRAME + FRAME || targetSamples > maxSamples)
                 throw new IllegalArgumentException("Invalid segment length");
@@ -1912,6 +1942,7 @@ public class InternalAudioService extends Service {
             this.crossLanguage = crossLanguage;
             this.output = output;
             this.preview = preview;
+            this.transition = transition;
         }
 
         void accept(float sample) {
@@ -1919,6 +1950,12 @@ public class InternalAudioService extends Service {
             energy += (double) sample * sample;
             if (frameAt != FRAME) return;
             boolean active = Math.sqrt(energy / FRAME) >= ACTIVE_RMS;
+            // 240 ms near-digital silence (RMS <= 0.0001). Ordinary low
+            // speech is not sufficient; a pause may still be mistaken for a cut.
+            digitalQuietFrames = energy / FRAME <= 1e-8
+                    ? Math.min(12,digitalQuietFrames+1) : 0;
+            boolean digitalGap = digitalQuietFrames >= 12;
+            if (digitalGap && everEmitted) clipGapPending = true;
             float[] complete = frame;
             frame = new float[FRAME];
             frameAt = 0;
@@ -1929,6 +1966,14 @@ public class InternalAudioService extends Service {
                 while (pre.size() > PRE_ROLL) pre.removeFirst();
                 consecutive = active ? consecutive + 1 : 0;
                 if (consecutive < START_FRAMES) return;
+                if (clipGapPending) {
+                    clipGapPending = false;
+                    firstSegment = true;
+                    // A deliberate ID gap forbids ASR context reuse and
+                    // translation joins across a probable clip boundary.
+                    segmentId++;
+                    transition.accept(segmentId);
+                }
                 started = true;
                 continuation = false;
                 activeFrames = 0;
@@ -1962,7 +2007,7 @@ public class InternalAudioService extends Service {
             boolean englishTranslation = foreignManual && segmentUsesTranslationContext;
             int softPause = englishTranslation ? 18 : manual ? 10 : SOFT_PAUSE_FRAMES;
             int endPause = englishTranslation ? 24 : END_FRAMES;
-            boolean naturalEnd = silentFrames >= endPause
+            boolean naturalEnd = digitalGap || silentFrames >= endPause
                     || (segmentAt >= currentTarget && silentFrames >= softPause);
             // English translation gets up to 800 ms to find a real pause
             // instead of cutting a word at the nominal time limit.
@@ -1981,6 +2026,8 @@ public class InternalAudioService extends Service {
                 if (activeFrames >= minActive && end > 0) {
                     output.accept(java.util.Arrays.copyOf(segment, end), segmentId);
                     firstSegment = false;
+                    everEmitted = true;
+                    if (digitalGap) clipGapPending = true;
                 }
                 // Preserve the unconsumed tail instead of dropping a syllable.
                 int carry = continuous ? segmentAt - end : 0;
@@ -2145,7 +2192,7 @@ public class InternalAudioService extends Service {
                             (audio, id) -> enqueuePreview(audio, epoch, id), "en".equals(languageConfig.source), () -> {
                                 LanguageConfig current = languageConfig;
                                 return !"auto".equals(current.source) && !current.source.equals(current.target);
-                            }); // Optional same-language live drafts; final audio remains authoritative.
+                            }, id -> onAudioTransition(epoch,id)); // Optional same-language live drafts; final audio remains authoritative.
                 }
                 if (!isCurrent(epoch)) continue;
                 int count = record.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
