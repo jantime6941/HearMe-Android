@@ -111,6 +111,12 @@ public final class LiveCaptionTextTest {
         expect("green apples, yellow bananas, and oranges. I love fruit.", LiveCaptionText.completeEnglish("green apples, yellow bananas, and oranges. I--", "I love fruit."));
         check(!LiveCaptionText.canCompleteEnglish("I like fruit and", "What is next?", 200));
         check(!LiveCaptionText.canCompleteEnglish("But today", "I want to buy apples.", 1400));
+        check(LiveCaptionText.incompleteEnglish("I love-"));
+        check(LiveCaptionText.canCompleteEnglish("I love-", "fruit.", 200));
+        expect("I love fruit.", LiveCaptionText.completeEnglish("I love-", "fruit."));
+        check(LiveCaptionText.canCompleteEnglish("The bananas are not-", "next to the apples.", 200));
+        expect("The bananas are not next to the apples.", LiveCaptionText.completeEnglish("The bananas are not-", "next to the apples."));
+        check(!LiveCaptionText.canCompleteEnglish("I love-", "What is next?", 200));
         System.out.println("LiveCaptionText checks passed");
     }
 }
