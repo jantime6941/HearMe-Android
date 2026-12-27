@@ -103,6 +103,14 @@ public final class LiveCaptionTextTest {
         check(!LiveCaptionText.canCompleteEnglish("There are", "boxes of eggs.", 1200));
         check(!LiveCaptionText.incompleteEnglish("I put the milk away."));
         expect("That is very very nice.", LiveCaptionText.completeEnglish("That is very", "very nice."));
+        check(LiveCaptionText.incompleteEnglish("The fruit, vegetables, bread, and"));
+        check(LiveCaptionText.canCompleteEnglish("The fruit, vegetables, bread, and", "many other things.", 350));
+        expect("The fruit, vegetables, bread, and many other things.", LiveCaptionText.completeEnglish("The fruit, vegetables, bread, and", "many other things."));
+        check(LiveCaptionText.canCompleteEnglish("I like going to the supermarket. But today", "I want to buy only the things on my list.", 300));
+        check(LiveCaptionText.canCompleteEnglish("green apples, yellow bananas, and oranges. I--", "I love fruit.", 200));
+        expect("green apples, yellow bananas, and oranges. I love fruit.", LiveCaptionText.completeEnglish("green apples, yellow bananas, and oranges. I--", "I love fruit."));
+        check(!LiveCaptionText.canCompleteEnglish("I like fruit and", "What is next?", 200));
+        check(!LiveCaptionText.canCompleteEnglish("But today", "I want to buy apples.", 1400));
         System.out.println("LiveCaptionText checks passed");
     }
 }
