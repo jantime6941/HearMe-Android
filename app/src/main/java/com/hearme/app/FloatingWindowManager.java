@@ -437,7 +437,8 @@ public class FloatingWindowManager {
         if (clipCutAction != null) {
             android.widget.ImageButton cut = new android.widget.ImageButton(context);
             cut.setImageResource(R.drawable.ic_next_clip_outline);
-            cut.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            // Match the visual scale of the close glyph; retain the 48dp touch target.
+            cut.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
             cut.setPadding(dp(4), dp(4), dp(4), dp(4));
             cut.setBackgroundColor(Color.TRANSPARENT);
             cut.setContentDescription("ตัดซับคลิปเดิม / Clear old clip captions");
