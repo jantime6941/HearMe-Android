@@ -1259,7 +1259,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 137)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 138)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2014,7 +2014,9 @@ public class MainActivity extends Activity {
             if (view == null) {
                 view = label(row.text, mainFontSize, INK, false);
                 view.setLineSpacing(dp(1),1.0f);
-                view.setPadding(0,dp(3),0,dp(3));
+                // Each view is a grouped reading paragraph, not an ASR chunk.
+                // Add approximately one blank line after the paragraph.
+                view.setPadding(0,dp(3),0,dp(15));
                 view.setTextIsSelectable(true);
                 speechViews.put(row.id,view);
                 insertConversationView(view,row.id,new LinearLayout.LayoutParams(-1,-2));
