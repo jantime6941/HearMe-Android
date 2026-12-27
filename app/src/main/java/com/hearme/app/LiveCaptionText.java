@@ -36,6 +36,9 @@ final class LiveCaptionText {
         if (s.isEmpty() || s.matches("(?s).*[.!?…]$")) return false;
         // An unfinished list also benefits from the next acoustic segment.
         if (s.endsWith(",") && s.codePoints().anyMatch(Character::isLetter)) return true;
+        if (s.matches("(?s).*\\b(?:and|or|but|because)$")) return true;
+        if (s.matches("(?s).*\\bbut\\s+(?:today|now|this time)$")) return true;
+        if (s.matches("(?s).*\\bi[-–—]{1,3}$")) return true;
         // A few strongly transitive verbs at a clause boundary need an object.
         // Require an explicit subject so an unrelated noun such as "put" is
         // not sufficient to delay a caption.
@@ -60,6 +63,9 @@ final class LiveCaptionText {
     static String completeEnglish(String a, String b) {
         String left = stripTrailingEllipsis(a);
         String right = b.trim();
+        // Only remove a cut-off "I--" if the adjacent acoustic result repeats I.
+        if (left.matches("(?is).*\\bI[-–—]{1,3}$") && right.matches("(?is)^I\\s+.+"))
+            return left.replaceFirst("(?i)\\bI[-–—]{1,3}$", "").trim() + " " + right;
         // At a verified continuation boundary only, smooth an immediately
         // duplicated connector. Never remove repeated content words.
         java.util.regex.Matcher tail = Pattern.compile("(?i)\\b(to|of|for|with|in|on|at|from|the|a|an)$").matcher(left);
@@ -80,6 +86,9 @@ final class LiveCaptionText {
         String next = stripTrailingEllipsis(b).toLowerCase(java.util.Locale.ROOT);
         if (next.equals(previous) || next.startsWith(previous + " ")) return false;
         if (s.startsWith("-") || s.startsWith("–") || s.startsWith("—") || s.startsWith("[") || s.startsWith("(")) return false;
+        if (previous.matches("(?s).*\\bi[-–—]{1,3}$") && s.matches("^i\\s+.+")) return true;
+        if (previous.matches("(?s).*\\bbut\\s+(?:today|now|this time)$")
+                && s.matches("^(?:i|we|they|he|she|you|it)\\s+.+") && !s.endsWith("?")) return true;
         // Do not join a restarted sentence or a new question.
         return !s.matches("^(what|where|when|why|who|whom|whose|which|how|do|does|did|is|are|was|were|can|could|will|would|should|have|has|had|yes|no|hello|hi|i|we|they|he|she|it|you)\\b.*");
     }
