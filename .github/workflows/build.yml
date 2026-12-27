@@ -1,8 +1,8 @@
-name: Build VoxSila Step 135.1 Safe Clip Cut
+name: Build VoxSila Step 136 Thai Context Words
 
 on:
   push:
-    branches: [step-135-1-safe-clip-cut]
+    branches: [step-136-thai-context-words]
   workflow_dispatch:
 
 permissions:
@@ -381,6 +381,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step135-1-SafeClipCut
+          name: VoxSila-Step136-ThaiContextWords
           path: dist/VoxSila.apk
           if-no-files-found: error
