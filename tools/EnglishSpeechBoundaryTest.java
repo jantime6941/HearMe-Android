@@ -21,6 +21,12 @@ public final class EnglishSpeechBoundaryTest {
         Arrays.fill(audio, nominal - 12 * frame, nominal - 6 * frame, 0f);
         end = EnglishSpeechBoundary.cut(audio, nominal, nominal, rate, .003);
         check(end >= nominal - 12 * frame && end <= nominal - 6 * frame);
+        check(EnglishSpeechBoundary.canRecover(48000,48000,rate,1000,4000,8000));
+        check(!EnglishSpeechBoundary.canRecover(48000,48000,rate,1000,4000,4200-2000));
+        check(!EnglishSpeechBoundary.canRecover(64000,64000,rate,1000,5000,8000));
+        check(!EnglishSpeechBoundary.canRecover(48000,48000,rate,1000,5000,8000));
+        check(!EnglishSpeechBoundary.canRecover(48000,48000,rate,1000,4000,12000));
+        check(!EnglishSpeechBoundary.canRecover(48000,48000,rate,1000,4000,10501));
         System.out.println("EnglishSpeechBoundary checks passed");
     }
 }
