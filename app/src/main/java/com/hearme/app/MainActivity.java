@@ -1086,7 +1086,7 @@ public class MainActivity extends Activity {
                     int key=phase*101+p;
                     if(progressKey.getAndSet(key)!=key) runOnUiThread(()->{
                         if(isDestroyed() || !progress.isShowing() || cancel.get()) return;
-                        boolean thai="zipformer_th".equals(id);
+                        boolean thai=ModelPacks.usesArchive(app,id);
                         String stage=phase==ModelPacks.DOWNLOAD
                                 ? (thai?"1/3 ":"1/2 ")+helpText("ดาวน์โหลดและตรวจสอบไฟล์", "Download and verify")
                                 : phase==ModelPacks.EXTRACT
@@ -1259,7 +1259,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 133.1)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 133.2)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
