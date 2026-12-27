@@ -160,7 +160,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 135.1 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 136 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -756,6 +756,7 @@ public class InternalAudioService extends Service {
                                             ? draft.samples : clean;
                                     String draftText = engine.transcribe(draftAudio, ASR_RATE);
                                     if (!"th".equals(engineSource)) draftText = LiveCaptionText.clean(draftText);
+                                    else draftText = ThaiReadingText.correctSpeech(draftText);
                                     if (!draftText.trim().isEmpty() && (!"th".equals(engineSource) || !isGreetingCandidate(draftText))
                                             && ("th".equals(engineSource) || !LiveCaptionText.needsRecheck(draftText)))
                                         publishPreview(draft, draftText);
@@ -1134,6 +1135,9 @@ public class InternalAudioService extends Service {
                     final LanguageConfig targetCfg = languageConfig;
                     if (!isCurrent(epoch) || !cfg.source.equals(targetCfg.source)) continue;
                     if (!isCurrentLanguage(epoch, targetCfg)) continue;
+                    // Correct confirmed Thai text before display or translation;
+                    // keep the raw previous acoustic context above unchanged.
+                    if ("th".equals(spokenLanguage)) text = ThaiReadingText.correctSpeech(text);
                     CaptionTiming timing = new CaptionTiming(
                             Math.round(chunk.samples.length * 1000.0 / ASR_RATE), chunk.queuedAt,
                             queueMs, filterMs, taggingMs, adaptiveMs, decodeMs, 0, 0, 0, chunk.segmentId);
