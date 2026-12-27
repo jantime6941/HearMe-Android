@@ -1136,7 +1136,8 @@ public class MainActivity extends Activity {
                         .append("\n").append(helpText("รอถอดเสียง / รอแปล: ", "Queued ASR / translation: "))
                         .append(counts[3]).append(" / ").append(counts[4])
                         .append("\n").append(helpText("สาเหตุข้าม: คิวเต็ม ", "Audio loss: queue full ")).append(counts[5])
-                        .append(helpText(" / คิวเก่า ", " / expired ")).append(counts[6]);
+                        .append(helpText(" / คิวเก่า ", " / expired ")).append(counts[6])
+                        .append("\n").append(helpText("รวมช่วงเสียงอังกฤษที่รอคิว: ", "English backlog joins: ")).append(counts[7]);
             }
             for (int i = Math.max(0, pairs.size() - 12); i < pairs.size(); i++) {
                 ConversationRow row = pairs.get(i);
@@ -1261,7 +1262,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 140)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 141)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
