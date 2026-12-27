@@ -1065,24 +1065,38 @@ public class MainActivity extends Activity {
         WhisperEngine.discardThaiPreload();
         final android.content.Context app=getApplicationContext();
         final java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean();
-        final java.util.concurrent.atomic.AtomicInteger percent=new java.util.concurrent.atomic.AtomicInteger(-1);
+        final java.util.concurrent.atomic.AtomicInteger progressKey=new java.util.concurrent.atomic.AtomicInteger(-1);
         final android.app.ProgressDialog progress=new android.app.ProgressDialog(this);
         progress.setTitle(packName(id));
-        progress.setMessage(helpText("กำลังดาวน์โหลดและตรวจสอบไฟล์โมเดล", "Downloading and verifying model files"));
+        progress.setMessage(helpText("กำลังเตรียมดาวน์โหลดโมเดล", "Preparing model download"));
         progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
         progress.setMax(100); progress.setCancelable(false);
-        progress.setButton(android.content.DialogInterface.BUTTON_NEGATIVE,helpText("ยกเลิก", "Cancel"),(d,w)->cancel.set(true));
+        progress.setButton(android.content.DialogInterface.BUTTON_NEGATIVE,helpText("ยกเลิก", "Cancel"),(android.content.DialogInterface.OnClickListener)null);
         progress.show();
+        progress.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->{
+            cancel.set(true);
+            progress.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
+            progress.setMessage(helpText("กำลังยกเลิกและล้างไฟล์ชั่วคราว", "Cancelling and cleaning temporary files"));
+        });
         new Thread(()->{
             String error=null;
             try {
-                ModelPacks.install(app,id,cancel,(done,total)->{
-                    int p=(int)Math.min(99,done*100/Math.max(1,total));
-                    if(percent.getAndSet(p)!=p) runOnUiThread(()->{
-                        if(!isDestroyed() && progress.isShowing()) progress.setProgress(p);
+                ModelPacks.install(app,id,cancel,(phase,done,total)->{
+                    int p=(int)Math.min(100,done*100/Math.max(1,total));
+                    int key=phase*101+p;
+                    if(progressKey.getAndSet(key)!=key) runOnUiThread(()->{
+                        if(isDestroyed() || !progress.isShowing() || cancel.get()) return;
+                        boolean thai="zipformer_th".equals(id);
+                        String stage=phase==ModelPacks.DOWNLOAD
+                                ? (thai?"1/3 ":"1/2 ")+helpText("ดาวน์โหลดและตรวจสอบไฟล์", "Download and verify")
+                                : phase==ModelPacks.EXTRACT
+                                ? "2/3 "+helpText("กำลังแตกไฟล์โมเดลในเครื่อง", "Extracting model on device")
+                                : (thai?"3/3 ":"2/2 ")+helpText("กำลังตรวจสอบและเปิดใช้งานโมเดล", "Checking and activating model");
+                        progress.setMessage(stage);
+                        progress.setProgress(p);
                     });
                 });
-            } catch(Exception e) {
+            } catch(Exception | LinkageError e) {
                 android.util.Log.w("VoxSilaModels","Model installation failed",e);
                 error=cancel.get()?helpText("ยกเลิกแล้ว", "Cancelled")
                         :helpText("ดาวน์โหลดไม่สำเร็จ ตรวจอินเทอร์เน็ตหรือพื้นที่ว่าง", "Download failed. Check internet or free storage.")
@@ -1245,7 +1259,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 133)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 133.1)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
