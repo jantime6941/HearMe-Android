@@ -91,6 +91,7 @@ public class WhisperEngine {
     static void prepareThai(Context context) { prepareLanguage(context, "th"); }
     static void prepareLanguage(Context context, String language) {
         if (!"th".equals(language) && !"auto".equals(language)) { discardThaiPreload(); return; }
+        if (!ModelPacks.ready(context, ModelPacks.group(language, false)) || ModelPacks.busy.get()) { discardThaiPreload(); return; }
         WARM_MAIN.removeCallbacks(EXPIRE_WARM);
         synchronized (WARM_LOCK) {
             if (warmSlot != null && language.equals(warmSlot.language)) return;
@@ -144,6 +145,7 @@ public class WhisperEngine {
     // as a second opinion for suspicious standalone Thai recognition results.
     public WhisperEngine(Context context, String language, boolean forceWhisper) {
 
+        final String pack = ModelPacks.group(language, forceWhisper);
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
@@ -152,13 +154,13 @@ public class WhisperEngine {
             OfflineTransducerModelConfig thai =
                     new OfflineTransducerModelConfig();
 
-            thai.setEncoder("zipformer_th/encoder-epoch-12-avg-5.int8.onnx");
-            thai.setDecoder("zipformer_th/decoder-epoch-12-avg-5.onnx");
-            thai.setJoiner("zipformer_th/joiner-epoch-12-avg-5.int8.onnx");
+            thai.setEncoder(ModelPacks.path(context, pack, "encoder-epoch-12-avg-5.int8.onnx"));
+            thai.setDecoder(ModelPacks.path(context, pack, "decoder-epoch-12-avg-5.onnx"));
+            thai.setJoiner(ModelPacks.path(context, pack, "joiner-epoch-12-avg-5.int8.onnx"));
 
             model.setTransducer(thai);
             model.setModelType("transducer");
-            model.setTokens("zipformer_th/tokens.txt");
+            model.setTokens(ModelPacks.path(context, pack, "tokens.txt"));
 
         } else {
 
@@ -172,15 +174,14 @@ public class WhisperEngine {
             boolean englishOnly = "en".equals(language);
             // The disabled auto mode can reuse multilingual Small if enabled later.
             // Do not package a second multilingual checkpoint solely for hidden auto mode.
-            String modelDir = englishOnly ? "whisper_en/" : "whisper/";
             String prefix = englishOnly ? "small.en-" : "base-";
-            whisper.setEncoder(modelDir + prefix + "encoder.int8.onnx");
-            whisper.setDecoder(modelDir + prefix + "decoder.int8.onnx");
+            whisper.setEncoder(ModelPacks.path(context, pack, prefix + "encoder.int8.onnx"));
+            whisper.setDecoder(ModelPacks.path(context, pack, prefix + "decoder.int8.onnx"));
             whisper.setLanguage("auto".equals(language) ? "" : language);
             whisper.setTask("transcribe");
 
             model.setWhisper(whisper);
-            model.setTokens(modelDir + prefix + "tokens.txt");
+            model.setTokens(ModelPacks.path(context, pack, prefix + "tokens.txt"));
         }
 
         // Keep Thai and manual models unchanged. Auto uses one extra worker
@@ -197,8 +198,14 @@ public class WhisperEngine {
 
         config.setModelConfig(model);
 
-        recognizer = new OfflineRecognizer(
-                context.getAssets(), config);
+        // The Java AAR file constructor is checked by CI before building.
+        try {
+            recognizer = OfflineRecognizer.class.getConstructor(OfflineRecognizerConfig.class).newInstance(config);
+        } catch (NoSuchMethodException absent) {
+            recognizer = new OfflineRecognizer(null, config);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Unable to initialize downloaded model", e);
+        }
     }
 
     static final class Recognition {
