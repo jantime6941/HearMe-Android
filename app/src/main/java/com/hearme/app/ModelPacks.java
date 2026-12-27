@@ -80,12 +80,28 @@ final class ModelPacks {
         File marker = new File(folder, ".ready");
         if (!marker.isFile() || marker.length() > 128) return false;
         byte[] data = java.nio.file.Files.readAllBytes(marker.toPath());
-        if (!stamp(p).equals(new String(data, java.nio.charset.StandardCharsets.UTF_8))) return false;
+        String saved = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+        boolean legacy = !stamp(p).equals(saved) && p.optString("legacyRevision", "").equals(saved) && !saved.isEmpty();
+        if (!stamp(p).equals(saved) && !legacy) return false;
         JSONArray files = p.getJSONArray("files");
         for (int i=0;i<files.length();i++) {
             JSONObject f=files.getJSONObject(i);
             File path=new File(folder,f.getString("name"));
             if (!path.isFile() || path.length()!=f.getLong("size")) return false;
+        }
+        // Migrate previously verified packs to an identity based only on model
+        // filenames, lengths and hashes, not download URLs or archive format.
+        if (legacy) {
+            File tmp = null;
+            try {
+                tmp = File.createTempFile(".ready-", ".tmp", folder);
+                java.nio.file.Files.write(tmp.toPath(), stamp(p).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                java.nio.file.Files.move(tmp.toPath(), marker.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException ignored) {
+                // The matching legacy stamp remains usable if migration fails.
+            } finally { if (tmp != null) tmp.delete(); }
         }
         return true;
     }
@@ -102,6 +118,9 @@ final class ModelPacks {
             for(int i=0;i<a.length();i++) n+=a.getJSONObject(i).getLong("size");
             return n;
         } catch(Exception e) { return -1; }
+    }
+    static boolean usesArchive(Context c, String id) {
+        try { return pack(c,id).has("archive"); } catch(Exception e) { return false; }
     }
     static long downloadSize(Context c, String id) {
         try {
