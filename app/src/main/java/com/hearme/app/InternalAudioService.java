@@ -160,7 +160,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 138 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 139 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -190,7 +190,7 @@ public class InternalAudioService extends Service {
         if (actualModelLoadMs >= 0) out.append(String.format(Locale.US,
                 " | เวลาโหลดจริง %.2f วิ", actualModelLoadMs / 1000.0));
         out.append("\nตัดคิวคลิปโดยผู้ใช้ ").append(clipCuts);
-        out.append("\nข้ามคิวเก่าเกิน 4 วิ ").append(Math.max(0, staleAudioSkipped - baselineStale));
+        out.append("\nข้ามคิวเก่าเกินกำหนด (อังกฤษแปล 6.5 วิ / อื่น 4 วิ) ").append(Math.max(0, staleAudioSkipped - baselineStale));
         if ("th".equals(cfg.source) && "th".equals(cfg.target))
             out.append("\nเสียงไทยชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0, thaiCleanFast.get() - baselineThaiCleanFast)).append(" ช่วง");
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
@@ -262,6 +262,7 @@ public class InternalAudioService extends Service {
     // context. Keep the first segment, pauses and same-language limits intact.
     private static final int TRANSLATION_CONTEXT_EXTRA = ASR_RATE * 6 / 10;
     private static final long MAX_ASR_BACKLOG_AGE_MS = 4000L;
+    private static final long ENGLISH_TRANSLATION_BACKLOG_AGE_MS = 6500L;
     // Step 86: only the first emitted segment gets an earlier endpoint.
     // These are capture durations, not guaranteed end-to-end caption times.
     private static final int FIRST_TARGET_SIZE = ASR_RATE;
@@ -778,7 +779,9 @@ public class InternalAudioService extends Service {
                 final LanguageConfig cfg;
                 synchronized (captureLock) {
                     if (!isCurrent(epoch)) continue;
-                    if (SystemClock.elapsedRealtime() - chunk.queuedAt > MAX_ASR_BACKLOG_AGE_MS
+                    long maxAge = "en".equals(languageConfig.source) && !languageConfig.source.equals(languageConfig.target)
+                            ? ENGLISH_TRANSLATION_BACKLOG_AGE_MS : MAX_ASR_BACKLOG_AGE_MS;
+                    if (SystemClock.elapsedRealtime() - chunk.queuedAt > maxAge
                             && !chunks.isEmpty()) {
                         // Only discard a very old waiting chunk when newer audio exists.
                         droppedChunks++;
@@ -1993,9 +1996,13 @@ public class InternalAudioService extends Service {
             boolean active = Math.sqrt(energy / FRAME) >= ACTIVE_RMS;
             // 240 ms near-digital silence (RMS <= 0.0001). Ordinary low
             // speech is not sufficient; a pause may still be mistaken for a cut.
+            // Ordinary pauses in narrated English can be digitally silent.
+            // Require a longer gap in translation mode before declaring a clip change.
+            // The explicit next-clip button still cuts immediately.
+            int clipGapFrames = english && crossLanguage.getAsBoolean() ? 40 : 12;
             digitalQuietFrames = energy / FRAME <= 1e-8
-                    ? Math.min(12,digitalQuietFrames+1) : 0;
-            boolean digitalGap = digitalQuietFrames >= 12;
+                    ? Math.min(clipGapFrames,digitalQuietFrames+1) : 0;
+            boolean digitalGap = digitalQuietFrames >= clipGapFrames;
             if (digitalGap && everEmitted) clipGapPending = true;
             float[] complete = frame;
             frame = new float[FRAME];
