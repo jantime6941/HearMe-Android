@@ -17,7 +17,41 @@ final class ModelPacks {
     static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper"};
     static final AtomicBoolean busy = new AtomicBoolean();
     private static JSONObject manifest;
-    interface Progress { void update(long done, long total); }
+    static final int DOWNLOAD = 0, EXTRACT = 1, ACTIVATE = 2;
+    interface Progress { void update(int phase, long done, long total); }
+
+    // Count compressed bytes actually consumed, including entries that are
+    // skipped. Bzip2 archives may contain large unused floating-point weights.
+    private static InputStream countedArchive(File file, AtomicBoolean cancel,
+                                               Progress progress) throws IOException {
+        final long total = file.length();
+        return new BufferedInputStream(new FilterInputStream(new FileInputStream(file)) {
+            private long count;
+            private void report(long n) {
+                if (n <= 0) return;
+                count += n;
+                if (progress != null) progress.update(EXTRACT, Math.min(count,total),total);
+            }
+            @Override public int read() throws IOException {
+                cancelled(cancel);
+                int n = in.read();
+                if(n >= 0) report(1);
+                return n;
+            }
+            @Override public int read(byte[] b,int off,int len) throws IOException {
+                cancelled(cancel);
+                int n = in.read(b,off,len);
+                report(n);
+                return n;
+            }
+            @Override public long skip(long n) throws IOException {
+                cancelled(cancel);
+                long skipped = in.skip(Math.min(n,65536L));
+                report(skipped);
+                return skipped;
+            }
+        },65536);
+    }
     static String group(String language, boolean forceWhisper) {
         if ("th".equals(language) && !forceWhisper) return GROUPS[0];
         return "en".equals(language) ? GROUPS[1] : GROUPS[2];
@@ -109,9 +143,10 @@ final class ModelPacks {
                 if(n<0) throw new IOException("Incomplete model");
                 if(n==0) continue;
                 out.write(buf,0,n); md.update(buf,0,n); count+=n;
-                if(progress!=null) progress.update(offset+count,total);
+                if(progress!=null) progress.update(DOWNLOAD,offset+count,total);
             }
-            if(exactEof && in.read()!=-1) throw new IOException("Unexpected model length");
+            // The expected length and SHA-256 authenticate the file bytes.
+            // Do not wait for a network EOF after all expected bytes arrive.
             out.getFD().sync();
         }
         if(!hex(md.digest()).equalsIgnoreCase(spec.getString("sha256")))
@@ -128,6 +163,8 @@ final class ModelPacks {
             cancelled(cancel);
             if(conn.getResponseCode()!=200 || !"https".equals(conn.getURL().getProtocol()))
                 throw new IOException("Download HTTP "+conn.getResponseCode());
+            long advertised = conn.getContentLengthLong();
+            if(advertised >= 0 && advertised != spec.getLong("size")) throw new IOException("Unexpected download length");
             try(InputStream in=new BufferedInputStream(conn.getInputStream())) {
                 verifiedCopy(in,dest,spec,cancel,progress,offset,total,true);
             }
@@ -149,15 +186,18 @@ final class ModelPacks {
             JSONArray files=p.getJSONArray("files");
             if(p.has("archive")) {
                 File archive=new File(stage,"archive.tmp");
+                if(progress!=null) progress.update(DOWNLOAD,0,download);
                 fetch(p.getJSONObject("archive"),archive,cancel,progress,0,download);
+                cancelled(cancel);
+                if(progress!=null) progress.update(EXTRACT,0,download);
                 java.util.HashMap<String,JSONObject> pending=new java.util.HashMap<>();
                 for(int i=0;i<files.length();i++){
                     JSONObject f=files.getJSONObject(i); pending.put(f.getString("entry"),f);
                 }
                 try(TarArchiveInputStream tar=new TarArchiveInputStream(new BZip2CompressorInputStream(
-                        new BufferedInputStream(new FileInputStream(archive))))) {
+                        countedArchive(archive,cancel,progress)))) {
                     TarArchiveEntry e;
-                    while((e=tar.getNextTarEntry())!=null && !pending.isEmpty()){
+                    while(!pending.isEmpty() && (e=tar.getNextTarEntry())!=null){
                         cancelled(cancel);
                         JSONObject f=pending.remove(e.getName());
                         if(f==null) continue;
@@ -169,6 +209,7 @@ final class ModelPacks {
                 erase(archive);
             } else {
                 long done=0;
+                if(progress!=null) progress.update(DOWNLOAD,0,download);
                 for(int i=0;i<files.length();i++){
                     JSONObject f=files.getJSONObject(i);
                     fetch(f,new File(stage,f.getString("name")),cancel,progress,done,download);
@@ -176,10 +217,13 @@ final class ModelPacks {
                 }
             }
             cancelled(cancel);
+            if(progress!=null) progress.update(ACTIVATE,0,1);
             java.nio.file.Files.write(new File(stage,".ready").toPath(),stamp(p).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             if(!complete(stage,p)) throw new IOException("Model validation failed");
             erase(dest);
+            cancelled(cancel);
             if(!stage.renameTo(dest)) throw new IOException("Cannot activate model");
+            if(progress!=null) progress.update(ACTIVATE,1,1);
         } finally { erase(stage); }
     }
     private ModelPacks(){}
