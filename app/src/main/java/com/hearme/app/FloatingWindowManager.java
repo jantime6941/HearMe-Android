@@ -224,6 +224,17 @@ public class FloatingWindowManager {
         }
         advanceReadingLine();
     }
+    // Discard only the pending overlay display, never the saved transcript.
+    public void startNewReadingClip() {
+        if (caption == null || root == null || !readingMode) return;
+        readingHandler.removeCallbacks(advanceReading);
+        readingSkipped += readingLines.size();
+        readingLines.clear();
+        readingLine = "";
+        readingShownAt = 0;
+        latest = "";
+        caption.setText(HearMeText.t("กำลังรอซับ..."));
+    }
     private int readingWidth() {
         int width = panelWidth();
         if (captionPanel != null) width -= captionPanel.getPaddingLeft() + captionPanel.getPaddingRight();
