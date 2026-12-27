@@ -1,8 +1,8 @@
-name: Build VoxSila Step 136 Thai Context Words
+name: Build VoxSila Step 137 Outline Clip Icon
 
 on:
   push:
-    branches: [step-136-thai-context-words]
+    branches: [step-137-outline-clip-icon]
   workflow_dispatch:
 
 permissions:
@@ -381,6 +381,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step136-ThaiContextWords
+          name: VoxSila-Step137-OutlineClipIcon
           path: dist/VoxSila.apk
           if-no-files-found: error
