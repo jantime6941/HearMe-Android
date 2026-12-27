@@ -63,7 +63,8 @@ public class InternalAudioService extends Service {
         return new int[] {s.droppedChunks, s.emptyRecognitions.get(),
                 s.droppedTranslations.get(), s.chunks.size(), s.translations.size(),
                 Math.max(0,s.audioOverflow.get()-s.baselineAudioOverflow),
-                Math.max(0,s.staleAudioSkipped-s.baselineStale)};
+                Math.max(0,s.staleAudioSkipped-s.baselineStale),
+                Math.max(0,s.englishBacklogMerged.get()-s.baselineEnglishBacklogMerged)};
     }
     private long lastUpdate;
     private long lastNotificationUpdate;
@@ -77,6 +78,9 @@ public class InternalAudioService extends Service {
     private int baselineStale;
     private final java.util.concurrent.atomic.AtomicInteger audioOverflow = new java.util.concurrent.atomic.AtomicInteger();
     private int baselineAudioOverflow;
+    private final java.util.concurrent.atomic.AtomicInteger englishBacklogMerged = new java.util.concurrent.atomic.AtomicInteger();
+    private int baselineEnglishBacklogMerged;
+    private final java.util.concurrent.atomic.AtomicLong englishPeakWaitMs = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicInteger englishCleanFast = new java.util.concurrent.atomic.AtomicInteger();
     private int baselineEnglishCleanFast;
     private final java.util.concurrent.atomic.AtomicInteger thaiCleanFast = new java.util.concurrent.atomic.AtomicInteger();
@@ -149,6 +153,8 @@ public class InternalAudioService extends Service {
         baselineAutoThaiUnavailable = autoThaiUnavailable.get();
         baselineStale = staleAudioSkipped;
         baselineAudioOverflow = audioOverflow.get();
+        baselineEnglishBacklogMerged = englishBacklogMerged.get();
+        englishPeakWaitMs.set(0L);
         baselineEnglishCleanFast = englishCleanFast.get();
         baselineThaiCleanFast = thaiCleanFast.get();
         baselineDropped = droppedChunks;
@@ -168,7 +174,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 140 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 141 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -203,6 +209,8 @@ public class InternalAudioService extends Service {
             out.append("\nเสียงไทยชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0, thaiCleanFast.get() - baselineThaiCleanFast)).append(" ช่วง");
         out.append("\nข้ามเสียงเพราะคิวเต็ม ").append(Math.max(0,audioOverflow.get()-baselineAudioOverflow));
         if ("en".equals(cfg.source)) out.append("\nเสียงอังกฤษชัด: ผ่าน VAD โดยไม่กรองซ้ำ ").append(Math.max(0,englishCleanFast.get()-baselineEnglishCleanFast));
+        if ("en".equals(cfg.source)) out.append("\nรวมช่วงเสียงอังกฤษที่รอคิว ").append(Math.max(0,englishBacklogMerged.get()-baselineEnglishBacklogMerged))
+                .append(String.format(Locale.US," ครั้ง | รอคิวสูงสุด %.2f วิ",englishPeakWaitMs.get()/1000.0));
         out.append("\nกรองเสียงผสมตามความถี่ ").append(Math.max(0, mixedEnhanced.get() - baselineMixedEnhanced)).append(" ช่วง");
         out.append("\nซับชั่วคราวภาษาเดียวกัน: ").append(previewPublished).append(" ครั้ง");
         if (floatingManager != null) out.append("\nซับลอยรอแสดง ").append(floatingManager.getReadingPendingLines())
@@ -307,12 +315,16 @@ public class InternalAudioService extends Service {
     private static final class AudioChunk {
         final float[] samples;
         final int epoch;
-        final long queuedAt = SystemClock.elapsedRealtime();
+        final long queuedAt;
         final long segmentId;
         final LanguageConfig previewConfig;
         AudioChunk(float[] samples, int epoch, long segmentId, LanguageConfig previewConfig) {
+            this(samples,epoch,segmentId,previewConfig,SystemClock.elapsedRealtime());
+        }
+        AudioChunk(float[] samples,int epoch,long segmentId,LanguageConfig previewConfig,long queuedAt) {
             this.samples = samples; this.epoch = epoch;
             this.segmentId = segmentId; this.previewConfig = previewConfig;
+            this.queuedAt = queuedAt;
         }
     }
     private final ArrayBlockingQueue<AudioChunk> chunks = new ArrayBlockingQueue<>(4);
@@ -785,13 +797,31 @@ public class InternalAudioService extends Service {
                     continue;
                 }
                 final int epoch = chunk.epoch;
+                final long originalQueuedAt = chunk.queuedAt;
                 final LanguageConfig cfg;
                 synchronized (captureLock) {
                     if (!isCurrent(epoch)) continue;
-                    long maxAge = "en".equals(languageConfig.source) && !languageConfig.source.equals(languageConfig.target)
-                            ? ENGLISH_TRANSLATION_BACKLOG_AGE_MS : MAX_ASR_BACKLOG_AGE_MS;
-                    if (SystemClock.elapsedRealtime() - chunk.queuedAt > maxAge
-                            && !chunks.isEmpty()) {
+                    boolean englishBacklog = "en".equals(languageConfig.source)
+                            && !languageConfig.source.equals(languageConfig.target);
+                    long now = SystemClock.elapsedRealtime();
+                    if (englishBacklog) {
+                        englishPeakWaitMs.accumulateAndGet(Math.max(0L,now-originalQueuedAt),Math::max);
+                        AudioChunk next = chunks.peek();
+                        // Same epoch and consecutive IDs exclude manual and detected
+                        // clip transitions. No future audio is awaited.
+                        if (next != null && next.epoch == epoch && next.segmentId == chunk.segmentId + 1
+                                && !beforeLatestClip(epoch,chunk.segmentId)
+                                && EnglishSpeechBoundary.canRecover(chunk.samples.length,next.samples.length,
+                                        ASR_RATE,chunk.queuedAt,next.queuedAt,now)) {
+                            chunks.poll();
+                            float[] combined = java.util.Arrays.copyOf(chunk.samples,chunk.samples.length+next.samples.length);
+                            System.arraycopy(next.samples,0,combined,chunk.samples.length,next.samples.length);
+                            chunk = new AudioChunk(combined,epoch,next.segmentId,null,next.queuedAt);
+                            englishBacklogMerged.incrementAndGet();
+                        }
+                    }
+                    long maxAge = englishBacklog ? ENGLISH_TRANSLATION_BACKLOG_AGE_MS : MAX_ASR_BACKLOG_AGE_MS;
+                    if (now - chunk.queuedAt > maxAge && !chunks.isEmpty()) {
                         // Only discard a very old waiting chunk when newer audio exists.
                         droppedChunks++;
                         staleAudioSkipped++;
@@ -829,7 +859,7 @@ public class InternalAudioService extends Service {
                     // Step 80: enhance the audio before both VAD and ASR.
                     // GTCRN is speech enhancement, not a perfect music/voice separator.
                     // If it is unavailable, clean() falls back to original audio.
-                    long queueMs = SystemClock.elapsedRealtime() - chunk.queuedAt;
+                    long queueMs = SystemClock.elapsedRealtime() - originalQueuedAt;
                     // Thai-to-Thai only: the classifier already identifies very clear
                     // speech. A positive raw VAD may avoid unnecessary denoising.
                     // Unknown/mixed audio and raw VAD rejection use the old path.
