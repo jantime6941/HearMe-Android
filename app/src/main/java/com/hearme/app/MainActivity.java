@@ -737,7 +737,7 @@ public class MainActivity extends Activity {
                 int index = "source".equals(field) ? sourceIndex(cfg.source) : languageIndex(cfg.target, 0);
                 if (position == index) return;
                 if (!InternalAudioService.changeLanguageIndex(field, position)) {
-                    Toast.makeText(MainActivity.this,HearMeText.t("ภาษานี้ยังไม่รองรับ"),Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this,helpText("หากยังไม่มีโมเดล ให้สิ้นสุดเซสชันและดาวน์โหลดที่เมนูข้อมูล", "If the model is missing, end the session and download it from Information."),Toast.LENGTH_LONG).show();
                     shownLanguageConfig = null;
                 }
                 syncLiveLanguages();
@@ -965,11 +965,138 @@ public class MainActivity extends Activity {
                 () -> { dialog.dismiss(); showPrivacyNotice(); });
         addHelpRow(body, "🎤 " + helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"),
                 () -> { dialog.dismiss(); withdrawAudioPermission(); });
+        addHelpRow(body, "⬇ " + helpText("จัดการโมเดลภาษาเสียง", "Speech model downloads"),
+                () -> { dialog.dismiss(); showModelPacks(); });
         addHelpRow(body, "🔎 " + helpText("ตรวจคำแปล", "Compare translation"),
                 () -> { dialog.dismiss(); showTranslationComparison(); });
         addHelpRow(body, "⚠️ " + helpText("แจ้งปัญหา", "Report an issue"),
                 () -> { dialog.dismiss(); showIssueReport(); });
         dialog.show();
+    }
+
+    private String packName(String id) {
+        if ("zipformer_th".equals(id)) return helpText("ภาษาไทย", "Thai");
+        if ("whisper_en".equals(id)) return helpText("ภาษาอังกฤษ", "English");
+        return helpText("หลายภาษา / AI ตรวจซ้ำภาษาไทย (เสริม)", "Multilingual / optional Thai verifier");
+    }
+
+    private String packSize(long bytes) {
+        return bytes < 0 ? helpText("ไม่ทราบขนาด", "Unknown size")
+                : String.format(java.util.Locale.US, "%.1f MB", bytes / 1000000.0);
+    }
+
+    private boolean packOperationsAllowed() {
+        if (ModelPacks.busy.get()) {
+            showStatusMessage(helpText("กำลังจัดการโมเดล กรุณารอให้เสร็จ", "A model operation is in progress"));
+            return false;
+        }
+        if (InternalAudioService.isCaptureActive() || internalRequestPending || starting
+                || internalStartDeadline > android.os.SystemClock.elapsedRealtime()) {
+            new AlertDialog.Builder(this)
+                    .setTitle(helpText("ปิดเซสชันรับเสียงก่อน", "End playback capture first"))
+                    .setMessage(helpText("ต้องสิ้นสุดเซสชันเสียงภายในก่อนจัดการไฟล์โมเดล จากนั้นเปิดเมนูนี้อีกครั้ง",
+                            "End the playback capture session before managing model files, then reopen this menu."))
+                    .setNegativeButton(helpText("ยกเลิก", "Cancel"), null)
+                    .setPositiveButton(helpText("สิ้นสุดเซสชัน", "End session"), (d,w) -> {
+                        stopService(new Intent(this, InternalAudioService.class));
+                        refreshButtons();
+                    }).show();
+            return false;
+        }
+        return true;
+    }
+
+    private void showModelPacks() {
+        if (!packOperationsAllowed()) return;
+        String[] labels = new String[ModelPacks.GROUPS.length];
+        for (int i=0;i<labels.length;i++) {
+            String id=ModelPacks.GROUPS[i];
+            labels[i]=packName(id)+"\n"+packSize(ModelPacks.size(this,id))+" • "
+                    +(ModelPacks.ready(this,id)?helpText("พร้อมใช้งาน", "Installed")
+                    :ModelPacks.hasFiles(this,id)?helpText("ต้องดาวน์โหลดใหม่", "Needs update")
+                    :helpText("ยังไม่ดาวน์โหลด", "Not downloaded"));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(helpText("จัดการโมเดลภาษาเสียง", "Speech model downloads"))
+                .setItems(labels,(d,i)->{
+                    String id=ModelPacks.GROUPS[i];
+                    if (ModelPacks.ready(this,id) || ModelPacks.hasFiles(this,id)) showPackActions(id);
+                    else confirmPackDownload(id);
+                })
+                .setPositiveButton(helpText("ปิด", "Close"),null).show();
+    }
+
+    private void showPackActions(String id) {
+        new AlertDialog.Builder(this).setTitle(packName(id))
+                .setMessage(helpText("ลบเฉพาะโมเดลถอดเสียงที่ดาวน์โหลดไว้ ไม่ลบข้อมูลบัญชีหรือโค้ด และดาวน์โหลดใหม่ได้",
+                        "Remove downloaded speech model files only. They can be downloaded again."))
+                .setNegativeButton(helpText("ยกเลิก", "Cancel"),null)
+                .setNeutralButton(helpText("ดาวน์โหลด", "Download"),(d,w)->confirmPackDownload(id))
+                .setPositiveButton(helpText("ลบโมเดล", "Remove model"),(d,w)->{
+                    if (!packOperationsAllowed() || !ModelPacks.busy.compareAndSet(false,true)) return;
+                    WhisperEngine.discardThaiPreload();
+                    try {
+                        ModelPacks.remove(this,id);
+                        showStatusMessage(helpText("ลบโมเดลแล้ว", "Model removed"));
+                    } catch(Exception e) {
+                        showStatusMessage(helpText("ลบโมเดลไม่สำเร็จ", "Could not remove model"));
+                    } finally { ModelPacks.busy.set(false); }
+                    showModelPacks();
+                }).show();
+    }
+
+    private void confirmPackDownload(String id) {
+        if (!packOperationsAllowed()) return;
+        if (ModelPacks.ready(this,id)) {
+            showStatusMessage(helpText("โมเดลพร้อมใช้งานแล้ว", "Model is already installed"));
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(packName(id))
+                .setMessage(helpText("ดาวน์โหลดไฟล์จากผู้ให้บริการโมเดลผ่านอินเทอร์เน็ต แนะนำ Wi-Fi เมื่อดาวน์โหลดครบแล้วถอดเสียงได้ออฟไลน์ ไม่ส่งเสียงหรือข้อความระหว่างดาวน์โหลด",
+                        "Download model files from the model provider. Wi-Fi recommended. Offline recognition after installation. No speech or transcript is uploaded.")
+                        +"\n\n"+helpText("ดาวน์โหลด: ", "Download: ")+packSize(ModelPacks.downloadSize(this,id))
+                        +"\n"+helpText("พื้นที่หลังติดตั้ง: ", "Installed model: ")+packSize(ModelPacks.size(this,id)))
+                .setNegativeButton(helpText("ยกเลิก", "Cancel"),null)
+                .setPositiveButton(helpText("ดาวน์โหลด", "Download"),(d,w)->downloadPack(id)).show();
+    }
+
+    private void downloadPack(String id) {
+        if (!packOperationsAllowed() || !ModelPacks.busy.compareAndSet(false,true)) return;
+        WhisperEngine.discardThaiPreload();
+        final android.content.Context app=getApplicationContext();
+        final java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicInteger percent=new java.util.concurrent.atomic.AtomicInteger(-1);
+        final android.app.ProgressDialog progress=new android.app.ProgressDialog(this);
+        progress.setTitle(packName(id));
+        progress.setMessage(helpText("กำลังดาวน์โหลดและตรวจสอบไฟล์โมเดล", "Downloading and verifying model files"));
+        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(100); progress.setCancelable(false);
+        progress.setButton(android.content.DialogInterface.BUTTON_NEGATIVE,helpText("ยกเลิก", "Cancel"),(d,w)->cancel.set(true));
+        progress.show();
+        new Thread(()->{
+            String error=null;
+            try {
+                ModelPacks.install(app,id,cancel,(done,total)->{
+                    int p=(int)Math.min(99,done*100/Math.max(1,total));
+                    if(percent.getAndSet(p)!=p) runOnUiThread(()->{
+                        if(!isDestroyed() && progress.isShowing()) progress.setProgress(p);
+                    });
+                });
+            } catch(Exception e) {
+                android.util.Log.w("VoxSilaModels","Model installation failed",e);
+                error=cancel.get()?helpText("ยกเลิกแล้ว", "Cancelled")
+                        :helpText("ดาวน์โหลดไม่สำเร็จ ตรวจอินเทอร์เน็ตหรือพื้นที่ว่าง", "Download failed. Check internet or free storage.")
+                            +" ("+e.getMessage()+")";
+            } finally { ModelPacks.busy.set(false); }
+            final String message=error;
+            runOnUiThread(()->{
+                if(isDestroyed() || isFinishing()) return;
+                if(progress.isShowing()) progress.dismiss();
+                showStatusMessage(message==null?helpText("ดาวน์โหลดสำเร็จ กดเริ่มเพื่อใช้งาน", "Model installed. Tap Start to use it."):message);
+                refreshButtons();
+                showModelPacks();
+            });
+        },"VoxSila-model-download").start();
     }
 
     // Inspect exactly the recognized input sent to ML Kit and its paired result.
@@ -1118,7 +1245,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 132)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 133)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2306,13 +2433,9 @@ public class MainActivity extends Activity {
         if (!internalActive) shownLanguageConfig = null;
         boolean internalBusy = internalActive || internalRequestPending || internalStartDeadline > now;
         boolean idle = connected && !listening && !starting && !internalBusy;
-        if (activityVisible && idle) {
-            if (internal && ("th".equals(selectedInternalSource()) || "auto".equals(selectedInternalSource()))) {
-                WhisperEngine.prepareLanguage(this, selectedInternalSource());
-            } else {
-                WhisperEngine.discardThaiPreload();
-            }
-        }
+        // The downloadable-model pilot starts preloading only on explicit Start,
+        // so idle model removal cannot race a speculative native load.
+        if (activityVisible && idle && !internalRequestPending) WhisperEngine.discardThaiPreload();
         boolean canStop = internal ? (internalActive && !paused) : connected && listening;
         start.setStopGlyph(canStop);
         if (translationActionLabel != null && languageSpinner != null && translationSpinner != null) {
@@ -2436,6 +2559,9 @@ public class MainActivity extends Activity {
                     .show();
             return;
         }
+        if (ModelPacks.busy.get()) { showStatusMessage(helpText("กำลังจัดการโมเดล", "Model operation in progress")); return; }
+        String pack = ModelPacks.group(sourceCode, false);
+        if (!ModelPacks.ready(this, pack)) { confirmPackDownload(pack); return; }
         if (!ensureAudioDisclosure(true, this::requestInternalAudio)) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, INTERNAL_MIC_REQUEST);
@@ -2471,7 +2597,8 @@ public class MainActivity extends Activity {
             refreshButtons();
             return;
         }
-        if (service == null || starting) {
+        if (service == null || starting || ModelPacks.busy.get()
+                || !ModelPacks.ready(this, ModelPacks.group(selectedInternalSource(), false))) {
             showStatusMessage(HearMeText.t("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่"));
             refreshButtons();
             return;
