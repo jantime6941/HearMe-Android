@@ -36,6 +36,9 @@ final class LiveCaptionText {
         if (s.isEmpty() || s.matches("(?s).*[.!?…]$")) return false;
         // An unfinished list also benefits from the next acoustic segment.
         if (s.endsWith(",") && s.codePoints().anyMatch(Character::isLetter)) return true;
+        if (s.matches("(?s).*\\b(?:and|or|but|because|although|if|while)$")) return true;
+        if (s.matches("(?s).*(?:^|[.!?]\\s+)but\\s+(?:today|tomorrow|now|this morning|this afternoon)$")) return true;
+        if (s.matches("(?s).*[.!?]\\s+i\\s*[-–—]+$")) return true;
         // A few strongly transitive verbs at a clause boundary need an object.
         // Require an explicit subject so an unrelated noun such as "put" is
         // not sufficient to delay a caption.
@@ -60,6 +63,13 @@ final class LiveCaptionText {
     static String completeEnglish(String a, String b) {
         String left = stripTrailingEllipsis(a);
         String right = b.trim();
+        // A cut-off "I--" followed by a fresh "I ..." retains one subject.
+        // Do not remove it when the following audio does not confirm it.
+        if (left.matches("(?is).*[.!?]\\s+i\\s*[-–—]+$")
+                && right.matches("(?i)^i\\s+.+")) {
+            left = left.replaceFirst("(?i)\\s+i\\s*[-–—]+$", "");
+            return left + " " + right;
+        }
         // At a verified continuation boundary only, smooth an immediately
         // duplicated connector. Never remove repeated content words.
         java.util.regex.Matcher tail = Pattern.compile("(?i)\\b(to|of|for|with|in|on|at|from|the|a|an)$").matcher(left);
@@ -80,6 +90,11 @@ final class LiveCaptionText {
         String next = stripTrailingEllipsis(b).toLowerCase(java.util.Locale.ROOT);
         if (next.equals(previous) || next.startsWith(previous + " ")) return false;
         if (s.startsWith("-") || s.startsWith("–") || s.startsWith("—") || s.startsWith("[") || s.startsWith("(")) return false;
+        // A narrow exception for a confirmed unfinished clause.
+        if (previous.matches("(?s).*[.!?]\\s+i\\s*[-–—]+$")
+                && s.matches("^i\\s+.+")) return true;
+        if (previous.matches("(?s).*(?:^|[.!?]\\s+)but\\s+(?:today|tomorrow|now|this morning|this afternoon)$")
+                && s.matches("^(?:i|we|they|he|she|it|you)\\s+.+")) return true;
         // Do not join a restarted sentence or a new question.
         return !s.matches("^(what|where|when|why|who|whom|whose|which|how|do|does|did|is|are|was|were|can|could|will|would|should|have|has|had|yes|no|hello|hi|i|we|they|he|she|it|you)\\b.*");
     }
