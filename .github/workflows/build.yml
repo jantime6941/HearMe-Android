@@ -1,8 +1,8 @@
-name: Build VoxSila Step 137 Outline Clip Icon
+name: Build VoxSila Step 138 Reading Spacing
 
 on:
   push:
-    branches: [step-137-outline-clip-icon]
+    branches: [step-138-reading-spacing]
   workflow_dispatch:
 
 permissions:
@@ -381,6 +381,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step137-OutlineClipIcon
+          name: VoxSila-Step138-ReadingSpacing
           path: dist/VoxSila.apk
           if-no-files-found: error
