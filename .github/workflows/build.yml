@@ -1,8 +1,8 @@
-name: Build VoxSila Step 143 Membership Price
+name: Build VoxSila Step 144 License Credits
 
 on:
   push:
-    branches: [step-143-membership-price]
+    branches: [step-144-license-credits]
   workflow_dispatch:
 
 permissions:
@@ -393,6 +393,11 @@ jobs:
               names = z.namelist()
               assert not any(n.startswith(('assets/whisper_auto/', 'assets/whisper/', 'assets/whisper_en/', 'assets/whisper_en_base/', 'assets/zipformer_th/')) for n in names)
               assert not any(n.startswith(('lib/x86/', 'lib/x86_64/')) for n in names)
+              notices = z.read('assets/third-party-licenses.txt').decode('utf-8')
+              assert 'Copyright (c) 2022 OpenAI' in notices
+              assert 'Sherpa-ONNX 2.0.4' in notices
+              assert 'Apache Commons Compress 1.27.1' in notices
+              assert 'Copyright 2002-2024 The Apache Software Foundation' in notices
               manifest = json.loads(z.read('assets/model-packs.json'))
               assert set(manifest) == {'whisper','whisper_en','whisper_en_base','zipformer_th'}
               assert len(manifest['whisper_en_base']['files']) == 3
@@ -414,6 +419,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step143-MembershipPrice
+          name: VoxSila-Step144-LicenseCredits
           path: dist/VoxSila.apk
           if-no-files-found: error
