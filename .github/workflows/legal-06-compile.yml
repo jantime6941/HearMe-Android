@@ -1,0 +1,28 @@
+name: Legal 06 Billing Compile Check
+on:
+  push:
+    branches: [legal-06-billing-catalog]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Android SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Existing inference dependency
+        run: |
+          mkdir -p app/libs
+          curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o app/libs/sherpa-onnx.aar
+      - name: Compile only, no APK or model downloads
+        run: gradle :app:compileDebugJavaWithJavac --max-workers=2
