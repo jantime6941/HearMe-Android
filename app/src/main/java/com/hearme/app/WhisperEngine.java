@@ -149,7 +149,7 @@ public class WhisperEngine {
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
-        if ("th".equals(language) && !forceWhisper) {
+        if ("zipformer_th".equals(pack)) {
 
             OfflineTransducerModelConfig thai =
                     new OfflineTransducerModelConfig();
@@ -174,7 +174,7 @@ public class WhisperEngine {
             boolean englishOnly = "en".equals(language);
             // The disabled auto mode can reuse multilingual Small if enabled later.
             // Do not package a second multilingual checkpoint solely for hidden auto mode.
-            String prefix = englishOnly ? (ModelPacks.EN_BASE.equals(pack) ? "base.en-" : "small.en-") : "base-";
+            String prefix = ModelPacks.THAI_LAB.equals(pack) ? "" : englishOnly ? (ModelPacks.EN_BASE.equals(pack) ? "base.en-" : "small.en-") : "base-";
             whisper.setEncoder(ModelPacks.path(context, pack, prefix + "encoder.int8.onnx"));
             whisper.setDecoder(ModelPacks.path(context, pack, prefix + "decoder.int8.onnx"));
             whisper.setLanguage("auto".equals(language) ? "" : language);
