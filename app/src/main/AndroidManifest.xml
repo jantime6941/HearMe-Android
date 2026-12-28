@@ -19,6 +19,8 @@
         android:icon="@drawable/voxsila_icon"
         android:theme="@style/VoxSilaTheme">
 
+        <activity android:name=".BillingPreviewActivity" android:exported="false" />
+
         <activity
             android:name="com.hearme.app.MainActivity"
             android:label="@string/app_name"
