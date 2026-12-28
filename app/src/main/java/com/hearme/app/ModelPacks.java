@@ -14,7 +14,8 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 
 /** Private, versioned ASR packs. No microphone/audio/text is sent by this class. */
 final class ModelPacks {
-    static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper"};
+    static final String EN_BASE = "whisper_en_base";
+    static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper", EN_BASE};
     static final AtomicBoolean busy = new AtomicBoolean();
     private static JSONObject manifest;
     static final int DOWNLOAD = 0, EXTRACT = 1, ACTIVATE = 2;
@@ -55,6 +56,19 @@ final class ModelPacks {
     static String group(String language, boolean forceWhisper) {
         if ("th".equals(language) && !forceWhisper) return GROUPS[0];
         return "en".equals(language) ? GROUPS[1] : GROUPS[2];
+    }
+    static boolean isEnglishPack(String id) { return "whisper_en".equals(id) || EN_BASE.equals(id); }
+    static String englishPack(Context c) {
+        String selected = c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE)
+                .getString("english","whisper_en");
+        return EN_BASE.equals(selected) ? EN_BASE : "whisper_en";
+    }
+    static void selectEnglishPack(Context c,String id) {
+        if (!isEnglishPack(id) || !ready(c,id)) throw new IllegalArgumentException("English pack unavailable");
+        c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE).edit().putString("english",id).apply();
+    }
+    static String group(Context c,String language,boolean forceWhisper) {
+        return "en".equals(language) ? englishPack(c) : group(language,forceWhisper);
     }
     private static synchronized JSONObject manifest(Context c) throws Exception {
         if (manifest == null) {
