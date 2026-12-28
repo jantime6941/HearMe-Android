@@ -45,7 +45,7 @@ public class TermsActivity extends Activity {
     // Membership preview only. Never grant a real trial or simulate a purchase.
     // Keep test builds usable until Play Console products and billing verification are configured.
     private void enterApp() {
-        if (consent.getBoolean("membership_preview_seen_v2", false)) {
+        if (consent.getBoolean("membership_preview_seen_v3", false)) {
             openMain();
             return;
         }
@@ -83,7 +83,7 @@ public class TermsActivity extends Activity {
         trial.setPadding(0, dp(12), 0, dp(8));
         root.addView(trial);
         root.addView(label(t("สมาชิกทุก 6 เดือน", "Membership every 6 months"), 25, true));
-        root.addView(label(t("ราคาฐานประเทศไทย 299 บาท / 6 เดือน • รองรับการขายในประเทศและภูมิภาคที่เปิดให้บริการ", "Thailand reference price: THB 299 / 6 months • Available markets to be configured"), 15, false));
+        root.addView(label(t("ราคาฐานประเทศไทย 199 บาท / 6 เดือน • รองรับการขายในประเทศและภูมิภาคที่เปิดให้บริการ", "Thailand reference price: THB 199 / 6 months • Available markets to be configured"), 15, false));
 
         TextView features = label(t(
             "✓ ซับแบบเรียลไทม์\n✓ แปลหลายภาษา\n✓ หน้าต่างซับลอย\n✓ โหมดสนทนาสองฝั่ง",
@@ -124,7 +124,7 @@ public class TermsActivity extends Activity {
         proceed.setMinHeight(dp(52));
         proceed.setBackground(background(0xFF6738D4, 0xFF6738D4, 14));
         proceed.setOnClickListener(v -> {
-            consent.edit().putBoolean("membership_preview_seen_v2", true).apply();
+            consent.edit().putBoolean("membership_preview_seen_v3", true).apply();
             openMain();
         });
         root.addView(proceed, new LinearLayout.LayoutParams(-1, -2));
