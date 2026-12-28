@@ -34,6 +34,28 @@ final class LegalNotice {
             + "5. Membership\nThis test build does not charge money. Proposed global plan: eligible users receive 7 days free, then automatic renewal every six months after billing is launched and the purchase is confirmed. Thailand reference price: THB 199. Actual price, currency, taxes and availability depend on the Google Play account country or region. Price, trial eligibility and cancellation terms must be shown before purchase. Statutory refund and consumer rights remain unaffected.\n\n"
             + "6. User rights\nNothing excludes rights or liability that cannot lawfully be excluded. Exit if you disagree. Material changes will require renewed acceptance.") + "\n\n" + translationNotice(th);
     }
+    static String thirdPartyCredits(boolean th) {
+        return th ? "VoxSila ใช้เทคโนโลยีจากผู้พัฒนาภายนอก สิทธิ์ในผลงานเดิมเป็นของเจ้าของสิทธิ์แต่ละราย\n\n"
+            + "ฉบับทดสอบ: รายการนี้ยังไม่ครบทุกส่วน และไม่ใช่การรับรองสิทธิ์เชิงพาณิชย์\n\n"
+            + "1. OpenAI Whisper — ถอดเสียงอังกฤษและหลายภาษา\nโค้ดและน้ำหนักโมเดลต้นฉบับ: MIT License, Copyright (c) 2022 OpenAI\nไฟล์แปลง ONNX และ tokenizer ยังอยู่ระหว่างตรวจสอบ\nhttps://github.com/openai/whisper\n\n"
+            + "2. Sherpa-ONNX 2.0.4 — ระบบประมวลผล AI บนเครื่อง\nใบอนุญาตซอร์สโค้ด Apache 2.0; ยังต้องตรวจประกาศสิทธิ์ของไลบรารีเนทีฟและส่วนประกอบใน AAR\nhttps://github.com/k2-fsa/sherpa-onnx\n\n"
+            + "3. Thai Zipformer (2024-06-20) — ถอดเสียงไทย\nผู้เผยแพร่ yfyeung / Icefall; หน้าโมเดลระบุ Apache 2.0 แต่ยังต้องตรวจสิทธิ์ชุดข้อมูล GigaSpeech2 และไฟล์ที่ใช้จริงก่อนจำหน่าย\nhttps://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20\n\n"
+            + "4. Silero VAD / GTCRN / Zipformer Audio Tagging — ตรวจเสียงพูด กรองเสียง และตรวจเพลง\nสิทธิ์ไฟล์โมเดลที่นำมาใช้จริงยังอยู่ระหว่างตรวจสอบ\nhttps://github.com/snakers4/silero-vad\nhttps://github.com/Xiaobin-Rong/gtcrn\nhttps://github.com/k2-fsa/sherpa-onnx\n\n"
+            + "5. Google ML Kit Translation 17.0.3 — แปลภาษา\nใช้ตามข้อกำหนดของ Google; ไม่ใช่ใบอนุญาตโอเพนซอร์สของโมเดล\nhttps://developers.google.com/ml-kit/language/translation/translation-terms\n\n"
+            + "6. Apache Commons Compress 1.27.1 — จัดการไฟล์โมเดล\nApache License 2.0; Copyright 2002-2024 The Apache Software Foundation\nhttps://commons.apache.org/proper/commons-compress/\n\n"
+            + "7. Android Speech Recognition — บริการถอดเสียงไมโครโฟนของเครื่อง\nผู้ให้บริการขึ้นกับอุปกรณ์และการตั้งค่า\n\n"
+            + "กดใบอนุญาตฉบับเต็มเพื่ออ่านข้อความต้นฉบับที่รวบรวมไว้แล้ว (บางส่วน) โดยไม่ต้องต่ออินเทอร์เน็ต\n\n" + translationNotice(true)
+            : "VoxSila uses third-party technology. Rights in original works remain with their respective owners.\n\n"
+            + "Test build: this inventory is incomplete and does not constitute commercial-use clearance.\n\n"
+            + "1. OpenAI Whisper — English and multilingual ASR\nOriginal code and weights: MIT License, Copyright (c) 2022 OpenAI. Converted ONNX assets and tokenizer remain under review.\nhttps://github.com/openai/whisper\n\n"
+            + "2. Sherpa-ONNX 2.0.4 — on-device inference\nSource license: Apache 2.0. Native libraries and AAR component notices still require review.\nhttps://github.com/k2-fsa/sherpa-onnx\n\n"
+            + "3. Thai Zipformer (2024-06-20) — Thai ASR\nPublisher yfyeung / Icefall; model card declares Apache 2.0. GigaSpeech2 training-data rights and exact files require review before sale.\nhttps://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20\n\n"
+            + "4. Silero VAD / GTCRN / Zipformer Audio Tagging — speech detection, enhancement and music detection\nExact model file rights remain under review.\nhttps://github.com/snakers4/silero-vad\nhttps://github.com/Xiaobin-Rong/gtcrn\nhttps://github.com/k2-fsa/sherpa-onnx\n\n"
+            + "5. Google ML Kit Translation 17.0.3 — translation\nSubject to Google terms; not an open-source model license.\nhttps://developers.google.com/ml-kit/language/translation/translation-terms\n\n"
+            + "6. Apache Commons Compress 1.27.1 — model file handling\nApache License 2.0; Copyright 2002-2024 The Apache Software Foundation\nhttps://commons.apache.org/proper/commons-compress/\n\n"
+            + "7. Android Speech Recognition — device microphone recognition service\nProvider depends on device and settings.\n\n"
+            + "Open Full license texts to read the collected original licenses (partial inventory) offline.\n\n" + translationNotice(false);
+    }
     static String translationNotice(boolean th) {
         return (th ? "7. การแปลอัตโนมัติจาก Google\nVoxSila ใช้ Google ML Kit สำหรับแปลภาษา ไม่ใช่สำหรับถอดเสียงภายในทุกภาษา คำแปลอัตโนมัติอาจผิดพลาด Google ไม่รับประกันผลการแปลตามคำชี้แจงต้นฉบับด้านล่าง VoxSila ไม่ใช่ผลิตภัณฑ์ของ Google และคำชี้แจงนี้ไม่ตัดสิทธิ์ตามกฎหมายของผู้ใช้" : "7. Google-powered automatic translation\nVoxSila uses Google ML Kit for translation, not for all speech recognition. VoxSila is not affiliated with Google. This notice does not waive statutory consumer rights.") + "\n\n" + "THIS SERVICE MAY CONTAIN TRANSLATIONS POWERED BY GOOGLE. GOOGLE DISCLAIMS ALL WARRANTIES RELATED TO THE TRANSLATIONS, EXPRESS OR IMPLIED, INCLUDING ANY WARRANTIES OF ACCURACY, RELIABILITY, AND ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT." + "\n\n" + GOOGLE_TRANSLATION_URL;
     }
