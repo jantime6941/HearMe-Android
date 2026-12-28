@@ -91,7 +91,7 @@ public class WhisperEngine {
     static void prepareThai(Context context) { prepareLanguage(context, "th"); }
     static void prepareLanguage(Context context, String language) {
         if (!"th".equals(language) && !"auto".equals(language) && !"en".equals(language)) { discardThaiPreload(); return; }
-        if (!ModelPacks.ready(context, ModelPacks.group(language, false)) || ModelPacks.busy.get()) { discardThaiPreload(); return; }
+        if (!ModelPacks.ready(context, ModelPacks.group(context, language, false)) || ModelPacks.busy.get()) { discardThaiPreload(); return; }
         WARM_MAIN.removeCallbacks(EXPIRE_WARM);
         synchronized (WARM_LOCK) {
             if (warmSlot != null && language.equals(warmSlot.language)) return;
@@ -145,7 +145,7 @@ public class WhisperEngine {
     // as a second opinion for suspicious standalone Thai recognition results.
     public WhisperEngine(Context context, String language, boolean forceWhisper) {
 
-        final String pack = ModelPacks.group(language, forceWhisper);
+        final String pack = ModelPacks.group(context, language, forceWhisper);
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
@@ -174,7 +174,7 @@ public class WhisperEngine {
             boolean englishOnly = "en".equals(language);
             // The disabled auto mode can reuse multilingual Small if enabled later.
             // Do not package a second multilingual checkpoint solely for hidden auto mode.
-            String prefix = englishOnly ? "small.en-" : "base-";
+            String prefix = englishOnly ? (ModelPacks.EN_BASE.equals(pack) ? "base.en-" : "small.en-") : "base-";
             whisper.setEncoder(ModelPacks.path(context, pack, prefix + "encoder.int8.onnx"));
             whisper.setDecoder(ModelPacks.path(context, pack, prefix + "decoder.int8.onnx"));
             whisper.setLanguage("auto".equals(language) ? "" : language);
