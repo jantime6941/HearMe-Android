@@ -6,6 +6,10 @@ import com.k2fsa.sherpa.onnx.*;
 public class WhisperEngine {
 
     private OfflineRecognizer recognizer;
+    private final String modelPack;
+    private final int inferenceThreads;
+    boolean isLomasub() { return ModelPacks.THAI_LAB.equals(modelPack); }
+    int threadCount() { return inferenceThreads; }
 
     // Step 90: one speculative Thai recognizer; no audio capture or permission
     // request. All native loading/cleanup is off the Activity UI thread.
@@ -146,6 +150,7 @@ public class WhisperEngine {
     public WhisperEngine(Context context, String language, boolean forceWhisper) {
 
         final String pack = ModelPacks.group(context, language, forceWhisper);
+        modelPack = pack;
         OfflineModelConfig model =
                 new OfflineModelConfig();
 
@@ -187,8 +192,10 @@ public class WhisperEngine {
         // Keep Thai and manual models unchanged. Auto uses one extra worker
         // on multicore devices; benchmark on actual hardware before further tuning.
         int cores = Runtime.getRuntime().availableProcessors();
-        int threads = "auto".equals(language) ? Math.max(2, Math.min(3, cores))
+        int threads = ModelPacks.THAI_LAB.equals(pack) ? (cores >= 6 ? 3 : 2)
+                : "auto".equals(language) ? Math.max(2, Math.min(3, cores))
                 : !"th".equals(language) && cores >= 6 ? 3 : 2;
+        inferenceThreads = threads;
         model.setNumThreads(threads);
         model.setProvider("cpu");
         model.setDebug(false);
