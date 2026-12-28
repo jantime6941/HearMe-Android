@@ -19,6 +19,7 @@ android {
     }
 }
 dependencies {
+    implementation("com.android.billingclient:billing:8.3.0")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation(files("libs/sherpa-onnx.aar"))
