@@ -979,8 +979,8 @@ public class MainActivity extends Activity {
     }
 
     private String packName(String id) {
-        if (ModelPacks.THAI_LAB.equals(id)) return helpText("ไทย — Lomasub (ทดสอบเท่านั้น)", "Thai — Lomasub (lab only)");
-        if ("zipformer_th".equals(id)) return helpText("ภาษาไทย", "Thai");
+        if (ModelPacks.THAI_LAB.equals(id)) return helpText("ไทย — Lomasub (ทดลอง)", "Thai — Lomasub (experimental)");
+        if ("zipformer_th".equals(id)) return helpText("ไทย — Zipformer (เดิม)", "Thai — Zipformer (original)");
         if ("whisper_en".equals(id)) return helpText("อังกฤษ — Small (เดิม)", "English — Small (original)");
         if (ModelPacks.EN_BASE.equals(id)) return helpText("อังกฤษ — Base (ทดลองความเร็ว)", "English — Base (speed pilot)");
         return helpText("หลายภาษา / AI ตรวจซ้ำภาษาไทย (เสริม)", "Multilingual / optional Thai verifier");
@@ -994,6 +994,10 @@ public class MainActivity extends Activity {
     private boolean packOperationsAllowed() {
         if (ModelPacks.busy.get()) {
             showStatusMessage(helpText("กำลังจัดการโมเดล กรุณารอให้เสร็จ", "A model operation is in progress"));
+            return false;
+        }
+        if (service != null && service.isListening()) {
+            showStatusMessage(helpText("หยุดรับเสียงไมโครโฟนก่อนเปลี่ยนโมเดล", "Stop microphone capture before changing models"));
             return false;
         }
         if (InternalAudioService.isCaptureActive() || internalRequestPending || starting
@@ -1021,7 +1025,7 @@ public class MainActivity extends Activity {
                     +(ModelPacks.ready(this,id)?helpText("พร้อมใช้งาน", "Installed")
                     :ModelPacks.hasFiles(this,id)?helpText("ต้องดาวน์โหลดใหม่", "Needs update")
                     :helpText("ยังไม่ดาวน์โหลด", "Not downloaded"))
-                    +(ModelPacks.isEnglishPack(id) && id.equals(ModelPacks.englishPack(this))
+                    +((ModelPacks.isEnglishPack(id) && id.equals(ModelPacks.englishPack(this))) || (ModelPacks.isThaiPack(id) && id.equals(ModelPacks.thaiPack(this)))
                         ? " • "+helpText("เลือกใช้อยู่", "Selected") : "");
         }
         new AlertDialog.Builder(this)
@@ -1035,18 +1039,17 @@ public class MainActivity extends Activity {
     }
 
     private void showPackActions(String id) {
-        boolean canLab = ModelPacks.THAI_LAB.equals(id) && ModelPacks.ready(this,id);
-        boolean canSelect = ModelPacks.isEnglishPack(id) && ModelPacks.ready(this,id);
+        boolean canSelect = (ModelPacks.isEnglishPack(id) || ModelPacks.isThaiPack(id)) && ModelPacks.ready(this,id);
         new AlertDialog.Builder(this).setTitle(packName(id))
                 .setMessage(helpText("ลบเฉพาะโมเดลถอดเสียงที่ดาวน์โหลดไว้ ไม่ลบข้อมูลบัญชีหรือโค้ด และดาวน์โหลดใหม่ได้",
                         "Remove downloaded speech model files only. They can be downloaded again."))
                 .setNegativeButton(helpText("ยกเลิก", "Cancel"),null)
-                .setNeutralButton(canLab ? helpText("ทดสอบโมเดล", "Test model") : canSelect ? helpText("ใช้โมเดลนี้", "Use this model") : helpText("ดาวน์โหลด", "Download"),(d,w)->{
-                    if (canLab) { if (packOperationsAllowed()) { WhisperEngine.discardThaiPreload(); startActivity(new Intent(this, ThaiModelLabActivity.class)); } return; }
+                .setNeutralButton(canSelect ? helpText("ใช้โมเดลนี้", "Use this model") : helpText("ดาวน์โหลด", "Download"),(d,w)->{
                     if (!canSelect) { confirmPackDownload(id); return; }
                     if (!packOperationsAllowed()) return;
                     WhisperEngine.discardThaiPreload();
-                    ModelPacks.selectEnglishPack(this,id);
+                    if (ModelPacks.isThaiPack(id)) ModelPacks.selectThaiPack(this,id);
+                    else ModelPacks.selectEnglishPack(this,id);
                     showModelPacks();
                 })
                 .setPositiveButton(helpText("ลบโมเดล", "Remove model"),(d,w)->{
@@ -1123,7 +1126,7 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{
                 if(isDestroyed() || isFinishing()) return;
                 if(progress.isShowing()) progress.dismiss();
-                showStatusMessage(message==null?(ModelPacks.THAI_LAB.equals(id)?helpText("ดาวน์โหลดสำเร็จ เลือก Lomasub แล้วกดทดสอบโมเดล", "Installed. Select Lomasub and tap Test model."):ModelPacks.isEnglishPack(id)?helpText("ดาวน์โหลดสำเร็จ เลือกโมเดลแล้วกดใช้โมเดลนี้", "Installed. Select the model and tap Use this model."):helpText("ดาวน์โหลดสำเร็จ กดเริ่มเพื่อใช้งาน", "Model installed. Tap Start to use it.")):message);
+                showStatusMessage(message==null?((ModelPacks.isThaiPack(id) || ModelPacks.isEnglishPack(id))?helpText("ดาวน์โหลดสำเร็จ เลือกโมเดลแล้วกดใช้โมเดลนี้", "Installed. Select the model and tap Use this model."):helpText("ดาวน์โหลดสำเร็จ กดเริ่มเพื่อใช้งาน", "Model installed. Tap Start to use it.")):message);
                 refreshButtons();
                 showModelPacks();
             });
