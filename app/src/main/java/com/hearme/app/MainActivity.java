@@ -965,6 +965,8 @@ public class MainActivity extends Activity {
                 () -> { dialog.dismiss(); showPrivacyNotice(); });
         addHelpRow(body, "📚 " + helpText("เครดิตและใบอนุญาต AI", "AI credits and licenses"),
                 () -> { dialog.dismiss(); showThirdPartyCredits(); });
+        addHelpRow(body, "💳 " + helpText("สมาชิก (ทดสอบราคา)", "Membership (price test)"),
+                () -> { dialog.dismiss(); startActivity(new Intent(this, BillingPreviewActivity.class)); });
         addHelpRow(body, "🎤 " + helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"),
                 () -> { dialog.dismiss(); withdrawAudioPermission(); });
         addHelpRow(body, "⬇ " + helpText("จัดการโมเดลภาษาเสียง", "Speech model downloads"),
