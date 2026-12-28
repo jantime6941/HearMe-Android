@@ -73,6 +73,8 @@ public class InternalAudioService extends Service {
     private long sessionStartedAt;
     private volatile long startupModelMs = -1;
     private volatile long actualModelLoadMs = -1;
+    private volatile int activeInferenceThreads;
+    private volatile boolean activeLomasub;
     private volatile String preloadState = "ยังไม่ได้โหลด";
     private volatile int staleAudioSkipped;
     private int baselineStale;
@@ -174,7 +176,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Legal 11 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Legal 12 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -200,6 +202,8 @@ public class InternalAudioService extends Service {
         }
         if ("th".equals(cfg.source)) out.append("\nโมเดลไทย: ").append(ModelPacks.THAI_LAB.equals(ModelPacks.thaiPack(this)) ? "Lomasub INT8" : "Zipformer INT8");
         if ("en".equals(cfg.source)) out.append("\nโมเดลอังกฤษ: ").append(ModelPacks.EN_BASE.equals(ModelPacks.englishPack(this)) ? "Whisper Base.en INT8" : "Whisper Small.en INT8");
+        if (activeInferenceThreads > 0) out.append("\nเธรด AI: ").append(activeInferenceThreads);
+        if (activeLomasub) out.append("\nLomasub: ให้ซับจริงมาก่อน งดถอดซับร่างและตรวจบริบทซ้ำ");
         out.append("\nโหลด AI: ").append(preloadState);
         if (startupModelMs >= 0) out.append(String.format(Locale.US,
                 " | รอหลังเริ่ม %.2f วิ", startupModelMs / 1000.0));
@@ -679,7 +683,7 @@ public class InternalAudioService extends Service {
     private void enqueuePreview(float[] audio, int epoch, long segmentId) {
         synchronized (captureLock) {
             LanguageConfig cfg = languageConfig;
-            if (!isCurrent(epoch) || "auto".equals(cfg.source) || !cfg.source.equals(cfg.target)
+            if (!isCurrent(epoch) || ("th".equals(cfg.source) && ModelPacks.THAI_LAB.equals(ModelPacks.thaiPack(this))) || "auto".equals(cfg.source) || !cfg.source.equals(cfg.target)
                     || !chunks.isEmpty() || SystemClock.elapsedRealtime() < previewCooldownUntil) return;
             previewPending.set(new AudioChunk(audio, epoch, segmentId, cfg));
         }
@@ -749,6 +753,8 @@ public class InternalAudioService extends Service {
                         actualModelLoadMs = SystemClock.elapsedRealtime() - normalStart;
                         preloadState = "โหลดตามปกติ";
                     }
+                    activeInferenceThreads = engine.threadCount();
+                    activeLomasub = engine.isLomasub();
                     engineSource = initialSource;
                     startupModelMs = SystemClock.elapsedRealtime() - modelStart;
                     if (running) aiStatus = "กำลังรอเสียงพูด";
@@ -761,7 +767,7 @@ public class InternalAudioService extends Service {
                 AudioChunk chunk = chunks.poll(40, TimeUnit.MILLISECONDS);
                 if (chunk == null) {
                     AudioChunk draft = previewPending.getAndSet(null);
-                    if (draft != null && engine != null && draft.previewConfig != null
+                    if (draft != null && engine != null && !engine.isLomasub() && draft.previewConfig != null
                             && draft.previewConfig.source.equals(engineSource)
                             && previewCurrent(draft) && chunks.isEmpty()
                             && SystemClock.elapsedRealtime() < draft.queuedAt + PREVIEW_MAX_AGE_MS
@@ -855,6 +861,8 @@ public class InternalAudioService extends Service {
                         engineSource = null;
                         engine = new WhisperEngine(this, cfg.source);
                         engineSource = cfg.source;
+                        activeInferenceThreads = engine.threadCount();
+                        activeLomasub = engine.isLomasub();
                     }
                     if (!isCurrent(epoch)) continue;
                     aiStatus = "กำลังตรวจจับเสียงพูด...";
@@ -1132,7 +1140,7 @@ public class InternalAudioService extends Service {
                     }
                     // Optional local acoustic context, limited to adjacent Thai-to-Thai
                     // chunks. No model download, network request or text-only guessing.
-                    if ("th".equals(cfg.source) && "th".equals(cfg.target)
+                    if (!engine.isLomasub() && "th".equals(cfg.source) && "th".equals(cfg.target)
                             && previousThaiTail != null && previousThaiEpoch == epoch
                             && previousThaiId + 1 == chunk.segmentId
                             && Math.abs(chunk.queuedAt - Math.round(chunk.samples.length * 1000.0 / ASR_RATE)
