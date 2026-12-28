@@ -1,0 +1,56 @@
+name: Legal 09 Thai model smoke test
+on:
+  push:
+    branches: [legal-09-thai-smoke-test]
+    paths: ['.github/workflows/legal-09-thai-smoke.yml', 'tools/lomasub_private_lab.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install same release-family desktop runtime
+        run: python -m pip install --disable-pip-version-check 'sherpa-onnx==2.0.4' 'numpy==2.2.6'
+      - name: Resolve current public candidate once and record its exact revision
+        shell: bash
+        run: |
+          mkdir -p audit
+          python - <<'PY'
+          import json, re, urllib.request, pathlib
+          with urllib.request.urlopen("https://huggingface.co/api/models/lomasub/lomasub-open-onnx", timeout=60) as r:
+              m = json.load(r)
+          sha = m["sha"]
+          assert re.fullmatch(r"[0-9a-f]{40}", sha)
+          assert m.get("cardData", {}).get("license") == "apache-2.0", "Check license before proceeding"
+          pathlib.Path("audit/revision.txt").write_text(sha + "\n")
+          print("Candidate revision:", sha)
+          PY
+          python tools/lomasub_private_lab.py prepare "$RUNNER_TEMP/lomasub" --revision "$(cat audit/revision.txt)"
+          cp "$RUNNER_TEMP/lomasub/manifest.json" audit/model-manifest.json
+      - name: Local synthetic-silence decode, no personal audio
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, wave
+          from pathlib import Path
+          with wave.open(str(Path(os.environ["RUNNER_TEMP"])/"silence.wav"),"wb") as f:
+              f.setnchannels(1)
+              f.setsampwidth(2)
+              f.setframerate(16000)
+              f.writeframes(bytes(16000*2*3))
+          PY
+          python tools/lomasub_private_lab.py decode "$RUNNER_TEMP/lomasub" "$RUNNER_TEMP/silence.wav" --threads 2 | tee audit/smoke-result.jsonl
+          echo "Synthetic silence and Linux runtime only; no Thai accuracy, Android latency or commercial clearance established."
+      - name: Upload reports only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxSila-Legal09-reports
+          path: audit/
+          if-no-files-found: warn
