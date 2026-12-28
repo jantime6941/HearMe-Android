@@ -19,6 +19,7 @@
         android:icon="@drawable/voxsila_icon"
         android:theme="@style/VoxSilaTheme">
 
+        <activity android:name=".ThaiModelLabActivity" android:exported="false" />
         <activity android:name=".BillingPreviewActivity" android:exported="false" />
 
         <activity
