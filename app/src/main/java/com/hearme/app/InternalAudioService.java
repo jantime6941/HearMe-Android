@@ -174,7 +174,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 142 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Legal 11 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -185,8 +185,8 @@ public class InternalAudioService extends Service {
                     .append(" | ใช้สำเร็จ ").append(Math.max(0, autoThaiCount.get() - baselineAutoThai))
                     .append(" | ไม่พร้อม/ล้มเหลว ").append(Math.max(0, autoThaiUnavailable.get() - baselineAutoThaiUnavailable));
             if (autoWhisperMs >= 0) out.append(String.format(Locale.US, "\nWhisper ล่าสุด %.2f วิ", autoWhisperMs / 1000.0));
-            if (autoThaiLoadMs >= 0) out.append(String.format(Locale.US, " | โหลด Zipformer %.2f วิ", autoThaiLoadMs / 1000.0));
-            if (autoThaiDecodeMs >= 0) out.append(String.format(Locale.US, " | Zipformer ล่าสุด %.2f วิ", autoThaiDecodeMs / 1000.0));
+            if (autoThaiLoadMs >= 0) out.append(String.format(Locale.US, " | โหลด AI ไทย %.2f วิ", autoThaiLoadMs / 1000.0));
+            if (autoThaiDecodeMs >= 0) out.append(String.format(Locale.US, " | AI ไทยล่าสุด %.2f วิ", autoThaiDecodeMs / 1000.0));
         }
         out.append("auto".equals(cfg.source) ? "\nช่วงเสียงอัตโนมัติ: สูงสุด 2.0 วิ ไม่เพิ่มบริบท" : cfg.source.equals(cfg.target)
                 ? "\nช่วงเสียง: ตัดตามจังหวะพัก (ไทย 2.8 วิ / อังกฤษ 3.0 วิ)"
@@ -198,6 +198,7 @@ public class InternalAudioService extends Service {
             out.append("\nต้นฉบับ: ").append(lastTranslationSource);
             out.append("\nคำแปล: ").append(lastTranslationTarget).append("\n");
         }
+        if ("th".equals(cfg.source)) out.append("\nโมเดลไทย: ").append(ModelPacks.THAI_LAB.equals(ModelPacks.thaiPack(this)) ? "Lomasub INT8" : "Zipformer INT8");
         if ("en".equals(cfg.source)) out.append("\nโมเดลอังกฤษ: ").append(ModelPacks.EN_BASE.equals(ModelPacks.englishPack(this)) ? "Whisper Base.en INT8" : "Whisper Small.en INT8");
         out.append("\nโหลด AI: ").append(preloadState);
         if (startupModelMs >= 0) out.append(String.format(Locale.US,
@@ -1031,7 +1032,7 @@ public class InternalAudioService extends Service {
                                 if (am != null && !memory.lowMemory && memory.availMem >= 512L * 1024 * 1024) {
                                     try {
                                         long start = SystemClock.elapsedRealtime();
-                                        autoThaiStatus = "กำลังโหลด Zipformer";
+                                        autoThaiStatus = "กำลังโหลด AI ไทย";
                                         autoThai = new WhisperEngine(this, "th");
                                         autoThaiLoadMs = SystemClock.elapsedRealtime() - start;
                                         autoThaiStatus = "พร้อม";
@@ -1063,11 +1064,11 @@ public class InternalAudioService extends Service {
                                 if (!thaiText.trim().isEmpty()) {
                                     text = thaiText;
                                     autoThaiCount.incrementAndGet();
-                                    autoThaiStatus = "Zipformer ทำงาน";
-                                    filterStatus += " | ตรวจพบไทย: ใช้ Zipformer";
+                                    autoThaiStatus = "AI ไทยทำงาน";
+                                    filterStatus += " | ตรวจพบไทย: ใช้ AI ไทย";
                                 } else {
                                     autoThaiUnavailable.incrementAndGet();
-                                    autoThaiStatus = "Zipformer ไม่พบข้อความ";
+                                    autoThaiStatus = "AI ไทยไม่พบข้อความ";
                                     if (!hasThaiText(text)) continue;
                                     filterStatus += " | ใช้ Whisper สำรอง (ความแม่นยำอาจลดลง)";
                                 }
