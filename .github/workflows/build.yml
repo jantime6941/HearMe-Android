@@ -1,8 +1,8 @@
-name: Build VoxSila Step 144 License Credits
+name: Build VoxSila Step 145 Privacy Review
 
 on:
   push:
-    branches: [step-144-license-credits]
+    branches: [step-145-privacy-review]
   workflow_dispatch:
 
 permissions:
@@ -356,6 +356,16 @@ jobs:
           assert 'subscribe.setEnabled(false)' in preview
           PY
 
+      - name: Verify bilingual privacy draft
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('app/src/main/java/com/hearme/app/LegalNotice.java').read_text()
+          for phrase in ['28 ธันวาคม 2569','28 December 2026','Firebase Remote Config','ผู้ควบคุมข้อมูล','not yet finalized','THB 199','Hugging Face','ยังไม่ใช่นโยบายพร้อมเปิดขาย']:
+              assert phrase in text, phrase
+          assert Path('docs/PRIVACY_NOTICE_DRAFT.md').is_file()
+          PY
+
       - name: Build APK
         run: gradle assembleDebug -PvoxsilaArmOnly=true "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" --max-workers=2
 
@@ -419,6 +429,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step144-LicenseCredits
+          name: VoxSila-Step145-PrivacyReview
           path: dist/VoxSila.apk
           if-no-files-found: error
