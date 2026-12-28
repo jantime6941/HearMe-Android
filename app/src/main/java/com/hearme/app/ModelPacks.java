@@ -15,7 +15,8 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 /** Private, versioned ASR packs. No microphone/audio/text is sent by this class. */
 final class ModelPacks {
     static final String EN_BASE = "whisper_en_base";
-    static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper", EN_BASE};
+    static final String THAI_LAB = "lomasub_th_lab";
+    static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper", EN_BASE, THAI_LAB};
     static final AtomicBoolean busy = new AtomicBoolean();
     private static JSONObject manifest;
     static final int DOWNLOAD = 0, EXTRACT = 1, ACTIVATE = 2;
