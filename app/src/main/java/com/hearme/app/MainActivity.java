@@ -963,6 +963,8 @@ public class MainActivity extends Activity {
                 () -> { dialog.dismiss(); showLegalTerms(); });
         addHelpRow(body, "🔒 " + helpText("นโยบายความเป็นส่วนตัว", "Privacy notice"),
                 () -> { dialog.dismiss(); showPrivacyNotice(); });
+        addHelpRow(body, "📚 " + helpText("เครดิตและใบอนุญาต AI", "AI credits and licenses"),
+                () -> { dialog.dismiss(); showThirdPartyCredits(); });
         addHelpRow(body, "🎤 " + helpText("ถอนการอนุญาตรับเสียง", "Withdraw audio permission"),
                 () -> { dialog.dismiss(); withdrawAudioPermission(); });
         addHelpRow(body, "⬇ " + helpText("จัดการโมเดลภาษาเสียง", "Speech model downloads"),
@@ -1272,7 +1274,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 143)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 144)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -1430,6 +1432,45 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(LegalNotice.GOOGLE_TRANSLATION_URL)));
         } catch (RuntimeException e) {
             Toast.makeText(this, LegalNotice.GOOGLE_TRANSLATION_URL, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showThirdPartyCredits() {
+        final String title = helpText("เครดิตและใบอนุญาต AI", "AI credits and licenses");
+        showLicenseText(title, LegalNotice.thirdPartyCredits(legalThai()), true);
+    }
+
+    private void showLicenseText(String title, String contents, boolean summary) {
+        ScrollView scroll = new ScrollView(this);
+        TextView text = new TextView(this);
+        text.setTextColor(INK);
+        text.setTextSize(15);
+        text.setPadding(dp(18), dp(12), dp(18), dp(16));
+        text.setText(contents);
+        text.setTextIsSelectable(true);
+        // URLs are references only; no network request is made when opening this screen.
+        scroll.addView(text, new ScrollView.LayoutParams(-1, -2));
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(title).setView(scroll)
+                .setPositiveButton(helpText("ปิด", "Close"), null);
+        if (summary) builder.setNeutralButton(helpText("ใบอนุญาตฉบับเต็ม", "Full license texts"),
+                (d,w) -> showBundledLicenseTexts());
+        else builder.setNeutralButton(helpText("ย้อนกลับ", "Back"), (d,w) -> showThirdPartyCredits());
+        builder.show();
+    }
+
+    private void showBundledLicenseTexts() {
+        try (java.io.InputStream in = getAssets().open("third-party-licenses.txt");
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            showLicenseText(helpText("ใบอนุญาตต้นฉบับ (รายการบางส่วน)", "Original licenses (partial inventory)"),
+                    out.toString("UTF-8"), false);
+        } catch (java.io.IOException e) {
+            new AlertDialog.Builder(this).setTitle(helpText("ใบอนุญาต", "Licenses"))
+                    .setMessage(helpText("เปิดไฟล์ไม่ได้ กรุณาแจ้งปัญหา", "Unable to read bundled licenses. Please report this issue."))
+                    .setPositiveButton(helpText("ปิด", "Close"), null).show();
         }
     }
 
