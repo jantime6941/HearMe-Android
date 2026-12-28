@@ -1,8 +1,8 @@
-name: Build VoxSila Legal 11 Thai Model Switch
+name: Build VoxSila Legal 12 Lomasub Speed
 
 on:
   push:
-    branches: [legal-11-thai-model-switch]
+    branches: [legal-12-lomasub-speed]
   workflow_dispatch:
 
 permissions:
@@ -448,6 +448,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Legal11-ThaiModelSwitch
+          name: VoxSila-Legal12-LomasubSpeed
           path: dist/VoxSila.apk
           if-no-files-found: error
