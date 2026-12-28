@@ -976,7 +976,8 @@ public class MainActivity extends Activity {
 
     private String packName(String id) {
         if ("zipformer_th".equals(id)) return helpText("ภาษาไทย", "Thai");
-        if ("whisper_en".equals(id)) return helpText("ภาษาอังกฤษ", "English");
+        if ("whisper_en".equals(id)) return helpText("อังกฤษ — Small (เดิม)", "English — Small (original)");
+        if (ModelPacks.EN_BASE.equals(id)) return helpText("อังกฤษ — Base (ทดลองความเร็ว)", "English — Base (speed pilot)");
         return helpText("หลายภาษา / AI ตรวจซ้ำภาษาไทย (เสริม)", "Multilingual / optional Thai verifier");
     }
 
@@ -1014,7 +1015,9 @@ public class MainActivity extends Activity {
             labels[i]=packName(id)+"\n"+packSize(ModelPacks.size(this,id))+" • "
                     +(ModelPacks.ready(this,id)?helpText("พร้อมใช้งาน", "Installed")
                     :ModelPacks.hasFiles(this,id)?helpText("ต้องดาวน์โหลดใหม่", "Needs update")
-                    :helpText("ยังไม่ดาวน์โหลด", "Not downloaded"));
+                    :helpText("ยังไม่ดาวน์โหลด", "Not downloaded"))
+                    +(ModelPacks.isEnglishPack(id) && id.equals(ModelPacks.englishPack(this))
+                        ? " • "+helpText("เลือกใช้อยู่", "Selected") : "");
         }
         new AlertDialog.Builder(this)
                 .setTitle(helpText("จัดการโมเดลภาษาเสียง", "Speech model downloads"))
@@ -1027,11 +1030,18 @@ public class MainActivity extends Activity {
     }
 
     private void showPackActions(String id) {
+        boolean canSelect = ModelPacks.isEnglishPack(id) && ModelPacks.ready(this,id);
         new AlertDialog.Builder(this).setTitle(packName(id))
                 .setMessage(helpText("ลบเฉพาะโมเดลถอดเสียงที่ดาวน์โหลดไว้ ไม่ลบข้อมูลบัญชีหรือโค้ด และดาวน์โหลดใหม่ได้",
                         "Remove downloaded speech model files only. They can be downloaded again."))
                 .setNegativeButton(helpText("ยกเลิก", "Cancel"),null)
-                .setNeutralButton(helpText("ดาวน์โหลด", "Download"),(d,w)->confirmPackDownload(id))
+                .setNeutralButton(canSelect ? helpText("ใช้โมเดลนี้", "Use this model") : helpText("ดาวน์โหลด", "Download"),(d,w)->{
+                    if (!canSelect) { confirmPackDownload(id); return; }
+                    if (!packOperationsAllowed()) return;
+                    WhisperEngine.discardThaiPreload();
+                    ModelPacks.selectEnglishPack(this,id);
+                    showModelPacks();
+                })
                 .setPositiveButton(helpText("ลบโมเดล", "Remove model"),(d,w)->{
                     if (!packOperationsAllowed() || !ModelPacks.busy.compareAndSet(false,true)) return;
                     WhisperEngine.discardThaiPreload();
@@ -1106,7 +1116,7 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{
                 if(isDestroyed() || isFinishing()) return;
                 if(progress.isShowing()) progress.dismiss();
-                showStatusMessage(message==null?helpText("ดาวน์โหลดสำเร็จ กดเริ่มเพื่อใช้งาน", "Model installed. Tap Start to use it."):message);
+                showStatusMessage(message==null?(ModelPacks.isEnglishPack(id)?helpText("ดาวน์โหลดสำเร็จ เลือกโมเดลแล้วกดใช้โมเดลนี้", "Installed. Select the model and tap Use this model."):helpText("ดาวน์โหลดสำเร็จ กดเริ่มเพื่อใช้งาน", "Model installed. Tap Start to use it.")):message);
                 refreshButtons();
                 showModelPacks();
             });
@@ -1262,7 +1272,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String appVersionLabel() { return packageVersion() + " (Step 141)"; }
+    private String appVersionLabel() { return packageVersion() + " (Step 142)"; }
 
     private void onVersionTap() {
         if (developerEnabled()) { showDiagnostics(); return; }
@@ -2579,7 +2589,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (ModelPacks.busy.get()) { showStatusMessage(helpText("กำลังจัดการโมเดล", "Model operation in progress")); return; }
-        String pack = ModelPacks.group(sourceCode, false);
+        String pack = ModelPacks.group(this, sourceCode, false);
         if (!ModelPacks.ready(this, pack)) { confirmPackDownload(pack); return; }
         if (!ensureAudioDisclosure(true, this::requestInternalAudio)) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -2617,7 +2627,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (service == null || starting || ModelPacks.busy.get()
-                || !ModelPacks.ready(this, ModelPacks.group(selectedInternalSource(), false))) {
+                || !ModelPacks.ready(this, ModelPacks.group(this, selectedInternalSource(), false))) {
             showStatusMessage(HearMeText.t("ระบบยังไม่พร้อม กรุณากดเริ่มใหม่"));
             refreshButtons();
             return;
