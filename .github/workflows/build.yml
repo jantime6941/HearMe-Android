@@ -1,8 +1,8 @@
-name: Build VoxSila Legal 10 Android Lab
+name: Build VoxSila Legal 11 Thai Model Switch
 
 on:
   push:
-    branches: [legal-10-android-thai-lab]
+    branches: [legal-11-thai-model-switch]
   workflow_dispatch:
 
 permissions:
@@ -448,6 +448,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Legal10-PrivateAndroidLab
+          name: VoxSila-Legal11-ThaiModelSwitch
           path: dist/VoxSila.apk
           if-no-files-found: error
