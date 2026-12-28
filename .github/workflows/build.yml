@@ -1,8 +1,8 @@
-name: Build VoxSila Step 141 English Backlog Recovery
+name: Build VoxSila Step 142 English Base Pilot
 
 on:
   push:
-    branches: [step-141-english-backlog-recovery]
+    branches: [step-142-english-base-pilot]
   workflow_dispatch:
 
 permissions:
@@ -202,6 +202,22 @@ jobs:
           path: app/src/main/assets/whisper_en
           key: voxsila-whisper-small-en-int8-d9533f6-v1
 
+      - name: Download pinned English Base model for integrity manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/82b7b722c6c5a1a0da4b448bcd07de13be0a3601
+          DIR=app/src/main/assets/whisper_en_base
+          mkdir -p "$DIR"
+          cd "$DIR"
+          for file in base.en-encoder.int8.onnx base.en-decoder.int8.onnx base.en-tokens.txt; do
+            curl --http1.1 -fL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 "$MODEL/$file" -o "$file"
+          done
+          printf '%s  %s\n' c0b7c167681cd4477aa3f21eff56ed676dbb8ac086ef38aca3788aa8fba0488e base.en-encoder.int8.onnx | sha256sum --check
+          printf '%s  %s\n' b6af17af3312f98aeefdf02a3869db4b50e1efdd32c054498705b2c61184c837 base.en-decoder.int8.onnx | sha256sum --check
+          test "$(wc -l < base.en-tokens.txt)" -gt 50000
+          du -sh .
+
       - name: Download Thai Zipformer Model
         run: |
           mkdir -p app/src/main/assets/zipformer_th
@@ -286,6 +302,7 @@ jobs:
           models['zipformer_th'] = thai
           for group, prefix, upstream, url in [
               ('whisper_en','small.en-','small.en-','https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en/resolve/d9533f69affd85061aee349af7fea5cb2996dbbe'),
+              ('whisper_en_base','base.en-','base.en-','https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/82b7b722c6c5a1a0da4b448bcd07de13be0a3601'),
               ('whisper','base-','small-','https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main'),
           ]:
               files = []
@@ -359,10 +376,11 @@ jobs:
           apk = pathlib.Path(sys.argv[1])
           with zipfile.ZipFile(apk) as z:
               names = z.namelist()
-              assert not any(n.startswith(('assets/whisper_auto/', 'assets/whisper/', 'assets/whisper_en/', 'assets/zipformer_th/')) for n in names)
+              assert not any(n.startswith(('assets/whisper_auto/', 'assets/whisper/', 'assets/whisper_en/', 'assets/whisper_en_base/', 'assets/zipformer_th/')) for n in names)
               assert not any(n.startswith(('lib/x86/', 'lib/x86_64/')) for n in names)
               manifest = json.loads(z.read('assets/model-packs.json'))
-              assert set(manifest) == {'whisper','whisper_en','zipformer_th'}
+              assert set(manifest) == {'whisper','whisper_en','whisper_en_base','zipformer_th'}
+              assert len(manifest['whisper_en_base']['files']) == 3
               assert 'archive' not in manifest['zipformer_th']
               assert len(manifest['zipformer_th']['files']) == 4
               assert all(f['url'].startswith('https://huggingface.co/') for f in manifest['zipformer_th']['files'])
@@ -381,6 +399,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Step141-EnglishBacklogRecovery
+          name: VoxSila-Step142-EnglishBasePilot
           path: dist/VoxSila.apk
           if-no-files-found: error
