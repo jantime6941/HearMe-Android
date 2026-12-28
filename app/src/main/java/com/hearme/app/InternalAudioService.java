@@ -174,7 +174,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Step 141 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Step 142 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -198,6 +198,7 @@ public class InternalAudioService extends Service {
             out.append("\nต้นฉบับ: ").append(lastTranslationSource);
             out.append("\nคำแปล: ").append(lastTranslationTarget).append("\n");
         }
+        if ("en".equals(cfg.source)) out.append("\nโมเดลอังกฤษ: ").append(ModelPacks.EN_BASE.equals(ModelPacks.englishPack(this)) ? "Whisper Base.en INT8" : "Whisper Small.en INT8");
         out.append("\nโหลด AI: ").append(preloadState);
         if (startupModelMs >= 0) out.append(String.format(Locale.US,
                 " | รอหลังเริ่ม %.2f วิ", startupModelMs / 1000.0));
@@ -397,7 +398,7 @@ public class InternalAudioService extends Service {
     public static boolean changeLanguages(String source, String target, boolean both) {
         InternalAudioService s = activeInstance;
         if (s == null || !supported(source, target) || ModelPacks.busy.get()
-                || !ModelPacks.ready(s, ModelPacks.group(source, false))) return false;
+                || !ModelPacks.ready(s, ModelPacks.group(s, source, false))) return false;
         boolean targetChanged;
         synchronized (s.captureLock) {
             if (!s.running || s.projection == null) return false;
@@ -1922,7 +1923,7 @@ public class InternalAudioService extends Service {
         else if (source == null) source = "auto";
         if (target == null) target = source;
         if (!supported(source, target) || ModelPacks.busy.get()
-                || !ModelPacks.ready(this, ModelPacks.group(source, false))) {
+                || !ModelPacks.ready(this, ModelPacks.group(this, source, false))) {
             fail("กรุณาดาวน์โหลดโมเดลภาษาเสียงก่อนเริ่ม");
             return START_NOT_STICKY;
         }
