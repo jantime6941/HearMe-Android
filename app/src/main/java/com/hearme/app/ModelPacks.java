@@ -68,7 +68,18 @@ final class ModelPacks {
         if (!isEnglishPack(id) || !ready(c,id)) throw new IllegalArgumentException("English pack unavailable");
         c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE).edit().putString("english",id).apply();
     }
+    static boolean isThaiPack(String id) { return "zipformer_th".equals(id) || THAI_LAB.equals(id); }
+    static String thaiPack(Context c) {
+        String selected = c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE)
+                .getString("thai","zipformer_th");
+        return THAI_LAB.equals(selected) ? THAI_LAB : "zipformer_th";
+    }
+    static void selectThaiPack(Context c,String id) {
+        if (!isThaiPack(id) || !ready(c,id)) throw new IllegalArgumentException("Thai pack unavailable");
+        c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE).edit().putString("thai",id).apply();
+    }
     static String group(Context c,String language,boolean forceWhisper) {
+        if ("th".equals(language) && !forceWhisper) return thaiPack(c);
         return "en".equals(language) ? englishPack(c) : group(language,forceWhisper);
     }
     private static synchronized JSONObject manifest(Context c) throws Exception {
