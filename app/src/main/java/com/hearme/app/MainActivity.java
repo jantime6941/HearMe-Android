@@ -979,8 +979,8 @@ public class MainActivity extends Activity {
     }
 
     private String packName(String id) {
-        if (ModelPacks.THAI_LAB.equals(id)) return helpText("ไทย — Lomasub (ทดลอง)", "Thai — Lomasub (experimental)");
-        if ("zipformer_th".equals(id)) return helpText("ไทย — Zipformer (เดิม)", "Thai — Zipformer (original)");
+        
+        if ("zipformer_th".equals(id)) return helpText("ภาษาไทย", "Thai");
         if ("whisper_en".equals(id)) return helpText("อังกฤษ — Small (เดิม)", "English — Small (original)");
         if (ModelPacks.EN_BASE.equals(id)) return helpText("อังกฤษ — Base (ทดลองความเร็ว)", "English — Base (speed pilot)");
         return helpText("หลายภาษา / AI ตรวจซ้ำภาษาไทย (เสริม)", "Multilingual / optional Thai verifier");
