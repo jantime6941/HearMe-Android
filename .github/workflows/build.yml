@@ -1,8 +1,8 @@
-name: Build VoxSila Legal 13 Zipformer Accuracy
+name: Build VoxSila Legal 14 Thai Series
 
 on:
   push:
-    branches: [legal-13-zipformer-accuracy]
+    branches: [legal-14-thai-series]
   workflow_dispatch:
 
 permissions:
@@ -341,23 +341,6 @@ jobs:
           PY
           cat app/src/main/assets/model-packs.json
 
-      - name: Add verified pinned lab model manifest without bundling weights
-        run: |
-          python3 tools/lomasub_private_lab.py prepare "$RUNNER_TEMP/lomasub" --revision dbddd3ea9c46022ef552192d2c35de3c7db7a1cf
-          python3 - <<'PY'
-          import os, json, hashlib, pathlib
-          p = pathlib.Path("app/src/main/assets/model-packs.json")
-          data = json.loads(p.read_text())
-          lab = pathlib.Path(os.environ["RUNNER_TEMP"])/"lomasub"
-          evidence = json.loads((lab/"manifest.json").read_text())
-          assert evidence["revision"] == "dbddd3ea9c46022ef552192d2c35de3c7db7a1cf"
-          files = [dict(f, url="https://huggingface.co/lomasub/lomasub-open-onnx/resolve/"+evidence["revision"]+"/"+f["name"]) for f in evidence["files"] if f["name"] in {"encoder.int8.onnx","decoder.int8.onnx","tokens.txt","LICENSE"}]
-          assert len(files) == 4
-          identity = sorted((f["name"],f["size"],f["sha256"]) for f in files)
-          data["lomasub_th_lab"] = {"files":files,"revision":hashlib.sha256(json.dumps(identity,separators=(",",":")).encode()).hexdigest()}
-          p.write_text(json.dumps(data,indent=2))
-          PY
-
       - name: Verify membership preview and terms price
         run: |
           python3 - <<'PY'
@@ -426,8 +409,7 @@ jobs:
               assert 'Apache Commons Compress 1.27.1' in notices
               assert 'Copyright 2002-2024 The Apache Software Foundation' in notices
               manifest = json.loads(z.read('assets/model-packs.json'))
-              assert set(manifest) == {'whisper','whisper_en','whisper_en_base','zipformer_th','lomasub_th_lab'}
-              assert len(manifest['lomasub_th_lab']['files']) == 4
+              assert set(manifest) == {'whisper','whisper_en','whisper_en_base','zipformer_th'}
               assert not any(n.startswith('assets/lomasub_th_lab/') for n in names)
               assert len(manifest['whisper_en_base']['files']) == 3
               assert 'archive' not in manifest['zipformer_th']
@@ -448,6 +430,6 @@ jobs:
       - name: Upload VoxSila APK
         uses: actions/upload-artifact@v4
         with:
-          name: VoxSila-Legal13-ZipformerAccuracy
+          name: VoxSila-Legal14-ThaiSeries
           path: dist/VoxSila.apk
           if-no-files-found: error
