@@ -176,7 +176,7 @@ public class InternalAudioService extends Service {
         return s.benchmarkReport();
     }
     private String benchmarkReport() {
-        StringBuilder out = new StringBuilder("Legal 12 / AI Benchmark");
+        StringBuilder out = new StringBuilder("Legal 14 / AI Benchmark");
         LanguageConfig cfg = languageConfig;
         out.append("\nภาษา ").append(cfg.source).append(" → ").append(cfg.target);
         out.append("\nรูปแบบเสียงที่รับจริง: ").append(captureFormat);
@@ -1097,7 +1097,7 @@ public class InternalAudioService extends Service {
                     }
                     // Verify the recurring standalone false greeting against an
                     // independent model, not a blacklist of legitimate words.
-                    if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch)) {
+                    if ("th".equals(cfg.source) && isGreetingCandidate(text) && isCurrent(epoch) && chunks.isEmpty()) {
                         if (verifier == null && !verifierUnavailable
                                 && ModelPacks.ready(this, ModelPacks.group("th", true))) {
                             android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
@@ -1119,7 +1119,7 @@ public class InternalAudioService extends Service {
                                 // Reuse the enhanced samples rather than running the
                                 // denoiser twice on the same speech segment.
                                 String alternative = verifier.transcribe(recognitionAudio, ASR_RATE);
-                                if (!isGreetingCandidate(alternative)) {
+                                if (hasThaiText(alternative) && !isGreetingCandidate(alternative)) {
                                     // If the second model hears a different phrase, use
                                     // that reading; if it hears nothing, withhold the greeting.
                                     text = alternative;
@@ -1136,6 +1136,33 @@ public class InternalAudioService extends Service {
                             // The primary result already uses enhanced audio.
                             // Do not decode identical samples twice, or blacklist greetings.
                             filterStatus = filters.status() + " | ไม่พร้อมตรวจซ้ำด้วย AI ตัวที่สอง";
+                        }
+                    }
+                    // Legal 14: recheck suspicious embedded greetings only in mixed
+                    // speech/music, with an alternate acoustic input and no extra queue.
+                    if ("th".equals(cfg.source) && musicGate.mixedMusic
+                            && !isGreetingCandidate(text) && text.contains("สวัสดี")
+                            && recognitionAudio != chunk.samples && chunks.isEmpty()
+                            && isCurrentLanguage(epoch, cfg)
+                            && SystemClock.elapsedRealtime() >= contextCooldown
+                            && SystemClock.elapsedRealtime() - decodeStart <= 650L) {
+                        long retryStart = SystemClock.elapsedRealtime();
+                        try {
+                            String alternative = engine.transcribe(chunk.samples, ASR_RATE);
+                            // Accept only when both readings agree on the remaining words.
+                            String withoutGreeting = text.replaceAll("สวัสดี(?:ครับ|ค่ะ|คะ|ฮะ)?", "").trim();
+                            if (withoutGreeting.length() >= 8 && hasThaiText(alternative)
+                                    && !alternative.contains("สวัสดี")
+                                    && withoutGreeting.replaceAll("\\s+", "").equals(alternative.replaceAll("\\s+", ""))
+                                    && isCurrentLanguage(epoch, cfg)) {
+                                text = alternative;
+                                filterStatus += " | ตรวจคำแทรกจากเสียงผสม";
+                            }
+                        } catch (RuntimeException | LinkageError error) {
+                            android.util.Log.w("VoxSilaThaiMixed", "Optional recheck failed", error);
+                        } finally {
+                            contextCooldown = SystemClock.elapsedRealtime()
+                                    + (SystemClock.elapsedRealtime() - retryStart > 450L ? 5000L : 2000L);
                         }
                     }
                     // Optional local acoustic context, limited to adjacent Thai-to-Thai
