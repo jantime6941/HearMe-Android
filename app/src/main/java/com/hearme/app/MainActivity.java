@@ -1214,27 +1214,35 @@ public class MainActivity extends Activity {
         bar.setProgress(index + 1);
         bar.setProgressTintList(ColorStateList.valueOf(PURPLE));
         body.addView(bar, fullRow(6));
-        TextView symbol = label(entry[0], 32, PURPLE, true);
-        symbol.setGravity(Gravity.CENTER);
-        symbol.setMinHeight(dp(72));
-        symbol.setBackground(shape(0xFFF0E9FF, 0xFFD5C9FA, 18));
-        if ("clip_cut_icon".equals(entry[0])) {
-            android.widget.ImageView clipSymbol = new android.widget.ImageView(this);
-            clipSymbol.setImageResource(R.drawable.ic_next_clip_outline);
-            clipSymbol.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
-            clipSymbol.setMinimumHeight(dp(72));
-            clipSymbol.setPadding(dp(4), dp(4), dp(4), dp(4));
-            clipSymbol.setBackground(shape(0xFF171717, 0xFF171717, 18));
-            clipSymbol.setContentDescription(helpText("ตัดซับคลิปเดิม", "Clear old clip captions"));
-            body.addView(clipSymbol, fullRow(16));
-        } else {
-            body.addView(symbol, fullRow(16));
-        }
+        LinearLayout feature = new LinearLayout(this);
+        feature.setOrientation(LinearLayout.VERTICAL);
+        feature.setPadding(dp(12), dp(12), dp(12), dp(12));
+        feature.setBackground(shape(0xFFF0E9FF, 0xFFD5C9FA, 18));
+        LinearLayout icons = new LinearLayout(this);
+        icons.setGravity(Gravity.CENTER);
+        String[][] marks = {{"book"},{"gear","play"},{"gear","mic"},{"gear","language"},
+                {"play","stop"},{"cc"},{"home","play"},{"clip"},{"dragH","dragV"},
+                {"down","A","A"},{"keyboard","send"},{"face"},{"gear","info"},
+                {"close","stop"},{"check"}};
+        for (String mark : marks[index]) addGuideIcon(icons, mark, 52);
+        feature.addView(icons, fullRow(0));
         TextView heading = label(entry[thai ? 1 : 2], 22, INK, true);
-        body.addView(heading, fullRow(12));
-        TextView explanation = label(entry[thai ? 3 : 4], 17, INK, false);
+        feature.addView(heading, fullRow(10));
+        String guideCopy = entry[thai ? 3 : 4].replace("📖", helpText("คู่มือ", "Guide"))
+                .replace("🎤", helpText("ไมโครโฟน", "Microphone"));
+        TextView explanation = label(guideCopy, 17, INK, false);
         explanation.setLineSpacing(dp(4), 1.0f);
-        body.addView(explanation, fullRow(10));
+        feature.addView(explanation, fullRow(8));
+        body.addView(feature, fullRow(16));
+        if (index == 8) {
+            body.addView(label(helpText("ความหมายของปุ่มสำคัญ", "Key controls"), 18, PURPLE, true), fullRow(12));
+            addGuideSummary(body, "play", "เริ่ม / หยุด", "Start / stop", "กดปุ่มกลางเพื่อเริ่ม กดปุ่มสี่เหลี่ยมเพื่อหยุด", "Start with the center button; tap the square to stop.");
+            addGuideSummary(body, "cc", "ซับลอย", "Floating captions", "เปิดหน้าต่างซับลอยหลังเริ่มรับเสียง", "Open floating captions after starting capture.");
+            addGuideSummary(body, "clip", "เปลี่ยนคลิป", "New clip", "ตัดคิวเสียงเก่าเมื่อปัดไปคลิปใหม่", "Discard old queued audio after swiping to a new clip.");
+            addGuideSummary(body, "keyboard", "พิมพ์ตอบ", "Type a reply", "พิมพ์ข้อความเพื่อแสดงในหน้าสนทนา", "Type a message to display in the conversation.");
+            addGuideSummary(body, "down", "เลือกภาษา", "Choose language", "เปิดตั้งค่าซับลอยเพื่อเลือกภาษา", "Open floating settings to choose languages.");
+            addGuideSummary(body, "close", "ปิดหน้าต่าง", "Close window", "ปิดซับลอย ไม่ได้หยุดรับเสียงเสมอไป", "Close captions; capture may continue.");
+        }
         if (index == 3) {
             TextView credit = label(helpText("การแปลข้ามภาษาใช้ Google Translate", "Cross-language translation is powered by Google Translate"), 14, INK, false);
             body.addView(credit, fullRow(12));
@@ -1247,7 +1255,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("📖 " + HearMeText.t("วิธีใช้งาน"))
+                .setTitle(HearMeText.t("วิธีใช้งาน"))
                 .setView(scroll)
                 .setCancelable(false)
                 .setNegativeButton(helpText("ข้าม", "Skip"), (dialog, which) -> finishUsageGuide())
@@ -1259,6 +1267,55 @@ public class MainActivity extends Activity {
         if (index > 0) builder.setNeutralButton(helpText("ย้อนกลับ", "Back"),
                 (dialog, which) -> showGuidePage(index - 1));
         builder.show();
+    }
+
+    private void addGuideIcon(LinearLayout row, String mark, int size) {
+        View icon;
+        if ("play".equals(mark) || "stop".equals(mark) || "cc".equals(mark) || "keyboard".equals(mark)) {
+            int kind = "cc".equals(mark) ? 0 : "keyboard".equals(mark) ? 2 : 1;
+            IconControl control = new IconControl(this, kind);
+            styleIconControl(control, mark, size, kind);
+            if ("stop".equals(mark)) control.setStopGlyph(true);
+            control.setElevation(0);
+            icon = control;
+        } else if ("clip".equals(mark)) {
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            image.setImageResource(R.drawable.ic_next_clip_outline);
+            image.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+            image.setBackground(controlCircle(new int[]{0xFF9B55ED, 0xFF5324B7}, Color.WHITE));
+            icon = image;
+        } else {
+            String glyph = "gear".equals(mark) ? "⚙︎" : "face".equals(mark) ? "⇅"
+                    : "info".equals(mark) ? "i" : "close".equals(mark) ? "×"
+                    : "down".equals(mark) ? "▼" : "dragH".equals(mark) ? "↔︎"
+                    : "dragV".equals(mark) ? "↕︎" : "home".equals(mark) ? "⌂"
+                    : "send".equals(mark) ? "➤" : "check".equals(mark) ? "✓"
+                    : "language".equals(mark) ? "A → A" : "mic".equals(mark) ? "MIC"
+                    : "book".equals(mark) ? "▤" : "A";
+            TextView t = label(glyph, ("language".equals(mark) || "mic".equals(mark)) ? 14 : 26, Color.WHITE, true);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(controlCircle(new int[]{0xFF9B55ED, 0xFF5324B7}, Color.WHITE));
+            icon = t;
+        }
+        icon.setClickable(false);
+        icon.setFocusable(false);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(size), dp(size));
+        p.setMargins(dp(4), dp(2), dp(4), dp(2));
+        row.addView(icon, p);
+    }
+
+    private void addGuideSummary(LinearLayout parent, String mark, String th, String en, String descTh, String descEn) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(6), dp(8), dp(6));
+        row.setBackground(shape(0xFFF0E9FF, 0xFFE5DDF7, 12));
+        addGuideIcon(row, mark, 44);
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.addView(label(helpText(th,en), 15, PURPLE, true), fullRow(0));
+        copy.addView(label(helpText(descTh,descEn), 14, INK, false), fullRow(2));
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+        parent.addView(row, fullRow(6));
     }
 
     private void finishUsageGuide() {
