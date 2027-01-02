@@ -1190,7 +1190,7 @@ public class MainActivity extends Activity {
                 {"▶  /  ■", "เริ่มและหยุดรับเสียง", "Start and stop listening", "กด ▶ ปุ่มกลางเพื่อเริ่ม และอนุญาตสิทธิ์รับเสียงเมื่อระบบถาม\n\nกด ■ ปุ่มเดิมเพื่อหยุด เมื่อเริ่มรอบใหม่ ข้อความเดิมอาจถูกล้าง หากต้องการเก็บข้อความ ให้อ่านหรือคัดลอกก่อนเริ่มรอบใหม่", "Tap the center ▶ button to start and allow audio access when prompted.\n\nTap the same button ■ to stop. Starting a new session may clear previous text; read or copy any text you need first."},
                 {"CC", "เปิดหน้าต่างซับลอย", "Open floating captions", "หลังเริ่มรับเสียงแล้ว กดปุ่ม CC ด้านล่างซ้าย\n\nครั้งแรกอาจต้องอนุญาตให้ VoxSila แสดงทับแอปอื่นในหน้าตั้งค่าของ Android แล้วกลับมาแตะ CC อีกครั้ง", "After starting audio capture, tap CC at the bottom left.\n\nOn first use, Android may require permission to display over other apps. Enable it for VoxSila, return, and tap CC again."},
                 {"⌂  →  ▶", "ออกไปดูแอปอื่น", "Go to another app", "เมื่อซับลอยเปิดแล้ว กดปุ่ม Home ของมือถือ หรือปัดขึ้นเพื่อกลับหน้าหลักของ Android แล้วเปิด YouTube หรือแอปที่ต้องการ\n\nไม่ต้องกดหยุดรับเสียงหรือบังคับปิด VoxSila ซับลอยจะแสดงระหว่างที่เซสชันยังทำงานและแอปต้นทางอนุญาตให้รับเสียง", "With floating captions open, press your phone's Home button or use the Home gesture, then open YouTube or another app.\n\nDo not stop capture or force-close VoxSila. Captions can remain visible while the session is active and the source permits audio capture."},
-                {"⏯", "เริ่มรับเสียงคลิปใหม่ทันที", "Switch to a new clip", "เมื่อปัดหน้าจอเปลี่ยนคลิปใน TikTok, Facebook หรือ YouTube Shorts ให้กด ⏯ บนหน้าต่างซับลอยหลังเปลี่ยนคลิป เพื่อข้ามคิวเสียงเก่าและเริ่มรับเสียงคลิปใหม่โดยไม่ต้องรอคลิปเดิม\n\nปุ่มนี้ใช้กับเสียงภายในเครื่อง ไม่ใช่ปุ่มหยุดรับเสียง", "After swiping to a new clip in TikTok, Facebook or YouTube Shorts, tap ⏯ on the floating captions to discard queued audio from the previous clip and start capturing the new clip without waiting for the old queue.\n\nThis is for internal audio, not the stop button."},
+                {"clip_cut_icon", "เริ่มรับเสียงคลิปใหม่ทันที", "Switch to a new clip", "เมื่อปัดหน้าจอเปลี่ยนคลิปใน TikTok, Facebook หรือ YouTube Shorts ให้กดปุ่มตามรูปด้านบนที่หน้าต่างซับลอยหลังเปลี่ยนคลิป เพื่อข้ามคิวเสียงเก่าและเริ่มรับเสียงคลิปใหม่โดยไม่ต้องรอคลิปเดิม\n\nปุ่มนี้ใช้กับเสียงภายในเครื่อง ไม่ใช่ปุ่มหยุดรับเสียง", "After swiping to a new clip in TikTok, Facebook or YouTube Shorts, tap the button shown above on the floating captions to discard queued audio from the previous clip and start capturing the new clip without waiting for the old queue.\n\nThis is for internal audio, not the stop button."},
                 {"↔  ↕", "ลากซับลอย", "Move floating captions", "แตะค้างบริเวณแถบด้านบนของหน้าต่างซับลอย ทางซ้ายของ ▼ และ × แล้วลากไปตำแหน่งที่อ่านสะดวก เช่น ด้านบนหรือด้านล่างของวิดีโอ", "Touch and hold the top strip of the floating window, to the left of ▼ and ×, then drag it to a comfortable reading position."},
                 {"▼  A  A", "ปรับหน้าต่างซับลอย", "Customize floating captions", "กด ▼ เพื่อเปิดตั้งค่าซับลอย เลือกภาษา ปรับแถบ A–A เพื่อเปลี่ยนขนาดตัวอักษร และปรับความทึบพื้นหลัง 0–100%\n\n0% คือพื้นหลังโปร่งใส ส่วน 100% คือพื้นหลังทึบ กด ▲ เพื่อพับเมนู", "Tap ▼ to open floating settings. Select languages, adjust the A–A font-size slider, and change background opacity from 0 to 100%.\n\n0% is transparent; 100% is opaque. Tap ▲ to collapse the menu."},
                 {"⌨  ➤", "พิมพ์ข้อความเพื่อสื่อสาร", "Type to communicate", "กดปุ่มแป้นพิมพ์ด้านล่างขวา พิมพ์ข้อความแล้วกด ➤ เพื่อส่งไปแสดงในหน้าสนทนา กด × ที่ช่องพิมพ์เพื่อปิดช่องพิมพ์", "Tap the keyboard button at the bottom right, type a message and tap ➤ to display it in the conversation. Tap × on the composer to close it."},
@@ -1218,7 +1218,18 @@ public class MainActivity extends Activity {
         symbol.setGravity(Gravity.CENTER);
         symbol.setMinHeight(dp(72));
         symbol.setBackground(shape(0xFFF0E9FF, 0xFFD5C9FA, 18));
-        body.addView(symbol, fullRow(16));
+        if ("clip_cut_icon".equals(entry[0])) {
+            android.widget.ImageView clipSymbol = new android.widget.ImageView(this);
+            clipSymbol.setImageResource(R.drawable.ic_next_clip_outline);
+            clipSymbol.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+            clipSymbol.setMinimumHeight(dp(72));
+            clipSymbol.setPadding(dp(4), dp(4), dp(4), dp(4));
+            clipSymbol.setBackground(shape(0xFF171717, 0xFF171717, 18));
+            clipSymbol.setContentDescription(helpText("ตัดซับคลิปเดิม", "Clear old clip captions"));
+            body.addView(clipSymbol, fullRow(16));
+        } else {
+            body.addView(symbol, fullRow(16));
+        }
         TextView heading = label(entry[thai ? 1 : 2], 22, INK, true);
         body.addView(heading, fullRow(12));
         TextView explanation = label(entry[thai ? 3 : 4], 17, INK, false);
