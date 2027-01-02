@@ -16,7 +16,7 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 final class ModelPacks {
     static final String EN_BASE = "whisper_en_base";
     static final String THAI_LAB = "lomasub_th_lab";
-    static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper", EN_BASE, THAI_LAB};
+    static final String[] GROUPS = {"zipformer_th", "whisper_en", "whisper", EN_BASE};
     static final AtomicBoolean busy = new AtomicBoolean();
     private static JSONObject manifest;
     static final int DOWNLOAD = 0, EXTRACT = 1, ACTIVATE = 2;
@@ -68,11 +68,9 @@ final class ModelPacks {
         if (!isEnglishPack(id) || !ready(c,id)) throw new IllegalArgumentException("English pack unavailable");
         c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE).edit().putString("english",id).apply();
     }
-    static boolean isThaiPack(String id) { return "zipformer_th".equals(id) || THAI_LAB.equals(id); }
+    static boolean isThaiPack(String id) { return "zipformer_th".equals(id); }
     static String thaiPack(Context c) {
-        String selected = c.getSharedPreferences("speech_model_choice",Context.MODE_PRIVATE)
-                .getString("thai","zipformer_th");
-        return THAI_LAB.equals(selected) ? THAI_LAB : "zipformer_th";
+        return "zipformer_th";
     }
     static void selectThaiPack(Context c,String id) {
         if (!isThaiPack(id) || !ready(c,id)) throw new IllegalArgumentException("Thai pack unavailable");
