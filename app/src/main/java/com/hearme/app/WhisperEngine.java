@@ -192,7 +192,7 @@ public class WhisperEngine {
         // Keep Thai and manual models unchanged. Auto uses one extra worker
         // on multicore devices; benchmark on actual hardware before further tuning.
         int cores = Runtime.getRuntime().availableProcessors();
-        int threads = ModelPacks.THAI_LAB.equals(pack) ? (cores >= 6 ? 3 : 2)
+        int threads = (ModelPacks.THAI_LAB.equals(pack) || "zipformer_th".equals(pack)) ? (cores >= 6 ? 3 : 2)
                 : "auto".equals(language) ? Math.max(2, Math.min(3, cores))
                 : !"th".equals(language) && cores >= 6 ? 3 : 2;
         inferenceThreads = threads;
@@ -204,6 +204,14 @@ public class WhisperEngine {
                 new OfflineRecognizerConfig();
 
         config.setModelConfig(model);
+
+        // Legal 13: compare two candidate paths for Thai Zipformer instead
+        // of committing immediately to the single greedy token path.
+        // Preserve the model files, audio chunking, and Lomasub settings.
+        if ("zipformer_th".equals(pack)) {
+            config.setMaxActivePaths(2);
+            config.setDecodingMethod("modified_beam_search");
+        }
 
         // The Java AAR file constructor is checked by CI before building.
         try {
